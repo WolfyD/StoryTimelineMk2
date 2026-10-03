@@ -5,6 +5,7 @@ import { BackendAPI, logError, type BridgeError } from '@/bridge/api'
 import type { BackupInfo } from '@/types/models'
 import BaseModal from './BaseModal.vue'
 import AppThemeModal from './AppThemeModal.vue'
+import ConfirmModal from './ConfirmModal.vue'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { FILE_MANAGER } from '@/utils/platform'
 
@@ -20,6 +21,7 @@ const feedback = ref<{ type: 'success' | 'error'; msg: string } | null>(null)
 const performantPanning = ref(true)
 const onScreenControls = ref(false)
 const lowResourceMode = ref(false)
+const showFps = ref(false)
 
 const backupInterval  = ref('never')
 const backupsFolderPath = ref('')
@@ -86,7 +88,7 @@ async function saveInterval() {
 }
 
 onMounted(() => {
-    // One guard for the whole load: whichever of the four reads fails, the modal opens on its message
+    // One guard for the whole load: whichever of the reads fails, the modal opens on its message
     // rather than on blank fields.
     void guard('Loading the app settings', async () => {
         const cfg = await BackendAPI.GetAppConfig()
@@ -98,6 +100,7 @@ onMounted(() => {
         }
         onScreenControls.value = (await BackendAPI.GetMiscSetting('on_screen_controls', 0))?.value === '1'
         lowResourceMode.value = (await BackendAPI.GetMiscSetting('low_resource_mode', 0))?.value === '1'
+        showFps.value = (await BackendAPI.GetMiscSetting('show_fps', 0))?.value === '1'
         await loadBackupSettings()
     })
 })
@@ -113,6 +116,11 @@ async function saveNotificationSettings() {
 async function toggleLowResourceMode(value: boolean) {
     lowResourceMode.value = value
     await guard('Saving low resource mode', () => store.setLowResourceMode(value))
+}
+
+async function toggleShowFps(value: boolean) {
+    showFps.value = value
+    await guard('Saving the frame rate setting', () => store.setShowFps(value))
 }
 
 async function toggleOnScreenControls(value: boolean) {
@@ -131,17 +139,23 @@ async function browse() {
     if (result?.path) pendingPath.value = result.path
 }
 
-async function copyAndSwitch() {
+// The folder picked already holds a database: the copy would replace it, so the writer is asked first.
+const confirmOverwrite = ref(false)
+
+async function copyAndSwitch(overwrite = false) {
     if (!pendingPath.value) return
+    confirmOverwrite.value = false
     isBusy.value = true
     feedback.value = null
-    const result = await guard('Copying the data folder', () => BackendAPI.MoveDataFolder(pendingPath.value))
+    const result = await guard('Copying the data folder', () => BackendAPI.MoveDataFolder(pendingPath.value, overwrite))
     if (!result) return   // guard has already said what went wrong
     if (result.status === 'ok') {
         currentRoot.value = pendingPath.value
         pendingPath.value = ''
         showFeedback('success', 'Data copied and folder switched successfully.')
         emit('refresh')
+    } else if (result.status === 'exists') {
+        confirmOverwrite.value = true
     } else {
         showFeedback('error', result?.message ?? 'Failed to copy data.')
     }
@@ -192,7 +206,7 @@ async function createBackup() {
             <section class="settings-section">
                 <h4 class="section-label">Appearance</h4>
                 <p class="hint">Customise colors, borders, and sizes for the application chrome.</p>
-                <button class="btn btn-secondary" @click="showThemeModal = true">
+                <button class="btn" type="button" @click="showThemeModal = true">
                     <PhPaintBrush :size="14" />
                     Open theme settings…
                 </button>
@@ -204,7 +218,8 @@ async function createBackup() {
                 <p class="hint">
                     Puts a round button on each side of the timeline that scrolls it while you hold
                     it down — the same thing the ← / → keys do, for when your hands are on the mouse.
-                    Hold Shift for 3× speed; the speed itself is the box next to the FPS counter.
+                    Hold Shift for 3× speed. The speed itself is Keyboard Pan Speed, in each
+                    timeline's settings under General.
                 </p>
             </section>
 
@@ -221,8 +236,16 @@ async function createBackup() {
                     marker that follows your cursor is switched off, the minimap is hidden, and the
                     canvas is drawn at 1:1 rather than at your display's full pixel density — sharp
                     text costs four times the drawing on a high-resolution screen. Reopen the
-                    timeline window for it to take effect; the FPS counter at the bottom will tell
-                    you whether it helped.
+                    timeline window for it to take effect; Show frame rate, below, will tell you
+                    whether it helped.
+                </p>
+                <label class="toggle-label">
+                    <input type="checkbox" :checked="showFps" @change="toggleShowFps(($event.target as HTMLInputElement).checked)" />
+                    Show frame rate
+                </label>
+                <p class="hint">
+                    Shows how many frames a second the timeline draws, at the foot of its window.
+                    Takes effect the next time a timeline is opened.
                 </p>
                 <label class="toggle-label">
                     <input type="checkbox" :checked="performantPanning" @change="togglePerformantPanning(($event.target as HTMLInputElement).checked)" />
@@ -244,7 +267,7 @@ async function createBackup() {
                         <PhFolderOpen :size="14" class="path-icon" />
                         <span class="path-text">{{ currentRoot || '…' }}</span>
                     </div>
-                    <button class="btn btn-ghost" @click="openDataFolder" :data-tip="`Open in ${FILE_MANAGER}`">
+                    <button class="btn btn--ghost" type="button" @click="openDataFolder" :data-tip="`Open in ${FILE_MANAGER}`">
                         <PhArrowSquareOut :size="15" />
                         Open
                     </button>
@@ -260,15 +283,15 @@ async function createBackup() {
                         placeholder="New folder path…"
                         readonly
                     />
-                    <button class="btn btn-secondary" :disabled="isBusy" @click="browse">Browse…</button>
+                    <button class="btn" type="button" :disabled="isBusy" @click="browse">Browse…</button>
                 </div>
 
                 <div class="change-actions" v-if="pendingPath && pendingPath !== currentRoot">
-                    <button class="btn btn-primary" :disabled="isBusy" @click="copyAndSwitch">
+                    <button class="btn btn--primary" type="button" :disabled="isBusy" @click="copyAndSwitch()">
                         <PhCopy :size="14" />
                         Copy data here &amp; switch
                     </button>
-                    <button class="btn btn-secondary" :disabled="isBusy" @click="justSwitch">
+                    <button class="btn" type="button" :disabled="isBusy" @click="justSwitch">
                         Use this folder (no copy)
                     </button>
                 </div>
@@ -298,11 +321,11 @@ async function createBackup() {
                 </label>
 
                 <div class="backup-actions-row">
-                    <button class="btn btn-secondary" :disabled="isBusy" @click="createBackup">
+                    <button class="btn" type="button" :disabled="isBusy" @click="createBackup">
                         <PhFloppyDisk :size="15" />
                         Create Backup Now
                     </button>
-                    <button class="btn btn-ghost" @click="BackendAPI.OpenBackupsFolder()" :data-tip="`Open backups folder in ${FILE_MANAGER}`">
+                    <button class="btn btn--ghost" type="button" @click="BackendAPI.OpenBackupsFolder()" :data-tip="`Open backups folder in ${FILE_MANAGER}`">
                         <PhArrowSquareOut :size="14" />
                         Open folder
                     </button>
@@ -358,13 +381,23 @@ async function createBackup() {
 
         </div>
         <template #footer>
-            <button class="btn btn-cancel" data-cancel @click="emit('close')">Close</button>
+            <button class="btn btn--ghost" type="button" data-cancel @click="emit('close')">Close</button>
         </template>
     </BaseModal>
 
     <Teleport to="body">
         <AppThemeModal v-if="showThemeModal" @close="showThemeModal = false" />
     </Teleport>
+
+    <ConfirmModal
+        v-if="confirmOverwrite"
+        title="Replace the database in that folder?"
+        :message="`${pendingPath} already holds a Story Timeline database. Copying your data there replaces it, and it cannot be brought back.\n\nTo open that database instead, cancel and choose “Use this folder (no copy)”.`"
+        confirm-label="Replace it"
+        danger
+        @cancel="confirmOverwrite = false"
+        @confirm="copyAndSwitch(true)"
+    />
 </template>
 
 <style scoped lang="scss">
@@ -491,36 +524,6 @@ async function createBackup() {
     font-size: 10px; color: var(--app-text-dim, #4a6080); white-space: nowrap; flex-shrink: 0;
 }
 
-// ── Buttons ──
-.btn {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 6px 14px; border: none; border-radius: var(--app-radius-sm, 4px);
-    cursor: pointer; font-size: 12px; font-weight: 500;
-    transition: background 0.15s, opacity 0.15s;
-    &:disabled { opacity: 0.4; cursor: not-allowed; }
-}
-
-.btn-primary {
-    background: var(--app-accent, #3b6ec4); color: var(--app-text, #e2e8f0);
-    &:hover:not(:disabled) { background: var(--app-accent-hover, #4d80d6); }
-}
-
-.btn-secondary {
-    background: var(--app-surface-high, #1e2b44); color: var(--app-text-muted, #94a3b8);
-    border: 1px solid var(--app-border, #2d3a56);
-    &:hover:not(:disabled) { background: var(--app-surface-raised, #253453); color: var(--app-text, #e2e8f0); }
-}
-
-.btn-ghost {
-    background: transparent; color: var(--app-text-dim, #64748b);
-    border: 1px solid var(--app-border, #2d3a56);
-    padding: 5px 10px; white-space: nowrap;
-    &:hover { color: var(--app-text, #e2e8f0); background: rgba(255,255,255,0.04); }
-}
-
-.btn-cancel {
-    background: transparent; color: var(--app-text-muted, #94a3b8);
-    border: 1px solid var(--app-border, #2d3a56);
-    &:hover { background: rgba(255,255,255,0.05); color: var(--app-text, #e2e8f0); }
-}
+// The theme button sits in a column flex: without this it stretches the section's full width.
+.settings-section > .btn { align-self: flex-start; }
 </style>

@@ -65,7 +65,7 @@ namespace StoryTimelineMk2.Forms
                 _ = form.Handle; // force HWND without Show()
                 var env = await WebView2EnvironmentFactory.GetAsync("edit");
                 await form.wv_AddEditItem.EnsureCoreWebView2Async(env);
-                form.wv_AddEditItem.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                form.ApplyChromeColor();
                 _prewarmed = form;
             }
             catch (Exception ex)
@@ -210,7 +210,7 @@ namespace StoryTimelineMk2.Forms
                 }
                 var coreWV = wv_AddEditItem.CoreWebView2!;
 
-                wv_AddEditItem.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                ApplyChromeColor();
 
                 coreWV.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)ConfirmedClose);
 

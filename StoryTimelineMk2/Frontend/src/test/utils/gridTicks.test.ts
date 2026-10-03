@@ -16,6 +16,8 @@ import {
   eraLabel,
   gridTicks,
   snapToTick,
+  clampYear,
+  MAX_YEAR,
   DEFAULT_CALENDAR_CONFIG,
   type CalendarFormatConfig,
   type GridTickOptions,
@@ -69,6 +71,27 @@ function ticks(over: Partial<GridTickOptions> = {}) {
 }
 
 const at = (t: { absolute: number }[]) => t.map(x => x.absolute)
+
+// ── the far edge ──────────────────────────────────────────────────────────────
+
+describe('the furthest year', () => {
+  // The freeze: at 9999932800100000, `y++` gives y back, and the year walk never ended. The view is
+  // never let out that far, and the walk still ends at the edge it is let to.
+  it('pulls a view past the year an item can be stored at back to that year', () => {
+    expect(clampYear(9999932800100000)).toBe(MAX_YEAR)
+    expect(clampYear(-9999932800100000)).toBe(-MAX_YEAR)
+    expect(clampYear(1455.5)).toBe(1455.5)
+  })
+
+  it('draws a finite ruler at the edge, year by year and day by day', () => {
+    const years = ticks({ centerTime: MAX_YEAR, formatKey: 'YEARS' })
+    expect(years.length).toBeGreaterThan(5)
+    expect(years.length).toBeLessThan(20)
+    const months = ticks({ centerTime: MAX_YEAR, formatKey: 'MONTHS', step: 1 / 12, stepFraction: 1 / 12 })
+    expect(months.length).toBeGreaterThan(5)
+    expect(months.length).toBeLessThan(40)
+  })
+})
 
 // ── boundaryDays ──────────────────────────────────────────────────────────────
 

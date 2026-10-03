@@ -162,7 +162,7 @@ test.describe('AppSettingsModal — backup section', () => {
 
   test('closing modal via Close button hides it', async ({ page }) => {
     await openSettingsModal(page)
-    await page.locator('.btn-cancel').click()
+    await page.locator('.bm-footer [data-cancel]').click()
     await expect(page.locator('.bm-title')).not.toBeVisible()
   })
 
@@ -308,5 +308,26 @@ test.describe('AppSettingsModal — includeMedia, pruning hint, and backup list 
     })
     await openSettingsModal(page)
     await expect(page.locator('.backup-entry')).toHaveCount(8)
+  })
+})
+
+test.describe('AppSettingsModal — data folder', () => {
+  test('copying over another database asks first, and a no leaves the choice open', async ({ page }) => {
+    await injectBridgeMock(page, {
+      BrowseDataFolder: { path: 'D:/Writing/Story Timeline' },
+      MoveDataFolder: { status: 'exists' },
+    })
+    await openSettingsModal(page)
+    await page.getByRole('button', { name: 'Browse…' }).click()
+    const copy = page.getByRole('button', { name: /Copy data here/ })
+    await copy.click()
+
+    // Nested in the settings panel or beside it, the question is the last panel with this title.
+    const ask = page.locator('.bm-panel', { hasText: 'Replace the database in that folder?' }).last()
+    await expect(ask.locator('.confirm-msg')).toContainText('D:/Writing/Story Timeline already holds a Story Timeline database')
+
+    await ask.locator('[data-cancel]').click()
+    await expect(page.locator('.confirm-msg')).toHaveCount(0)
+    await expect(copy).toBeEnabled()
   })
 })

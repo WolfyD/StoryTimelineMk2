@@ -18,8 +18,8 @@ namespace StoryTimelineMk2.Server
             string spaRoot = options.ResolveSpaRoot(baseDirectory);
 
             var builder = WebApplication.CreateBuilder();
-            // Loopback only. That is the entire security model for BL-68: nothing off this
-            // machine can reach the bridge, so the bridge needs no login of its own.
+            // Loopback only: nothing off this machine can reach the bridge, so the bridge needs
+            // no login of its own. The guard below keeps out the websites open on this machine.
             builder.WebHost.ConfigureKestrel(k =>
             {
                 k.Listen(IPAddress.Loopback, options.Port);
@@ -29,6 +29,21 @@ namespace StoryTimelineMk2.Server
             builder.Logging.ClearProviders();
 
             var app = builder.Build();
+            // Loopback does not keep out other websites: any page open in the browser may open a
+            // socket to 127.0.0.1 or post to it, and a DNS name rebound to 127.0.0.1 reaches every
+            // endpoint. Only pages this machine serves get through.
+            app.Use(async (context, next) =>
+            {
+                string origin = context.Request.Headers.Origin.ToString();
+                if (IsLoopback(context.Request.Host.Host) && (origin.Length == 0 || IsLoopbackOrigin(origin)))
+                {
+                    await next(context);
+                    return;
+                }
+                Logger.Warn("Server/Refused",
+                    $"{context.Request.Path} from origin '{origin}', host '{context.Request.Host}'");
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            });
             app.UseWebSockets();
             FileEndpoints.ResetUploadFolder();
 
@@ -74,5 +89,14 @@ namespace StoryTimelineMk2.Server
 
             return app;
         }
+
+        // Any port: the Vite dev server proxies the bridge from its own.
+        private static bool IsLoopback(string host) =>
+            host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            (IPAddress.TryParse(host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip));
+
+        // "null", sent by file:// pages and sandboxed frames, is not a URI and is refused with the rest.
+        private static bool IsLoopbackOrigin(string origin) =>
+            Uri.TryCreate(origin, UriKind.Absolute, out var uri) && IsLoopback(uri.Host);
     }
 }

@@ -49,6 +49,18 @@ namespace StoryTimelineMk2.Database
             return db.Query<TimelineItem>(sql, new { TimelineId = timelineId });
         }
 
+        /// <summary>Item count per timeline id, counted the way the timeline's status bar counts:
+        /// no boundary markers, no hidden characters' dates. Empty timelines are absent.</summary>
+        public Dictionary<int, int> CountPerTimeline()
+        {
+            using var db = new SqliteConnection(_connString);
+            return db.Query<(int TimelineId, int Count)>(@"
+                SELECT i.timeline_id, COUNT(*) FROM items i
+                WHERE i.type_id NOT IN (8, 9)" + ExcludeHiddenCharacterItems + @"
+                GROUP BY i.timeline_id")
+                     .ToDictionary(r => r.TimelineId, r => r.Count);
+        }
+
         public IEnumerable<TimelineItem> GetItemsByYear(int timelineId, int year)
         {
             using var db = new SqliteConnection(_connString);
@@ -397,7 +409,15 @@ namespace StoryTimelineMk2.Database
         public void VacuumInto(string destPath)
         {
             if (File.Exists(destPath))
+            {
+                // A database this session had open earlier (a data folder used before) is still held
+                // by its pooled connections. And a WAL left beside the old file would be replayed
+                // onto the new one the first time it is opened.
+                SqliteConnection.ClearAllPools();
                 File.Delete(destPath);
+                File.Delete(destPath + "-wal");
+                File.Delete(destPath + "-shm");
+            }
             using var db = new SqliteConnection(_connString);
             db.Open();
             // Parameterised, as in BackupService — which has been doing it this way on the

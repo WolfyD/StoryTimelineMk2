@@ -8,6 +8,7 @@ import { PhArrowBendDownRight, PhArrowCounterClockwise, PhPalette, PhTrash, PhX 
 import { BackendAPI, logError } from '@/bridge/api'
 import { parentMapIds, pathToMap, type MapTreeRow } from '@/utils/mapTree'
 import { DEFAULT_SWATCHES, loadSwatches } from '@/utils/timelinePrefs'
+import { plural } from '@/utils/plural'
 import BaseModal from '@/components/BaseModal.vue'
 import type { BulkPlaceEdit, MapItem } from '@/types/models'
 
@@ -32,7 +33,6 @@ const target = ref('')
 const pins = computed(() => props.rows.flatMap(r => r.loc ? [r.loc] : []))
 const tops = computed(() => props.rows.flatMap(r => r.loc ? [] : [r.map]))
 const n = computed(() => props.rows.length)
-const plural = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`
 
 const parents = computed(() => parentMapIds(props.maps))
 const nameOf = (id: string) => props.maps.find(m => m.Id === id)?.Name || 'Unnamed map'

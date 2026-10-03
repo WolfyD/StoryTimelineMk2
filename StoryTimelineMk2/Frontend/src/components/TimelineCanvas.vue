@@ -12,7 +12,7 @@ import { characterAbsolute } from '@/utils/characterItems';
 import { PhTreeStructure, PhUserCircle, PhUserFocus } from '@phosphor-icons/vue';
 
 import {
-	BREAK_TICKS, absoluteToVisual, visualToAbsolute,
+	BREAK_TICKS, absoluteToVisual, visualToAbsolute, clampYear,
 	getXFromTime, getTimeFromX, tickDistanceOf, gridTicks, eraLabel, dayOfYearAt, boundaryDays, snapToTick,
     isLeftOfNow, getAssignedLane, laneSpanFor, type LaneLock
 } from '@/utils/timelineLayout';
@@ -262,9 +262,11 @@ const getBoundaries = () => {
     };
 };
 
+// Every write to viewport.centerTime comes through here (the jump animation only interpolates
+// between two values that did), so this is also where the view is kept inside MAX_YEAR.
 const clampToBoundaries = (time: number): number => {
     const { min, max } = getBoundaries();
-    return Math.max(isFinite(min) ? min : -Infinity, Math.min(isFinite(max) ? max : Infinity, time));
+    return clampYear(Math.max(isFinite(min) ? min : -Infinity, Math.min(isFinite(max) ? max : Infinity, time)));
 };
 
 const hasTimelineStart = computed(() => store.items.some(i => getTypeId(i) === 8));
@@ -576,9 +578,8 @@ watch(() => store.currentLodIndex, (newIdx, oldIdx) => {
 
 function renderCalendarOverlay(layer: Konva.Layer, layoutSettings: LayoutSettings) {
     if (!layoutSettings.TimelineCalendarOverlayEnabled) return;
-    // The thin mini rail has no room for bands. Every other mini branch in here reads the prop;
-    // this one read the saved flag, which the page never restores into mini mode -- so a timeline
-    // last closed minimised opened full-size with its bands silently switched off.
+    // The thin mini rail has no room for bands. Read the prop, like every other mini branch: the
+    // saved flag this once read is what the page opened in, not what it shows now.
     if (props.miniMode) return;
 
     const cfg = store.calendarConfig;

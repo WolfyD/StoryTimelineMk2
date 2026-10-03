@@ -11,6 +11,7 @@ import { mediaUrl } from '@/utils/mediaUrl'
 import { lifespan } from '@/utils/characterItems'
 import { relationLabel, relationOtherId, relationWhen } from '@/utils/characterRelations'
 import { archiveCast, type CastSort, type TrashEntry } from '@/utils/archiveItems'
+import { plural } from '@/utils/plural'
 import { useMultiPick } from '@/composables/useMultiPick'
 import ArchiveMultiSwitch from '@/components/ArchiveMultiSwitch.vue'
 import ArchiveCastBar from '@/components/ArchiveCastBar.vue'
@@ -58,7 +59,6 @@ const ties = computed(() => {
     return m
 })
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 const meta = (c: CharacterItem) => [
     c.AbsoluteStart !== null ? `b. ${props.dateOf(c.AbsoluteStart)}` : '',
     c.AbsoluteEnd !== null ? `d. ${props.dateOf(c.AbsoluteEnd)}` : '',

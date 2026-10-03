@@ -10,6 +10,7 @@ import { BackendAPI } from '@/bridge/api'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { useSideWidth } from '@/composables/useSideWidth'
 import { storyQuotes, type TrashEntry } from '@/utils/archiveItems'
+import { plural } from '@/utils/plural'
 import ArchiveItemLinks from '@/components/ArchiveItemLinks.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import StoryQuoteModal from '@/components/StoryQuoteModal.vue'
@@ -56,8 +57,6 @@ const filtered = computed(() => {
         ? props.stories.filter(s => [s.Title, s.Description, s.Genre].some(f => f?.toLowerCase().includes(needle)))
         : props.stories
 })
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 function rowSub(s: Story) {
     const n = props.refs.get(s.Id)?.length ?? 0

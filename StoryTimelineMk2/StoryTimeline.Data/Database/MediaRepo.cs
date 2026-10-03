@@ -423,31 +423,49 @@ namespace StoryTimelineMk2.Database
         public void DeleteMedia(string id)
         {
             using var db = new SqliteConnection(_connString);
-
-            string? storedPath = db.QuerySingleOrDefault<string>("SELECT file_path FROM pictures WHERE id = @Id", new { Id = id });
-            string? filePath = storedPath != null ? GetFullPath(storedPath) : null;
-
-            // 1. Delete from SQLite, and every use with it. Spelled out rather than left to the foreign
-            // keys: characters.portrait_picture_id has none, and a map left pointing at a missing row
-            // draws nothing without saying why.
             db.Open();
+            string? filePath;
             using (var tx = db.BeginTransaction())
             {
-                db.Execute(@"
-                    DELETE FROM item_pictures WHERE picture_id = @Id;
-                    UPDATE maps SET picture_id = NULL WHERE picture_id = @Id;
-                    UPDATE characters SET portrait_picture_id = NULL WHERE portrait_picture_id = @Id;
-                    DELETE FROM pictures WHERE id = @Id;", new { Id = id }, tx);
+                filePath = DeleteMediaRow(db, tx, id);
                 tx.Commit();
             }
+            DeleteMediaFiles(id, filePath);
+        }
 
-            // 2. Delete physical files to save disk space.
-            // The row goes first on purpose — the other order risks a row that points at a file
-            // that is no longer there, which shows up as a broken picture. This way the worst
-            // case is a file nothing references, which costs disk and nothing else.
-            // Failing to delete must not be thrown, either: the delete the caller asked for has
-            // already happened and succeeded, and reporting it as an error would be a lie. A
-            // locked file (a viewer still holding it open) is the ordinary case here.
+        /// <summary>
+        /// The database half of <see cref="DeleteMedia"/>, on a transaction the caller owns — so a
+        /// character and their portrait can go together. Returns the file the row pointed at, for
+        /// <see cref="DeleteMediaFiles"/> once the caller has committed.
+        /// </summary>
+        internal string? DeleteMediaRow(SqliteConnection db, SqliteTransaction tx, string id)
+        {
+            string? storedPath = db.QuerySingleOrDefault<string>(
+                "SELECT file_path FROM pictures WHERE id = @Id", new { Id = id }, tx);
+
+            // Every use goes with the row. Spelled out rather than left to the foreign keys:
+            // characters.portrait_picture_id has none, and a map left pointing at a missing row
+            // draws nothing without saying why.
+            db.Execute(@"
+                DELETE FROM item_pictures WHERE picture_id = @Id;
+                UPDATE maps SET picture_id = NULL WHERE picture_id = @Id;
+                UPDATE characters SET portrait_picture_id = NULL WHERE portrait_picture_id = @Id;
+                DELETE FROM pictures WHERE id = @Id;", new { Id = id }, tx);
+
+            return storedPath != null ? GetFullPath(storedPath) : null;
+        }
+
+        /// <summary>
+        /// The disk half: the picture, its thumbnail and its map views. The row goes first on
+        /// purpose — the other order risks a row that points at a file that is no longer there,
+        /// which shows up as a broken picture. This way the worst case is a file nothing
+        /// references, which costs disk and nothing else. Failing to delete must not be thrown,
+        /// either: the delete the caller asked for has already happened and succeeded, and
+        /// reporting it as an error would be a lie. A locked file (a viewer still holding it
+        /// open) is the ordinary case here.
+        /// </summary>
+        internal void DeleteMediaFiles(string id, string? filePath)
+        {
             TryDeleteFile(filePath);
             TryDeleteFile(Path.Combine(_mediaFolder, "thumbs", $"{id}.png"));
             foreach (string view in MapViews.FilesFor(id)) TryDeleteFile(view);   // BL-16

@@ -56,6 +56,7 @@ The new-project container is a collapsed `(+)` button that animates open (width 
 | local ref | `pendingTitle`, `pendingAuthor`, `pendingCalendarId` | staged values during the create-flow |
 | store | `store.projects` (timelineStore) | the project list rendered by `ProjectContainer` |
 | localStorage | `lastAuthor` | remembered author name, read on create and written after save |
+| localStorage | `lastOpenedTimeline` | id of the timeline opened last, for the "last opened" mark on its row |
 
 No URL query params are consumed.
 
@@ -63,8 +64,8 @@ No URL query params are consumed.
 
 | Interaction | Handler | Effect |
 |---|---|---|
-| Import icon (`PhTrayArrowDown`) click | `HandleImportDatabase` | `BackendAPI.ImportDatabase()` → bridge `ImportDB`, then `GetAllTimelines`; result written to `store.projects` |
-| Export icon (`PhTrayArrowUp`) click | `HandleExportDatabase` | **Also calls `BackendAPI.ImportDatabase()`** — the export handler is currently identical to import (apparent placeholder/bug) |
+| Import icon (`PhTrayArrowDown`) click | `HandleImportDatabase` | `BrowseAndPreviewImport` (the host picks the file), a confirm modal, then `ExecuteImportDB` and `GetAllTimelines`; result written to `store.projects` |
+| Export icon (`PhTrayArrowUp`) click | `HandleExportDatabase` | `ExportFullDB` |
 | Calendar icon (`PhCalendarBlank`) click | — | opens `CalendarManagerModal` |
 | Gear icon (`PhGear`) click | — | opens `AppSettingsModal` |
 | `(+)` button click | `HandleToggleNewProject` | toggles `newProjectOpen` (button rotates to an ✕) |
@@ -72,12 +73,13 @@ No URL query params are consumed.
 | Custom-calendar checkbox | `v-model` | `hasCustomCal` |
 | Play button (`PhPlayCircle`) click | `HandleStartProject` | starts the create flow (below) |
 | `ProjectContainer` emits `refresh` | `HandleGetTimelines` | bridge `GetAllTimelines` → `store.projects` |
+| `ProjectContainer` emits `open(id)` | `openTimeline` | remembers the id in `lastOpened` and `localStorage.lastOpenedTimeline` (the "last opened" mark), then `BackendAPI.OpenTimeline(id)` |
 
 **Create-project flow** (`HandleStartProject` → `doCreateTimeline`):
 1. Title defaults to `'New Project'`; author is prefilled from `localStorage.lastAuthor`.
 2. If no author → `AuthorReminderModal` (emits `set(author)` or `skip`).
 3. Else/then, if `hasCustomCal` → `SelectCalendarModal` (emits `selected(calId)` or `skipped`).
-4. `doCreateTimeline()` → `BackendAPI.CreateNewProject(title, author, calendarId?)` → bridge `CreateProject`; saves `lastAuthor` to localStorage; resets the form; refreshes via `GetAllTimelines`.
+4. `doCreateTimeline()` → `BackendAPI.CreateNewProject(title, author, calendarId?)` → bridge `CreateProject`; saves `lastAuthor` to localStorage; resets the form; refreshes via `GetAllTimelines`; then opens the new timeline through `openTimeline(id)`.
 
 ### Modals
 
@@ -96,47 +98,60 @@ No URL query params are consumed.
 ## TimelineApp.vue — Timeline Workspace (`timeline.html`)
 
 ### Purpose
-The main timeline workspace: the Konva canvas plus surrounding panels (gallery / notes / data), minimap, filter system, navigation and status bars. Hosted by `f_Timeline`, which passes `?id=<timelineId>`.
+The main timeline workspace: the Konva canvas with the panels above it (gallery / notes / contents), the overview, filters, one toolbar and a status bar. Hosted by `f_Timeline`, which passes `?id=<timelineId>` (plus `&readOnly=1` for a reference window and `&characterId=<id>` for a character window), or pushes `SetTimelineId` to a pre-warmed window.
 
 ### Layout
 
 ```
-+------------------------------------------------------------------+
-| WindowTitleBar (store.title)                                     |
-+---+--------------------------------------------------------------+
-| A | #timeline-header   Title / Author  (+ project color strip)   |
-| c +--------------------------------------------------------------+
-| t | Splitpanes (horizontal)                                      |
-| i |  +--------------------------------------------------------+  |
-| v |  | #timeline-data (40%) — nested vertical Splitpanes:     |  |
-| i |  |  [Gallery 27%] | [Notes 27%] | [DataPanel 46%]         |  |
-| t |  +--------------------------------------------------------+  |
-| y |  | #timeline-main (80%) — TimelineCanvas (Konva)          |  |
-|   |  +--------------------------------------------------------+  |
-| S +--------------------------------------------------------------+
-| t | #timeline-overview — TimelineMinimap (100px)                 |
-| r +--------------------------------------------------------------+
-| i | #timeline-nav  [undo bar?] Jump-to-year [input][→]  LoD -/+  |
-| p +--------------------------------------------------------------+
-|   | #timeline-info  Current year | Items x/y | Visible || FPS   |
-+---+--------------------------------------------------------------+
++---------------------------------------------------------------------+
+| WindowTitleBar  (title, + " — <character>" or " (reference)")       |
++----------+----------------------------------------------------------+
+| Timeline | [update banner — only when a new version is out]         |
+| Charact. +----------------------------------------------------------+
+| Relations| TimelineToolbar #timeline-header (48px)                  |
+| Map      |  Title / Author   Search…  Filter (n)  Panels  + New  ⋯  |
+| Archive  +----------------------------------------------------------+
+|          | .filter-area — TimelineFilterPanel (when Filter is on)   |
+|          +----------------------------------------------------------+
+|          | Splitpanes (horizontal)                                  |
+|          |  #timeline-data (30%, when Panels is on):                |
+|          |    [Gallery 27%] | [Notes 27%] | [Contents 46%]          |
+|          |  #timeline-main — TimelineCanvas + on-screen controls    |
+|          |  ~~ toasts float here: undo a deletion, "Shifted 12…" ~~ |
+| Help     +----------------------------------------------------------+
+| Settings | #timeline-overview — TimelineMinimap (80px)              |
+|          +----------------------------------------------------------+
+|          | footer#timeline-status (32px)                            |
+|          |  Year [____]  N items · M in view      fps   − level +   |
++----------+----------------------------------------------------------+
 ```
 
-`TimelineActivityStrip` is a vertical strip on the left (filter toggle, settings, and an `actions` slot hosting `TimelineActionsMenu`). `TimelineFilterPanel` renders when `store.filterPanelOpen` is true.
+`TimelineActivityStrip` (76px, labelled) is the way to the project's other windows plus Help and Settings; `TimelineToolbar` holds this window's commands, the rarer ones behind ⋯. Neither does anything itself: both emit `run(id)` and the page looks the id up in its `commands` table, the same table `useShortcuts` gets, so a button and its key cannot drift apart.
+
+**Reading view** (`settings.TimelineMinimised`, toolbar ⋯ → Reading view or `M`): the Splitpanes give way to `.mini-timeline-layout` — the three panels side by side (12 / 13 / 75) over a 100px `.mini-rail` holding a `TimelineCanvas` with `mini-mode`. The rail has no room for labels, so the hovered item's title follows the pointer (`mini-hover` → `.mini-hover-tooltip`, placed with `placeTip`). The toolbar's Panels button becomes a lit "Reading view ✕" that leaves it.
+
+**Low-resource mode** (App settings) drops `#timeline-overview`; its room goes to the canvas. **On-screen controls** (App settings) add the two hold-to-pan buttons in `.osc`, a click-through overlay on the canvas.
 
 ### State
 
 | Kind | Name | Purpose |
 |---|---|---|
-| local ref | `loadError` | true when no `?id` param was provided (shows error screen) |
-| local ref | `timelineCanvasRef` | handle to `TimelineCanvas` (exposes `jumpToYear`, `animateJumpToYear`, `updateStageSize`, layers) |
-| local ref | `showSettings` | `TimelineSettingsModal` visibility |
-| local ref | `showFilterSetup` | `TimelineFilterSetupModal` visibility |
-| local ref | `viewItemId` | item shown in `TimelineItemViewModal` |
+| local ref | `waitingForId` | pre-warmed window with no `?id` yet; shows the loading screen until `SetTimelineId` arrives |
+| local ref | `timelineCanvasRef`, `toolbarRef`, `searchRef` | handles: the canvas (`jumpToYear`, `animateJumpToYear`, `applyPan`, `stepTick`), the toolbar (`openMenu`), the search panel (`focus`) |
+| local ref | `dialog` | the one open dialog: `'settings' \| 'about' \| 'help' \| 'shortcuts' \| 'tags' \| 'massAdd' \| 'export' \| 'reference' \| 'typePicker' \| 'hideYears' \| 'shiftItems' \| 'itemVisibility'` or `null`. Each is modal, so a second could only be opened from the first |
+| local ref | `showSearch`, `showFilterSetup` | `TimelineSearchPanel` and `TimelineFilterSetupModal` (closing the filter panel closes the setup too) |
+| local ref | `lastTypeId` | the type `N` last picked; `Shift+N` reuses it (session only) |
+| local ref | `viewItemId`, `refViewItemId` | item shown in `TimelineItemViewModal`; the second is an underlay item, shown view-only |
 | local ref | `lightboxUrl` | full-screen picture lightbox URL |
-| local ref | `jumpYear`, `jumpInputRef` | jump-to-year input; a watcher mirrors `store.currentNowYear` into `jumpYear` unless the input is focused |
-| store | `title`, `author`, `currentProject`, `settings`, `layoutSettings`, `items`, `filteredItems`, `dimmableItems`, `visibleItems`, `fps`, `currentNowYear`, `currentLodTitle`, `filterPanelOpen`, `lastDeleted`, `isLoading` | central timeline state |
-| URL | `?id` | timeline id, parsed in `HandleLoadTimeline` |
+| local ref | `yearCalendarOpen` | the year-calendar window is up (from `OpenYearCalendarWindow`'s reply; `YearCalendarClosed` clears it) |
+| reactive | `openWindows` | the project's windows that are up, from the host's `WindowOpened` / `WindowClosed` pushes, whoever opened them |
+| computed | `openTools` | `openWindows` + `yearCalendar` + `search` + the open dialog (`shortcuts` / `about` count as `help`) — the strip and toolbar light the control for each |
+| computed | `isMinimised` | reading view on (`settings.TimelineMinimised`) |
+| local ref | `toast` | the line `flash()` shows for 4 s ("Shifted 12 items by +5 years.") |
+| local ref | `jumpYear`, `jumpInputRef` | the status bar's Year box; a watcher mirrors `store.currentNowYear` into it unless it has focus, and leaving it without Enter puts the current year back |
+| local ref | `updateBanner` | `{ version, url }` from the host's `UpdateAvailable` push |
+| store | `title`, `author`, `currentProject`, `settings`, `layoutSettings`, `items`, `filteredItems`, `dimmableItems`, `visibleItems`, `fps`, `showFps`, `currentNowYear`, `currentLodIndex`, `lodProfile`, `filterPanelOpen`, `panelsOpen`, `filterRules`, `lastDeleted`, `loadNotice`, `readOnly`, `characterFocus`, `reference`, `lowResourceMode`, `onScreenControls`, `isLoading` | central timeline state |
+| URL | `?id`, `?readOnly=1`, `?characterId=` | parsed in `HandleLoadTimeline`; a pre-warmed window gets them in the `SetTimelineId` push and writes them into the URL so F5 keeps them |
 
 ### User Interactions
 
@@ -145,42 +160,65 @@ The main timeline workspace: the Konva canvas plus surrounding panels (gallery /
 | Canvas item click | `onItemClick` | `BackendAPI.send('OpenAddEditItemWindow', { timelineId, itemId })` — C# opens `f_AddEditItem` |
 | Canvas "view item" | `onViewItem` | Pictures (TypeId 4): bridge `GetItemForEdit`, then show lightbox (`https://media.app/<FilePath>`). Others: set `viewItemId` → `TimelineItemViewModal` |
 | Canvas "add item" (double-click/empty space) | `onAddItem` | `BackendAPI.send('OpenAddEditItemWindow', { timelineId, typeId, year: absoluteTime, granularity: lodIndex })` |
-| Activity strip: filter toggle | — | `store.setFilterPanelOpen(!store.filterPanelOpen)` → persists via bridge `SetMiscSetting('filter_panel_open', …)` |
-| Activity strip: open settings | — | `showSettings = true` → `TimelineSettingsModal` |
-| `TimelineActionsMenu` emits `shift-complete(delta)` | `onShiftComplete` | reload via `store.loadTimelineData(id)` then `animateJumpToYear(currentNowYear + delta)` |
-| `TimelineFilterPanel` emits `open-setup` | — | `showFilterSetup = true` → `TimelineFilterSetupModal` |
-| Jump-to-year input: Enter, or `→` button | `jump` → `jumpTo(year)` | `timelineCanvasRef.animateJumpToYear(year)` if `layoutSettings.TimelineAnimateOnJumpToYear`, else `jumpToYear(year)` |
+| Toolbar / activity strip `run(id)` | `run` → `commands[id]` | the commands table; everything that edits, or opens what edits, is wrapped in `rw()` (see read-only below) |
+| Toolbar: Search… | `commands.search` → `openSearch` | opens `TimelineSearchPanel`; again while it is open puts the cursor back in its box. A result's `jump` → `onSearchJump` → `jumpTo` + `store.pulseItem` |
+| Toolbar: Filter | `commands.filter` | `store.setFilterPanelOpen(!…)` → persists `filter_panel_open`. Its badge counts the rules not set to neutral, which hide items even while the panel is shut |
+| Toolbar: Panels | `commands.panels` | `store.setPanelsOpen(!…)` → persists `panels_open`; the canvas pane stays mounted |
+| Toolbar: New item | `commands.addItem` | `ItemTypePickerModal` → `onTypePicked` → `onAddItem(type, store.centerAbsoluteTime, store.currentLodIndex)` |
+| Toolbar ⋯ menu | `commands.*` | Tags…, Add many items…, Year calendar ✓, Reference timeline… ✓, Export…, Reading view ✓ / Hide years…, Shift all items…, Visibility of all items… |
+| Activity strip: Characters / Relations / Map / Archive | `commands.characters` … | `BackendAPI.Open…Window(projectId, …, true)` — the trailing `true` closes the window if it is already up, so a lit button toggles |
+| Activity strip: Help flyout | `commands.help` / `shortcuts` / `about` | `HelpModal` / `ShortcutsModal` / `AboutModal` |
+| `ShiftItemsModal` emits `shifted(delta, message)` | `flash(message)` + `onShiftComplete` | reload via `store.loadTimelineData(id)` then `animateJumpToYear(currentNowYear + delta)` |
+| `ItemVisibilityModal` emits `done(message)` | `flash` | the toast says how many items changed |
+| `TimelineFilterPanel` emits `open-setup` | — | toggles `showFilterSetup` → `TimelineFilterSetupModal` |
+| Status bar Year box: Enter | `jump` → `jumpTo(year)` | `timelineCanvasRef.animateJumpToYear(year)` if `layoutSettings.TimelineAnimateOnJumpToYear`, else `jumpToYear(year)`; blur without Enter restores the current year |
 | Minimap emits `jump-to-year` | `jumpTo` | same animate/plain jump logic |
-| LoD `-` / `+` buttons | — | `store.lodZoomOut` / `store.lodZoomIn` (store mutations changing current LOD level) |
-| Undo bar "↩ Undo" (visible when `store.lastDeleted`) | `undoDelete` | `BackendAPI.SaveItem(deleted item + tags/chars/stories/chapters)`; on `ok` → `store.addItem(item)` + `store.clearLastDeleted()` |
-| Undo bar "✕" | — | `store.clearLastDeleted()` |
-| Keyboard shortcuts (BL-39) | `useShortcuts('timeline', …)` | one handler per registry id in `utils/shortcuts.ts` (see doc 07 §6c): `←`/`→` hold-to-pan (`keyPan` rAF loop → `canvas.applyPan`, `settings.KeyboardPanSpeed` px/s, Shift ×3, `keyup`/window `blur` stop it), `↑`/`↓` → `canvas.stepTick`, `+`/`-` LOD zoom, `Home`/`End` → `jumpToEdge` (boundary item 8/9 else first/last item), `G` focus jump box, `N` → `ItemTypePickerModal` → `onTypePicked` → `onAddItem(type, store.centerAbsoluteTime, store.currentLodIndex)`, `Shift+N` last type, `Ctrl+Z` undo, `F`/`T`/`Y`/`M`/`Shift+M`/`Ctrl+,`/`Ctrl+Shift+A` panels, `F1`/`F2` help/shortcuts, `F10`/`F11` bridge `ToggleCustomScaling`/`ToggleFullscreen` |
-| Splitpane splitter drag / window resize | `handleResizeEvent` | rAF + throttle (100 ms) + debounce (100 ms) calls to `timelineCanvasRef.updateStageSize(gridLayer, uiLayer)` |
+| Status bar `−` / `+` | — | `store.lodZoomOut` / `store.lodZoomIn`; the label between them is the level (`lodLevelLabel`) |
+| Undo toast "Undo" (visible when `store.lastDeleted`) | `undoDelete` | `BackendAPI.SaveItem(deleted item + tags/chars/stories/chapters)`; on `ok` → `store.addItem(item)` + `store.clearLastDeleted()`; a failure goes to `logError` and `store.loadNotice` |
+| Undo toast "✕" | — | `store.clearLastDeleted()` |
+| Keyboard shortcuts (BL-39) | `useShortcuts('timeline', { ...commands, … })` | the commands table plus the navigation-only handlers (see doc 07 §6c): `←`/`→` hold-to-pan (`keyPan` rAF loop → `canvas.applyPan`, `settings.KeyboardPanSpeed` px/s, Shift ×3, `keyup`/window `blur` stop it), `↑`/`↓` → `canvas.stepTick` (Shift: a year), `+`/`-` LOD zoom, `Home`/`End` → `jumpToEdge` (boundary item 8/9 else first/last item), `G` focus the Year box. Every other key is a `commands` entry: `N`, `Shift+N`, `Ctrl+Z`, `Ctrl+F`, `F`, `T`, `Y`, `M`, `Shift+M`, `R`, `Ctrl+,`, `Ctrl+Shift+A` (opens ⋯), `F1`/`F2`, `F10`/`F11` (bridge `ToggleCustomScaling`/`ToggleFullscreen`), `Esc` (closes the search panel, nothing else) |
+| On-screen controls: hold ‹ / › | `oscDown` / `stopPan` | the same `keyPan` loop; the pointer is captured so a release off the button still stops it |
+| Splitter drag / window resize | — | `TimelineCanvas` resizes itself (`ResizeObserver` → `updateStageSize`) |
+| Host push `FocusTimelineItem` | `onHostPush` | the characters window clicked an appearance: `jumpTo(AbsoluteStart)` + `store.pulseItem` |
 | Lightbox backdrop click | — | `lightboxUrl = null` (image itself uses `@click.stop`) |
 
 ### Modals
 
 | Modal | Trigger | Role |
 |---|---|---|
-| `TimelineSettingsModal` | activity strip settings button | edit timeline settings + layout settings (receives `store.settings`, `store.layoutSettings`) |
+| `TimelineSettingsModal` | strip Settings, `Ctrl+,` | edit timeline settings + layout settings (receives `store.settings`, `store.layoutSettings`) |
 | `TimelineFilterSetupModal` | filter panel "setup" | create/edit filter rules |
-| `TimelineItemViewModal` | canvas view-item on non-picture items | read-only item view |
+| `TimelineSearchPanel` | toolbar Search…, `Ctrl+F` | find by title, description or tag; Enter / Shift+Enter step through the hits |
+| `TimelineItemViewModal` | canvas view-item on non-picture items; Alt+click on an underlay item (`view-only`) | read-only item view |
 | Picture lightbox (Teleport to body) | view-item on a Picture item | full-screen image |
-| `ShortcutsModal` (`context="timeline"`) | `F2`, `?` flyout → Shortcuts | the registry, current window first |
-| `ItemTypePickerModal` | `N` | pick a type by click / `1`–`5` / `E P A I O`; `N` repeats `lastTypeId` |
-| `ReferenceTimelineModal` | `R`, strip "Reference timeline" | lists the other timelines; each row can be drawn underneath this one (`store.loadReference`) or opened read-only in a new window (`OpenTimeline { id, readOnly: true }`); shows the active underlay (calendar warning, display-only shift, Remove) |
+| `ItemTypePickerModal` | toolbar New item, `N` | pick a type by click / `1`–`5` / `E P A I O`; `Shift+N` repeats `lastTypeId` without it |
+| `TagManagerModal` | ⋯ → Tags…, `T` | the timeline's tags |
+| `MassAddItemsModal` | ⋯ → Add many items…, `Shift+M` | many items in one go |
+| `ReferenceTimelineModal` | ⋯ → Reference timeline…, `R` | lists the other timelines; each row can be drawn underneath this one (`store.loadReference`) or opened read-only in a new window (`OpenTimeline { id, readOnly: true }`); shows the active underlay (calendar warning, display-only shift, Remove) |
+| `ExportTimelineModal` | ⋯ → Export… | export options; `confirm(includeIds, includeMedia)` → `exportTimeline` → `BackendAPI.ExportTimeline` (a character window passes its character's id, so only that life goes out) |
+| `HiddenRangesModal` | ⋯ → Hide years… | the year ranges the canvas collapses |
+| `ShiftItemsModal` | ⋯ → Shift all items… | move every item by N years; `shifted` → toast + reload + jump (above) |
+| `ItemVisibilityModal` | ⋯ → Visibility of all items… | the zoom levels every item shows at (wraps `LodMaskModal`); `done` → toast |
+| `HelpModal` / `ShortcutsModal` (`context="timeline"`) / `AboutModal` | strip Help flyout; `F1` / `F2` | help; the shortcut registry, current window first; version and licence |
+| `ConfirmModal` (`store.loadNotice`) | any failure the page or store reports | "I understand" notice — the visible half of an error that also went to `logError` |
 
 ### Read-only reference window (BL-66)
-`store.readOnly` is set from `?readOnly=1` (cold start) or the `SetTimelineId` push's `readOnly` (pre-warmed; the URL is rewritten to include it so F5 keeps it). Effects: title bar suffix " (reference)"; `TimelineActivityStrip` gets `readOnly` and hides the actions slot, year calendar, Tags, Mass add, Reference and Settings; `onItemClick` (Shift+click / context-menu Edit) routes to `onViewItem`; `onAddItem` is a no-op; the `rw()` wrapper makes `N`, `Shift+N`, `Ctrl+Z`, `T`, `Y`, `Shift+M`, `Ctrl+,`, `Ctrl+Shift+A` and `R` return `false`; mini mode is not persisted; the `SetCalendarYear` watcher is silent (the year-calendar slot belongs to the active timeline). `TimelineCanvas`, `TimelineItemViewModal` and `TimelineNotesPanel` read `store.readOnly` themselves (context menus keep only the distance tools, boundary flags are inert, no Edit button, no note input / edit / delete). Filters still work and still persist — they are view preferences.
+`store.readOnly` is set from `?readOnly=1` (cold start) or the `SetTimelineId` push's `readOnly` (pre-warmed; the URL is rewritten to include it so F5 keeps it). Effects: title bar suffix " (reference)" and a "Read only" badge (`.tb-mode`) beside the toolbar title; the toolbar drops New item and every ⋯ row that edits (Tags, Add many items, Year calendar, Reference, Hide years, Shift all items, Visibility of all items — Export too, except in a character window), keeping Search, Filter, Panels and Reading view; `TimelineActivityStrip` gets `readOnly` and hides Archive and Settings; `onItemClick` (Shift+click / context-menu Edit) routes to `onViewItem`; `onAddItem` is a no-op; the `rw()` wrapper makes the `addItem`, `addItemLast`, `undoDelete`, `tags`, `massAdd`, `yearCalendar`, `reference`, `hideYears`, `shiftItems`, `itemVisibility`, `settings` and `archive` commands return `false` whichever way they are asked for; the reading view is not persisted; `last_view` is not saved; the `SetCalendarYear` watcher is silent (the year-calendar slot belongs to the active timeline). `TimelineCanvas`, `TimelineItemViewModal` and `TimelineNotesPanel` read `store.readOnly` themselves (context menus keep only the distance tools, boundary flags are inert, no Edit button, no note input / edit / delete). Filters still work and still persist — they are view preferences.
 
 ### Reference underlay (BL-66 step 2)
-`store.reference` (`{ project, items, shift }`, session-only) is set by `ReferenceTimelineModal` via `store.loadReference(id)` — the same `GetTimelineData` read, boundaries dropped, nothing on the active state touched. `TimelineCanvas` draws those items ghosted (opacity 0.4) on a `referenceLayer` under the grid and the active items, on the active timeline's time→x mapping plus `shift` years; they ignore filters, the minimap and mini mode. Alt+click on a ghost emits `viewReferenceItem` → `refViewItemId` → `TimelineItemViewModal` with the reference timeline's id and `view-only` (no Edit button, badge says "· reference"); a plain click or right-click on a ghost behaves like empty canvas. `TimelineDataPanel` lists the in-range reference items in its own "Reference — <title>" section below the active ones (View button → the same view-only modal, no locate/pulse). The strip's Reference button gets the green tool-active styling while an underlay is on. A different calendar is a warning in the modal, never a block.
+`store.reference` (`{ project, items, shift }`, session-only) is set by `ReferenceTimelineModal` via `store.loadReference(id)` — the same `GetTimelineData` read, boundaries dropped, nothing on the active state touched. `TimelineCanvas` draws those items ghosted (opacity 0.4) on a `referenceLayer` under the grid and the active items, on the active timeline's time→x mapping plus `shift` years; they ignore filters, the minimap and the reading view. Alt+click on a ghost emits `viewReferenceItem` → `refViewItemId` → `TimelineItemViewModal` with the reference timeline's id and `view-only` (no Edit button, badge says "· reference"); a plain click or right-click on a ghost behaves like empty canvas. `TimelineDataPanel` lists the in-range reference items in its own "Reference — <title>" section below the active ones (View button → the same view-only modal, no locate/pulse). The ⋯ menu's Reference timeline row is checked while an underlay is on. A different calendar is a warning in the modal, never a block.
+
+### Character window (BL-15 phase 3)
+A reference window narrowed to one life: the host opens it with `readOnly` and a `characterId` (`BackendAPI.OpenCharacterTimeline`, from the canvas context menu, the Characters and Relations windows and the Archive's characters tab). `store.characterFocusId` comes from the URL or the push; the load resolves it to `store.characterFocus` and keeps only that character's items, the birth and death items of their relatives, and the two boundaries — the items themselves, not a filter, so the minimap, panels and export see the same life. Everything in the read-only paragraph applies, except that Export stays (only that life goes out). On top: the title bar suffix is " — <name>", the `.tb-mode` badge shows the name, the whole frame takes the character's colour (`.is-character-window::after`, `--focus-tint`), the Map button opens the map on that character, and the window always opens on its first look rather than the timeline's saved view.
 
 ### Data Flow on Load
-1. `onMounted` → `HandleLoadTimeline()`: parse `?id` (and `?readOnly=1` → `store.readOnly`); if missing → `loadError = true` (error screen).
-2. `store.loadTimelineData(id)` → bridge **`GetTimelineData`** — populates title, author, items, settings, layoutSettings, currentProject, calendar, hiddenRanges, notes, and builds tag/character/story/picture filter maps.
-3. Then, inside the store, a `Promise.all` of four bridge calls: **`GetFilterRules(id)`**, **`GetMiscSetting('filter_and_mode', id)`**, **`GetMiscSetting('filter_panel_open', id)`**, **`GetMiscSetting('filter_display_mode', 0)`**; finally the LOD profile is parsed from `Project.Calendar.LodProfile.Profile` and the current LOD index is set to the YEARS level.
-4. `onMounted` also registers `window.onresize` plus the `keyup` / `blur` listeners that stop hold-to-pan (removed in `onBeforeUnmount`); the shortcut `keydown` listener is owned by `useShortcuts`.
+1. `onMounted` → `HandleLoadTimeline()`: parse `?id`, `?readOnly=1` → `store.readOnly`, `?characterId=` → `store.characterFocusId`. No id (a pre-warmed window) → `waitingForId` until the host's `SetTimelineId` push carries the id, `readOnly` and `characterId`; the page writes them into the URL with `history.replaceState` so F5 still works. Either path also reads `GetAppConfig` for performant panning (and, pre-warmed, the chrome theme, which may have changed since).
+2. `store.loadTimelineData(id)` → bridge **`GetTimelineData`** — populates title, author, items, settings, layoutSettings, currentProject, calendar, hiddenRanges, notes, and builds the tag / character / story / picture maps. A character window narrows the items here (above).
+3. Then a `Promise.all` of twelve bridge calls: **`GetFilterRules(id)`** and `GetMiscSetting` for `filter_and_mode`, `filter_panel_open`, `reference_timeline`, `year_offset`, `year_offset_on`, `panels_open` and `last_view` (this timeline) and `filter_display_mode`, `on_screen_controls`, `low_resource_mode` and `show_fps` (app-wide, timeline 0). A load that a newer one has overtaken stops here (`_loadSeq`).
+4. A saved underlay is fetched in the background (`restoreReference`, not awaited — it is a second full read). The LOD profile is parsed from `Project.Calendar.LodProfile.Profile`; on a first load (or when the current level is gone from the profile) `openView(last_view)` puts the view where the timeline was left — `"centre,lod"` — else `firstLook()`: the middle event (ages, periods and boundaries left out) at the closest zoom of a year or wider that shows eight events around it (`SCREENFUL`). A reload — after a shift, or closing Tags — keeps the zoom you are at.
+5. From then on the store saves `last_view` one second after the view stops moving, never in a reference or character window.
+6. A failure anywhere in the load goes to `logError` and `store.loadNotice` ("This timeline could not be loaded"), so it can't pass for an empty timeline.
+7. `onMounted` also registers the `keyup` / `blur` listeners that stop hold-to-pan and the host-push listener (`UpdateAvailable`, `ZoomChanged`, `FocusTimelineItem`, `WindowOpened` / `WindowClosed`, `YearCalendarClosed`), all removed in `onBeforeUnmount`; the shortcut `keydown` listener is owned by `useShortcuts`.
 
 ---
 

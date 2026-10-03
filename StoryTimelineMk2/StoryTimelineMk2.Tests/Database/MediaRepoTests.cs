@@ -175,7 +175,7 @@ public class MediaRepoTests
 
     // ── image helpers ─────────────────────────────────────────────────────────
 
-    private static string WritePng(string path, int width, int height)
+    internal static string WritePng(string path, int width, int height)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var bmp = new Bitmap(width, height);

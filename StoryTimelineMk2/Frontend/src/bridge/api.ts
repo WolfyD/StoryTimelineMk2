@@ -17,6 +17,7 @@ import type {
 	FilterRule,
 	FilterPreset,
 	ChromeTheme,
+	SavedAppTheme,
 	ImportPreview,
 	BackupSettings,
 	TimelineImportPreview,
@@ -137,8 +138,14 @@ export async function logError(context: string, error: unknown): Promise<string>
 	return message;
 }
 
-const pendingRequests = new Map<number, (data: any) => void>();
-const rejectRequests = new Map<number, (reason: Error) => void>();
+/** One request waiting for its reply. A reply names no action, so the request keeps it. */
+interface PendingRequest {
+	action: string;
+	resolve: (data: any) => void;
+	reject: (reason: Error) => void;
+}
+
+const pending = new Map<number, PendingRequest>();
 let messageCounter = 0;
 
 // --- Transport -------------------------------------------------------------
@@ -194,10 +201,9 @@ function openSocket() {
 function failAll(message: string) {
 	socketClosed = true;
 	socketQueue = [];
-	const waiting = [...rejectRequests.values()];
-	pendingRequests.clear();
-	rejectRequests.clear();
-	for (const reject of waiting) reject(bridgeError(message));
+	const waiting = [...pending.values()];
+	pending.clear();
+	for (const request of waiting) request.reject(bridgeError(message));
 }
 
 /** False when the message could not be handed over — the caller must fail loudly. */
@@ -229,7 +235,7 @@ function runInBrowser(message: BridgeMessage) {
 			// ponytail: alert() is all a transport has — a toast needs a store and a mounted
 			// component. A blocked pop-up must not fail silently, so crude beats invisible.
 			window.alert(`${message.action} failed:\n\n${err.message}`);
-			if (message.messageId) rejectRequests.get(message.messageId)?.(err);
+			if (message.messageId) pending.get(message.messageId)?.reject(err);
 		}
 	);
 }
@@ -241,30 +247,27 @@ function sendRequest<T>(action: string, payload: unknown = null, direct = false)
 		// centralized catch, dropped message), reject after 30s instead of
 		// leaving the caller awaiting forever.
 		const timeout = setTimeout(() => {
-			if (pendingRequests.has(id)) {
-				pendingRequests.delete(id);
-				rejectRequests.delete(id);
+			if (pending.delete(id)) {
 				console.error(`[Bridge Timeout] No reply for '${action}' after 30s`);
 				reject(bridgeError(`Bridge timeout: no reply for '${action}' after 30s`));
 			}
 		}, 30_000);
-		pendingRequests.set(id, (data) => {
-			clearTimeout(timeout);
-			rejectRequests.delete(id);
-			resolve(data);
-		});
-		rejectRequests.set(id, (reason) => {
-			pendingRequests.delete(id);
-			rejectRequests.delete(id);
-			clearTimeout(timeout);
-			console.error(`[Bridge] '${action}' failed: ${reason.message}`);
-			reject(reason);
+		pending.set(id, {
+			action,
+			resolve: (data) => {
+				clearTimeout(timeout);
+				pending.delete(id);
+				resolve(data);
+			},
+			reject: (reason) => {
+				clearTimeout(timeout);
+				pending.delete(id);
+				console.error(`[Bridge] '${action}' failed: ${reason.message}`);
+				reject(reason);
+			},
 		});
 		if (!post({ action, payload, messageId: id }, direct)) {
-			pendingRequests.delete(id);
-			rejectRequests.delete(id);
-			clearTimeout(timeout);
-			reject(bridgeError(`[Bridge Offline] Cannot request '${action}': no connection to the backend`));
+			pending.get(id)!.reject(bridgeError(`[Bridge Offline] Cannot request '${action}': no connection to the backend`));
 		}
 	});
 }
@@ -329,13 +332,6 @@ export const BackendAPI = {
 	},
 
 	// --- Timeline list ---
-
-	async ImportDatabase() {
-		const x: { status: string; message?: string } | null = await this.request('ImportDB', { args: [] });
-		// A failure rejects now; 'cancelled' and anything else means there is nothing new to show.
-		if (x?.status !== 'ok') return null;
-		return await this.request<TimelineProjectContainer>('GetAllTimelines', { args: [] });
-	},
 
 	async BrowseAndPreviewImport() {
 		return await this.request<{ status: string; preview?: ImportPreview }>('BrowseAndPreviewImport', {});
@@ -723,7 +719,7 @@ export const BackendAPI = {
 	},
 
 	async GetLayoutSettingsList() {
-		return await this.request<{ Id: string; Name: string }[]>('GetLayoutSettingsList', {});
+		return await this.request<{ Id: string; Name: string; IsBuiltin?: boolean }[]>('GetLayoutSettingsList', {});
 	},
 
 	async DeleteTimeline(id: number) {
@@ -825,10 +821,6 @@ export const BackendAPI = {
 		return await this.request<{ status: string; message?: string }>('SaveCalendar', calendar);
 	},
 
-	async CreateCalendar(cloneFrom = 'cal_default_gregorian') {
-		return await this.request<{ status: string; calendarId?: string }>('CreateCalendar', { cloneFrom });
-	},
-
 	async DeleteCalendar(id: string) {
 		return await this.request<{ status: string; reassigned?: number; message?: string }>('DeleteCalendar', { id });
 	},
@@ -844,11 +836,16 @@ export const BackendAPI = {
 	},
 
 	async GetAppConfig() {
-		return await this.request<{ DataRoot: string; DbPath: string; MediaFolder: string; chromeTheme: ChromeTheme; themeInitialized: boolean; systemPrefersDark: boolean; performantPanning: boolean; showAchievementPopups: boolean; achievementSound: boolean }>('GetAppConfig', {});
+		return await this.request<{ DataRoot: string; DbPath: string; MediaFolder: string; chromeTheme: ChromeTheme; themeInitialized: boolean; systemPrefersDark: boolean; performantPanning: boolean; showAchievementPopups: boolean; achievementSound: boolean; themes?: SavedAppTheme[]; activeThemeId?: string | null }>('GetAppConfig', {});
 	},
 
 	async SaveChromeTheme(theme: ChromeTheme) {
 		return await this.request<{ status: string }>('SaveChromeTheme', theme);
+	},
+
+	/** The user's own themes and which theme the applied one came from (D-49), replaced whole. */
+	async SaveAppThemes(themes: SavedAppTheme[], activeThemeId: string | null) {
+		return await this.request<{ status: string }>('SaveAppThemes', { themes, activeThemeId });
 	},
 
 	async SavePerformantPanning(value: boolean) {
@@ -867,8 +864,9 @@ export const BackendAPI = {
 		return await this.request<{ status: string; message?: string; path?: string }>('SetDataRoot', { path });
 	},
 
-	async MoveDataFolder(path: string) {
-		return await this.request<{ status: string; message?: string; path?: string }>('MoveDataFolder', { path });
+	/** Replies `exists` when the folder already holds a database; ask, then call again with `overwrite`. */
+	async MoveDataFolder(path: string, overwrite = false) {
+		return await this.request<{ status: string; message?: string; path?: string }>('MoveDataFolder', { path, overwrite });
 	},
 
 	OpenDataFolder() {
@@ -907,10 +905,6 @@ export const BackendAPI = {
 		return await this.request<{ status: string }>('DeleteNote', { noteId });
 	},
 
-	async GetHiddenRanges(timelineId: number) {
-		return await this.request<import('@/types/models').HiddenRange[]>('GetHiddenRanges', { timelineId });
-	},
-
 	async SaveHiddenRange(timelineId: number, startYear: number, endYear: number, label: string | null = null, id = 0) {
 		return await this.request<{ status: string; range?: import('@/types/models').HiddenRange }>('SaveHiddenRange', { timelineId, startYear, endYear, label, id });
 	},
@@ -940,6 +934,11 @@ export const BackendAPI = {
 
 	async GetLayoutSettingsById(id: string) {
 		return await this.request<LayoutSettings>('GetLayoutSettingsById', { id });
+	},
+
+	/** The layout a timeline shows now: its own when locked to one, the app theme's otherwise. */
+	async GetTimelineLayout(timelineId: number) {
+		return await this.request<LayoutSettings | null>('GetTimelineLayout', { timelineId });
 	},
 
 	async CreateLayoutPreset(name: string, cloneFrom = 'ls_default') {
@@ -978,11 +977,7 @@ export const BackendAPI = {
 		return await this.request<{ status: string }>('DeleteFilterPreset', { id });
 	},
 
-	// --- Notification settings ---
-
-	async GetNotificationSettings() {
-		return await this.request<{ showAchievementPopups: boolean; achievementSound: boolean }>('GetNotificationSettings', {})
-	},
+	// --- Notification settings (read back through GetAppConfig) ---
 
 	async SaveNotificationSettings(showAchievementPopups: boolean, achievementSound: boolean) {
 		return await this.request<{ status: string }>('SaveNotificationSettings', { showAchievementPopups, achievementSound })
@@ -1063,21 +1058,19 @@ export const BackendAPI = {
 
 // Replies and unprompted pushes from C#, whichever pipe they arrived on.
 function handleIncoming(data: BridgeMessage) {
-	if (data.messageId && pendingRequests.has(data.messageId)) {
+	const request = data.messageId ? pending.get(data.messageId) : undefined;
+	if (request) {
 		// BL-18 (FC-C1): the backend answers a failure with `{ status: 'error', message, detail }`.
 		// That used to resolve, so every caller had to remember to look — and most did not. It
 		// rejects here instead, once, and a caller that wants the message catches it.
 		const failed = data.payload as BridgeErrorPayload | null;
 		if (failed?.status === 'error') {
-			// `payload` carries `detail` (the stack) and per-action flags such as `reported`.
-			const err = bridgeError(failed.message ?? `'${data.action}' failed`, failed);
-			rejectRequests.get(data.messageId)?.(err);   // also clears both maps and the timeout
-			pendingRequests.delete(data.messageId);
-			return;
+			// `payload` carries `detail` (the stack) and per-action flags such as `reported`. A
+			// reply has no action of its own, so a message-less one is named after the request.
+			request.reject(bridgeError(failed.message ?? `'${request.action}' failed`, failed));
+		} else {
+			request.resolve(data.payload);
 		}
-		const resolveFn = pendingRequests.get(data.messageId)!;
-		resolveFn(data.payload);
-		pendingRequests.delete(data.messageId);
 	} else if (data.action) {
 		if (data.action == 'InitReload') {
 			const store = useTimelineStore();

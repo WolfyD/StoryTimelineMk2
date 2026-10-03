@@ -311,4 +311,17 @@ public class LayoutSettingsRepoTests
         var keepCount = db.QuerySingle<int>("SELECT COUNT(*) FROM layout_settings WHERE id = 'ls-keep'");
         Assert.Equal(1, keepCount);
     }
+
+    // ── ForTheme (D-47) ───────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("ls_jade", "#0f172a", "ls_jade")]    // the theme names a preset that exists
+    [InlineData("ls_gone", "#0f172a", "ls_dark")]    // names a deleted one: the dark side's default
+    [InlineData(null,      "#f0edf9", "ls_default")] // names none: the light side's default
+    public void ForTheme_TakesTheNamedPreset_ElseTheSidesDefault(string? named, string appBg, string expected)
+    {
+        using var ctx = new DbTestContext();
+        var theme = new ChromeTheme { LayoutPresetId = named, AppBg = appBg };
+        Assert.Equal(expected, new LayoutSettingsRepo().ForTheme(theme).Id);
+    }
 }

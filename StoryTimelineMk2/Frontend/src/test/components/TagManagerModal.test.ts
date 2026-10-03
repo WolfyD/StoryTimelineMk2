@@ -73,7 +73,7 @@ describe('TagManagerModal', () => {
         await flushPromises()
         expect(BackendAPI.DeleteTag).not.toHaveBeenCalled()
         expect(document.body.textContent).toContain('Used by 3 items')
-        ;(document.body.querySelector('.btn-danger') as HTMLButtonElement).click()
+        ;(document.body.querySelector('.btn--danger') as HTMLButtonElement).click()
         await flushPromises()
         expect(BackendAPI.DeleteTag).toHaveBeenCalledWith(1)
         expect(BackendAPI.GetTagList).toHaveBeenCalledTimes(2)

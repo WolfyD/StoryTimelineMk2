@@ -1,380 +1,218 @@
 <script setup lang="ts">
-import {
-    PhRuler,
-    PhUsersThree,
-    PhGraph,
-    PhMapPin,
-    PhMagnifyingGlass,
-    PhChartBar,
-    PhFunnel,
-    PhGear,
-    PhQuestion,
-    PhArrowsIn,
-    PhArrowsOut,
-    PhCalendarDots,
-    PhTag,
-    PhListPlus,
-    PhBookOpen,
-    PhInfo,
-    PhKeyboard,
-    PhBooks,
-    PhExport,
-    PhArchive,
-} from '@phosphor-icons/vue'
-import { ref } from 'vue'
-import { MOD } from '@/utils/shortcuts'
+// The sidebar: Timeline and Filter at its head, Help and Settings at its foot, and between them
+// whatever the user pinned from the ⋯ menu, in their order, against the top or the bottom. Every
+// button says what it is under its icon; a row of bare glyphs had to be hovered one by one. Like the
+// toolbar it only asks (`run`); the page carries the command out.
+import { computed } from 'vue'
+import { PhBookOpen, PhFunnel, PhGear, PhInfo, PhKeyboard, PhQuestion, PhRuler } from '@phosphor-icons/vue'
+import { useTimelineStore } from '@/stores/timelineStore'
+import { keyHint } from '@/utils/shortcuts'
+import { useMenu } from '@/utils/modal'
+import { commandById, commandShown, type TimelineCommand } from '@/utils/timelineCommands'
 
-defineProps<{
-    filterActive: boolean
-    miniMode: boolean
-    yearCalendarOpen: boolean
-    /**
-     * What the sidebar has up, window or dialog, so its button lights: 'characters', 'relations', 'map',
-     * 'archive', 'search', 'tags', 'massAdd', 'reference', 'export', 'settings', 'help'.
-     */
-    openTools?: ReadonlySet<string>
-    /** BL-66 reference window: hides everything that edits or opens child windows */
-    readOnly?: boolean
-    /** BL-15 phase 3: an appearances window is read-only but may still be exported. */
-    allowExport?: boolean
-    /** BL-66 underlay: a reference timeline is drawn underneath this one */
-    referenceActive?: boolean
+const props = defineProps<{
+    /** What is up or on, window, dialog or panel, as the host and the page name it: 'characters', 'settings', 'filter', … */
+    openTools: ReadonlySet<string>
 }>()
+const emit = defineEmits<{ run: [id: string] }>()
+const store = useTimelineStore()
 
-const emit = defineEmits<{
-    'toggle-filter': []
-    'open-settings': []
-    'open-about': []
-    'open-help': []
-    'open-shortcuts': []
-    'toggle-mini': []
-    'toggle-year-calendar': []
-    'open-tags': []
-    'open-mass-add': []
-    'open-reference': []
-    'open-export': []
-    'open-characters': []
-    'open-relations': []
-    'open-map': []
-    'open-archive': []
-    'toggle-search': []
-}>()
+const hint = (id: string) => keyHint('timeline', id)
+const tip = (label: string, id: string) => hint(id) ? `${label} (${hint(id)})` : label
 
-const helpMenuOpen = ref(false)
+// A rule set to include or exclude hides items even while the panel is shut; the count says so.
+const activeRules = computed(() => store.filterRules.filter(r => r.State !== 'neutral').length)
+const filterOn = computed(() => props.openTools.has('filter'))
 
-/** Statistics is still a placeholder; the rest lead somewhere. */
-function navClick(id: string) {
-    if (id === 'chars') emit('open-characters')
-    else if (id === 'relations') emit('open-relations')
-    else if (id === 'map') emit('open-map')
-    else if (id === 'archive') emit('open-archive')
-    else if (id === 'search') emit('toggle-search')
+// The pins, top group then bottom, with `null` for the stretch between them. A pin this window may
+// not use (an edit in a reference window) is left out rather than shown dead.
+const shown = (ids: string[]) => ids.map(id => commandById.get(id)).filter((c): c is TimelineCommand => !!c && commandShown(c, store))
+const rail = computed<(TimelineCommand | null)[]>(() => [...shown(store.railPins.top), null, ...shown(store.railPins.bottom)])
+
+const lit = (c: TimelineCommand) => c.toggle && props.openTools.has(c.id)
+function tipFor(c: TimelineCommand) {
+    if (c.group === 'windows') return lit(c) ? `${c.label} is open — click to close it` : `Open ${c.label.toLowerCase()} in its own window`
+    return tip(c.menuLabel.replace(/…$/, ''), c.id)
 }
 
-// `win` is the window a button opens, as the host names it when it announces it (WindowOpened).
-const navItems = [
-    { id: 'timeline', icon: PhRuler,            label: 'Timeline',            active: true,  available: true  },
-    { id: 'chars',    icon: PhUsersThree,        label: 'Characters',          active: false, available: true,  win: 'characters' },
-    { id: 'relations',icon: PhGraph,             label: 'Relations',           active: false, available: true,  win: 'relations' },
-    { id: 'map',      icon: PhMapPin,            label: 'Map',                 active: false, available: true,  win: 'map' },
-    { id: 'archive',  icon: PhArchive,           label: 'Archive',             active: false, available: true,  win: 'archive', edits: true },
-    { id: 'search',   icon: PhMagnifyingGlass,   label: `Search (${MOD}+F)`,   active: false, available: true,  win: 'search' },
-    { id: 'stats',    icon: PhChartBar,          label: 'Statistics',          active: false, available: false },
+const helpRows = [
+    { id: 'help',      icon: PhBookOpen, label: 'Help' },
+    { id: 'shortcuts', icon: PhKeyboard, label: 'Keyboard shortcuts' },
+    { id: 'about',     icon: PhInfo,     label: 'About Story Timeline' },
 ]
+// Beside the button, bottom edges level, so it opens up into the window instead of off its foot.
+const { open: helpOpen, at: helpAt, trigger: helpBtn, menu: helpMenu, hide: hideHelp, toggle: toggleHelp, onKeydown: onHelpKey }
+    = useMenu((r, m) => ({ x: r.right + 4, y: r.bottom - m.offsetHeight }))
+
+function pick(id: string) {
+    hideHelp(true)
+    emit('run', id)
+}
 </script>
 
 <template>
-    <nav class="activity-strip" aria-label="App navigation">
-
-        <!-- ── 3-dot actions ─────────────────────────────────────── -->
-        <slot v-if="!readOnly" name="actions" />
-
-        <!-- ── small gap ─────────────────────────────────────────── -->
-        <div class="strip-gap strip-gap--sm" />
-
-        <!-- ── Filter ───────────────────────────────────────────── -->
-        <button
-            class="strip-btn strip-btn--filter"
-            :class="{ 'strip-btn--tool-active': filterActive }"
-            aria-label="Filter"
-            data-tip="Filter"
-            @click="emit('toggle-filter')"
-        >
-            <PhFunnel :size="20" :weight="filterActive ? 'fill' : 'regular'" />
-        </button>
-
-        <!-- ── Mini mode ─────────────────────────────────────────── -->
-        <button
-            class="strip-btn strip-btn--mini"
-            :class="{ 'strip-btn--tool-active': miniMode }"
-            :aria-label="miniMode ? 'Expand timeline' : 'Minimise timeline'"
-            :data-tip="miniMode ? 'Expand timeline' : 'Minimise timeline'"
-            @click="emit('toggle-mini')"
-        >
-            <PhArrowsIn v-if="!miniMode" :size="20" />
-            <PhArrowsOut v-else :size="20" />
-        </button>
-
-        <!-- ── Year calendar ──────────────────────────────────────── -->
-        <button
-            v-if="!readOnly"
-            class="strip-btn strip-btn--year-cal"
-            :class="{ 'strip-btn--tool-active': yearCalendarOpen }"
-            aria-label="Year calendar"
-            data-tip="Year calendar"
-            @click="emit('toggle-year-calendar')"
-        >
-            <PhCalendarDots :size="20" :weight="yearCalendarOpen ? 'fill' : 'regular'" />
-        </button>
-
-        <!-- ── Tags ───────────────────────────────────────────────── -->
-        <button v-if="!readOnly" class="strip-btn strip-btn--tags" :class="{ 'strip-btn--tool-active': openTools?.has('tags') }" aria-label="Tags" data-tip="Tags" @click="emit('open-tags')">
-            <PhTag :size="20" :weight="openTools?.has('tags') ? 'fill' : 'regular'" />
-        </button>
-
-        <!-- ── Mass add ───────────────────────────────────────────── -->
-        <button v-if="!readOnly" class="strip-btn strip-btn--mass-add" :class="{ 'strip-btn--tool-active': openTools?.has('massAdd') }" aria-label="Mass add items" data-tip="Mass add items" @click="emit('open-mass-add')">
-            <PhListPlus :size="20" :weight="openTools?.has('massAdd') ? 'fill' : 'regular'" />
-        </button>
-
-        <!-- ── Reference timeline (BL-66) ─────────────────────────── -->
-        <button v-if="!readOnly" class="strip-btn strip-btn--reference" :class="{ 'strip-btn--tool-active': referenceActive || openTools?.has('reference') }" aria-label="Reference timeline (R)" data-tip="Reference timeline (R)" @click="emit('open-reference')">
-            <PhBooks :size="20" :weight="referenceActive || openTools?.has('reference') ? 'fill' : 'regular'" />
-        </button>
-
-        <!-- ── gap + separator ───────────────────────────────────── -->
-        <div class="strip-gap strip-gap--md" />
-        <div class="strip-separator" />
-
-        <!-- ── Navigation icons ──────────────────────────────────── -->
-        <button
-            v-for="item in navItems.filter(i => i.available && !(readOnly && i.edits))"
-            :key="item.id"
-            class="strip-btn"
-            :class="{
-                'strip-btn--active':   item.active,
-                'strip-btn--tool-active': !!item.win && !!openTools?.has(item.win),
-                'strip-btn--disabled': !item.available,
-                [`strip-btn--nav-${item.id}`]: true,
-            }"
-            :aria-label="item.available ? item.label : `${item.label} (coming soon)`"
-            :data-tip="item.available ? item.label : `${item.label} (coming soon)`"
-            :tabindex="item.available ? 0 : -1"
-            @click="navClick(item.id)"
-        >
-            <component
-                :is="item.icon"
-                :size="20"
-                :weight="item.active ? 'duotone' : item.win && openTools?.has(item.win) ? 'fill' : 'regular'"
-            />
-        </button>
-
-        <!-- ── big spacer ────────────────────────────────────────── -->
-        <div class="strip-spacer" />
-
-        <!-- ── Export (whole timeline / my work) ────────────────── -->
-        <button v-if="!readOnly || allowExport" class="strip-btn strip-btn--export" :class="{ 'strip-btn--tool-active': openTools?.has('export') }" aria-label="Export…" data-tip="Export…" @click="emit('open-export')">
-            <PhExport :size="20" :weight="openTools?.has('export') ? 'fill' : 'regular'" />
-        </button>
-
-        <!-- ── Help / About flyout ──────────────────────────────── -->
-        <div class="strip-help-wrap">
-            <button
-                class="strip-btn strip-btn--about"
-                :class="{ 'strip-btn--tool-active': helpMenuOpen || openTools?.has('help') }"
-                aria-label="Help / About"
-                data-tip="Help / About"
-                @click="helpMenuOpen = !helpMenuOpen"
-            >
-                <PhQuestion :size="20" :weight="helpMenuOpen || openTools?.has('help') ? 'fill' : 'regular'" />
-            </button>
-            <Transition name="flyout">
-                <div v-if="helpMenuOpen" class="help-flyout">
-                    <button class="flyout-item" @click="emit('open-help'); helpMenuOpen = false">
-                        <PhBookOpen :size="15" /> Help
-                    </button>
-                    <button class="flyout-item" @click="emit('open-shortcuts'); helpMenuOpen = false">
-                        <PhKeyboard :size="15" /> Shortcuts
-                    </button>
-                    <button class="flyout-item" @click="emit('open-about'); helpMenuOpen = false">
-                        <PhInfo :size="15" /> About
-                    </button>
-                </div>
-            </Transition>
+    <!-- A right-click anywhere on the sidebar is the short way to arranging it; ⋯ has the long way. -->
+    <nav class="activity-strip" aria-label="Project" @contextmenu.prevent="emit('run', 'sidebar')">
+        <div class="strip-btn strip-btn--nav-timeline strip-btn--active" aria-current="page">
+            <PhRuler :size="20" weight="duotone" />
+            <span>Timeline</span>
         </div>
 
-        <Teleport to="body">
-            <div v-if="helpMenuOpen" class="help-backdrop" @click="helpMenuOpen = false" />
-        </Teleport>
-
-        <!-- ── Gear — alone at bottom ────────────────────────────── -->
         <button
-            v-if="!readOnly"
-            class="strip-btn strip-btn--settings"
-            :class="{ 'strip-btn--tool-active': openTools?.has('settings') }"
-            aria-label="Settings"
-            data-tip="Settings"
-            @click="emit('open-settings')"
+            class="strip-btn strip-btn--filter" :class="{ 'strip-btn--tool-active': filterOn, 'has-count': activeRules }" type="button"
+            :aria-pressed="filterOn"
+            :aria-label="activeRules ? `Filter, ${activeRules} active` : 'Filter'"
+            :data-tip="tip(activeRules ? `Filter — ${activeRules} active` : 'Filter', 'filter')"
+            @click="emit('run', 'filter')"
         >
-            <PhGear :size="20" :weight="openTools?.has('settings') ? 'fill' : 'regular'" />
+            <PhFunnel :size="20" :weight="filterOn || activeRules ? 'fill' : 'regular'" />
+            <span>Filter</span>
+            <span v-if="activeRules" class="strip-count">{{ activeRules }}</span>
         </button>
 
+        <template v-for="c in rail" :key="c?.id ?? 'gap'">
+            <div v-if="!c" class="strip-spacer" />
+            <button
+                v-else
+                class="strip-btn" :class="[`strip-btn--nav-${c.id}`, { 'strip-btn--tool-active': lit(c) }]" type="button"
+                :aria-pressed="c.toggle ? lit(c) : undefined"
+                :data-tip="tipFor(c)"
+                @click="emit('run', c.id)"
+            >
+                <component :is="c.icon" :size="20" :weight="lit(c) ? 'fill' : 'regular'" />
+                <span>{{ c.label }}</span>
+            </button>
+        </template>
+
+        <button
+            ref="helpBtn" class="strip-btn strip-btn--about" :class="{ 'strip-btn--tool-active': openTools.has('help'), on: helpOpen }" type="button"
+            aria-haspopup="menu" :aria-expanded="helpOpen"
+            @click="toggleHelp"
+        >
+            <PhQuestion :size="20" :weight="helpOpen || openTools.has('help') ? 'fill' : 'regular'" />
+            <span>Help</span>
+        </button>
+        <button
+            v-if="!store.readOnly" class="strip-btn strip-btn--settings" :class="{ 'strip-btn--tool-active': openTools.has('settings') }" type="button"
+            :data-tip="tip('Timeline settings', 'settings')"
+            @click="emit('run', 'settings')"
+        >
+            <PhGear :size="20" :weight="openTools.has('settings') ? 'fill' : 'regular'" />
+            <span>Settings</span>
+        </button>
+
+        <Teleport to="body">
+            <div
+                v-if="helpOpen" ref="helpMenu" class="popmenu help-flyout" role="menu" aria-label="Help"
+                :style="{ left: helpAt.x + 'px', top: helpAt.y + 'px' }"
+                @keydown="onHelpKey"
+            >
+                <button
+                    v-for="r in helpRows" :key="r.id"
+                    class="popmenu-item flyout-item" :data-cmd="r.id" type="button" role="menuitem" tabindex="-1"
+                    @click="pick(r.id)"
+                >
+                    <component :is="r.icon" :size="15" />
+                    <span>{{ r.label }}</span>
+                    <span class="kbd">{{ hint(r.id) }}</span>
+                </button>
+            </div>
+        </Teleport>
     </nav>
 </template>
 
 <style scoped lang="scss">
 .activity-strip {
-    width: 48px;
-    height: 100%;
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    flex-shrink: 0;
-    background: linear-gradient(180deg, var(--app-surface-raised, #182236) 0%, var(--app-surface, #0c1422) 100%);
-    border-right: 1px solid color-mix(in srgb, var(--app-border, #2d3a56) 40%, transparent);
+    gap: 2px;
+    width: 76px;
+    height: 100%;
+    padding: 8px 0;
+    background: var(--app-surface);
+    border-right: 1px solid var(--app-border);
     user-select: none;
 }
 
-// ── Spacing helpers ────────────────────────────────────────────────────────────
-
-.strip-spacer {
-    flex: 1;
-}
-
-.strip-gap {
-    flex-shrink: 0;
-    &--sm { height: 4px; }
-    &--md { height: 10px; }
-}
-
-.strip-btn--filter {
-	margin-top: 21px;
-}
-
-.strip-separator {
-    width: 26px;
-    height: 1px;
-    background: color-mix(in srgb, var(--app-border, #2d3a56) 35%, transparent);
-    margin: 0 auto 4px;
-    flex-shrink: 0;
-}
-
-// ── Buttons ───────────────────────────────────────────────────────────────────
+.strip-spacer { flex: 1; }
 
 .strip-btn {
-    width: 48px;
-    height: 44px;
+    position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    background: transparent;
-    border: none;
-    border-left: 2px solid transparent;
-    color: var(--tb-btn-color, #3d5166);
-    cursor: pointer;
+    gap: 4px;
+    height: 56px;
+    margin: 0 6px;
     padding: 0;
-    transition: color 0.14s, background 0.14s, border-color 0.14s;
-    position: relative;
+    font: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: var(--app-text-muted);
+    background: none;
+    border: 0;
+    border-radius: var(--app-radius);
+    cursor: pointer;
+    transition: color 0.12s ease, background-color 0.12s ease;
 
-    &:hover:not(.strip-btn--active):not(.strip-btn--disabled):not(.strip-btn--tool-active) {
-        color: var(--tb-btn-hover-color, #8ca5bc);
-        background: var(--tb-btn-hover-bg, radial-gradient(ellipse 80% 70% at 50% 45%, rgba(255,255,255,0.07) 0%, transparent 100%));
-    }
+    &:hover, &.on { color: var(--app-text); background: var(--app-hover-bg); }
 
-    // Current section (timeline)
+    // Where you are: an accent bar against the window edge, the way a tab marks the open page.
     &--active {
-        color: var(--app-accent-hover, #818cf8);
-        border-left-color: var(--app-accent, #6366f1);
-        background: linear-gradient(
-            90deg,
-            rgba(99, 102, 241, 0.16) 0%,
-            rgba(99, 102, 241, 0.04) 100%
-        );
-    }
+        color: var(--app-text);
+        background: color-mix(in srgb, var(--app-accent) 16%, transparent);
+        cursor: default;
 
-    // Tool active (filter on / calendar open)
-    &--tool-active {
-        color: var(--app-tool-active-color, #86efac);
-        border-left-color: var(--app-tool-active-border, #4ade80);
-        background: linear-gradient(
-            90deg,
-            color-mix(in srgb, var(--app-tool-active-border, #4ade80) 14%, transparent) 0%,
-            color-mix(in srgb, var(--app-tool-active-border, #4ade80) 3%, transparent) 100%
-        );
-
-        &:hover {
-            color: var(--app-tool-active-color, #86efac);
-            background: linear-gradient(
-                90deg,
-                color-mix(in srgb, var(--app-tool-active-border, #4ade80) 22%, transparent) 0%,
-                color-mix(in srgb, var(--app-tool-active-border, #4ade80) 6%, transparent) 100%
-            );
+        &:hover { background: color-mix(in srgb, var(--app-accent) 16%, transparent); }
+        &::before {
+            content: '';
+            position: absolute;
+            left: -6px;
+            top: 14px;
+            bottom: 14px;
+            width: 3px;
+            border-radius: 0 3px 3px 0;
+            background: var(--app-accent);
         }
     }
 
-    // Future features — ghosted
-    &--disabled {
-        color: var(--tb-btn-color, #3d5166);
-        opacity: 0.28;
-        cursor: default;
-        pointer-events: none;
+    // Open in a window of its own, or on (this dialog is up, the panel is out): the "on" colour, and a dot like a dock's.
+    &--tool-active {
+        color: var(--app-tool-active-color);
+
+        &::after {
+            content: '';
+            position: absolute;
+            top: 9px;
+            right: 12px;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--app-tool-active-border);
+        }
     }
+
+    // The count of rules hiding items takes the dot's corner.
+    &.has-count::after { display: none; }
 }
 
-// ── Help / About flyout ───────────────────────────────────────────────────────
-
-.strip-help-wrap {
-    position: relative;
-}
-
-.help-flyout {
+.strip-count {
     position: absolute;
-    left: 52px;
-    bottom: 0;
-    background: var(--app-surface-raised, #141e33);
-    border: 1px solid var(--app-border, #2d3a56);
-    border-radius: 7px;
-    box-shadow: 0 8px 28px #00000060;
-    overflow: hidden;
-    z-index: 200;
-    white-space: nowrap;
+    top: 6px;
+    right: 8px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    color: var(--app-bg);
+    background: var(--app-tool-active-border);
 }
 
-.flyout-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 9px 16px;
-    background: none;
-    border: none;
-    color: var(--app-text-muted, #94a3b8);
-    font-size: 0.82em;
-    font-weight: 500;
-    cursor: pointer;
-    transition: color 0.13s, background 0.13s;
-
-    &:hover {
-        color: var(--app-text, #e2e8f0);
-        background: #ffffff0e;
-    }
-
-    & + & {
-        border-top: 1px solid color-mix(in srgb, var(--app-border, #2d3a56) 50%, transparent);
-    }
-}
-
-.help-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 199;
-}
-
-// flyout transition
-.flyout-enter-active, .flyout-leave-active {
-    transition: opacity 0.13s ease, transform 0.13s ease;
-}
-.flyout-enter-from, .flyout-leave-to {
-    opacity: 0;
-    transform: translateX(-6px);
-}
+.help-flyout { min-width: 240px; }
 </style>

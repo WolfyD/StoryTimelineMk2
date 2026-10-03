@@ -64,7 +64,7 @@ namespace StoryTimelineMk2.Forms
                 Logger.Info("f_Timeline.Prewarm", "EnsureCoreWebView2Async starting");
                 var env = await WebView2EnvironmentFactory.GetAsync("timeline");
                 await form.wv_Timeline.EnsureCoreWebView2Async(env);
-                form.wv_Timeline.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                form.ApplyChromeColor();
                 Logger.Info("f_Timeline.Prewarm", "EnsureCoreWebView2Async complete");
 
                 // Pre-navigate so Vue bootstraps in the background (release builds only)
@@ -137,7 +137,7 @@ namespace StoryTimelineMk2.Forms
                     Logger.Info("f_Timeline.Load", "WebView2 already initialized (pre-warmed)");
                 }
                 var coreWV = wv_Timeline.CoreWebView2!;
-                wv_Timeline.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                ApplyChromeColor();
 
                 string mediaFolder = AppConfig.Instance.GetMediaFolder();
                 Directory.CreateDirectory(mediaFolder);
@@ -189,7 +189,7 @@ namespace StoryTimelineMk2.Forms
 
                     Logger.Info("f_Timeline.Load", "Navigate starting");
                     string query = $"?id={TimelineId}" + (ReadOnly ? "&readOnly=1" : "")
-                                 + (string.IsNullOrEmpty(CharacterId) ? "" : $"&characterId={CharacterId}");
+                                 + (string.IsNullOrEmpty(CharacterId) ? "" : $"&characterId={Uri.EscapeDataString(CharacterId)}");
                     if (Directory.Exists(distPath))
                     {
                         coreWV.SetVirtualHostNameToFolderMapping("app.local", distPath, CoreWebView2HostResourceAccessKind.Allow);

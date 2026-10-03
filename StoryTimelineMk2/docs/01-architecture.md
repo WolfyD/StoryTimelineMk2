@@ -57,7 +57,7 @@ Additional data channel: `f_Timeline` and `f_AddEditItem` map the media folder t
 
 - **Frontend** — `Frontend/src/bridge/api.ts`: `BackendAPI.send(action, payload)` is fire-and-forget; `BackendAPI.request<T>(action, payload)` assigns an incrementing `messageId`, stores a resolver in a `pendingRequests` map, and posts `{ action, payload, messageId }` (`api.ts:27-46`).
 - **Backend** — `Bridge/MessageRouter.cs`: each window constructs a `MessageRouter(CoreWebView2, parentForm)` (`MessageRouter.cs:20`). Incoming messages are deserialized into `Bridge/BridgeMessage.cs` and dispatched by a `switch` on the `action` string in `RouteMessage()` (`MessageRouter.cs:41`); replies go back through `ReplyToVue(messageId, payload)`.
-- Typical actions: `GetTimelineData`, `SaveItem`, `GetAllTimelines`, `GetTimelineCharacters`, `GetTimelineStories`, `SearchBooks`, `ImportDB`, `OpenAddEditItemWindow`, `SaveSettings`, `SaveLayoutSettings`.
+- Typical actions: `GetTimelineData`, `SaveItem`, `GetAllTimelines`, `GetTimelineCharacters`, `GetTimelineStories`, `SearchBooks`, `ExecuteImportDB`, `OpenAddEditItemWindow`, `SaveSettings`, `SaveLayoutSettings`.
 - The router also opens native windows on request: it constructs `new f_Timeline()` (`MessageRouter.cs:174`), `new f_AddEditItem { … }` (`MessageRouter.cs:246`), and `new f_Calendar { CalendarId = … }` (`MessageRouter.cs:799`).
 
 ## 3. Vite Entry Points and Their Host Windows

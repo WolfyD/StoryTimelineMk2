@@ -9,6 +9,7 @@ import { PhBookOpenText, PhPalette, PhStack, PhStar, PhTag, PhTrash, PhX } from 
 import { BackendAPI, logError } from '@/bridge/api'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { ALL_LODS_MASK, DEFAULT_SWATCHES, loadSwatches } from '@/utils/timelinePrefs'
+import { plural } from '@/utils/plural'
 import BaseModal from '@/components/BaseModal.vue'
 import LodMaskModal from '@/components/LodMaskModal.vue'
 import type { BulkItemEdit, Story, TimelineItem } from '@/types/models'
@@ -40,7 +41,7 @@ const tagName = ref('')
 const storyId = ref('')
 
 const n = computed(() => props.items.length)
-const applyLabel = computed(() => `Apply to ${n.value} item${n.value === 1 ? '' : 's'}`)
+const applyLabel = computed(() => `Apply to ${plural(n.value, 'item')}`)
 /** Tags are stored lowercased and trimmed; Remove needs one that exists. */
 const tagMatch = computed(() => props.tags.find(t => t.Name === tagName.value.trim().toLowerCase()))
 const tagBinned = computed(() => props.binned.includes(tagName.value.trim().toLowerCase()))
@@ -109,7 +110,7 @@ async function apply(edit: Omit<BulkItemEdit, 'ids'>) {
             v-model="lodMask"
             :lod-profile="store.lodProfile"
             :title="TITLES.lod"
-            :hint="`Replaces the setting of the ${n} ticked item${n === 1 ? '' : 's'}.`"
+            :hint="`Replaces the setting of the ${plural(n, 'ticked item')}.`"
             :apply-label="applyLabel"
             :close-on-apply="false"
             :busy="busy"

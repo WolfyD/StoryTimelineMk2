@@ -78,7 +78,7 @@ namespace StoryTimelineMk2.Forms
                     await wv_Calendar.EnsureCoreWebView2Async(webEnvironment);
                 }
                 var coreWV = wv_Calendar.CoreWebView2!;
-                wv_Calendar.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                ApplyChromeColor();
 
                 coreWV.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
 

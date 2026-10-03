@@ -165,7 +165,7 @@ Specs import `test`/`expect` from `./fixtures`, not from `@playwright/test`.
 | `StoryTimeline.Data/Database/DatabaseImporter.cs` | `DatabaseImporterTests.cs` — v1 legacy import, preview, v2 migrate-then-merge (old-schema backup gets new-column defaults, real `CreateBackup` round-trip, newer-version backup refused as `MigrationException` with the picked path and no scratch file left behind, scratch cleaned up on success) |
 | `ErrorReport.cs` | `ErrorReportTests.cs` — migration report lists database, schema/app versions, stage, backup (or "not modified"), log path, inner exception + stack; plain exceptions get type/message/stack |
 | Cross-table scenarios | `DbStressTests.cs` — backup/restore round-trips across every table, cascade deletes, multi-checkpoint restore, full lifecycle |
-| **Gaps** | Every public method on every `StoryTimeline.Data/Database/*` class is exercised except `DatabaseImporter.HandleDBImport` (opens a file dialog). `Bridge/MessageRouter.cs` and everything under `Forms/` (incl. `f_ErrorReport`) have **no unit tests at all** (covered only indirectly by real E2E). |
+| **Gaps** | Every public method on every `StoryTimeline.Data/Database/*` class is exercised. `Bridge/MessageRouter.cs` and everything under `Forms/` (incl. `f_ErrorReport`) have **no unit tests at all** (covered only indirectly by real E2E). |
 
 ### Frontend (Vitest)
 
@@ -177,6 +177,8 @@ Specs import `test`/`expect` from `./fixtures`, not from `@playwright/test`.
 | `stores/timelineStore.ts` | `test/stores/timelineStore.test.ts`, `timelineStore.extended.test.ts` |
 | `bridge/api.ts` | `test/bridge/api.test.ts` |
 | `pages/TimelineApp.vue` | `test/components/TimelineApp.test.ts` |
+| `components/TimelineToolbar.vue`, `components/TimelineActivityStrip.vue` | `test/components/TimelineToolbar.test.ts`, `TimelineActivityStrip.test.ts` |
+| `components/HiddenRangesModal.vue`, `ShiftItemsModal.vue`, `ItemVisibilityModal.vue` | `test/components/HiddenRangesModal.test.ts`, `ShiftItemsModal.test.ts`, `ItemVisibilityModal.test.ts` |
 | `pages/EditItem.vue` | `test/components/EditItem.test.ts` |
 | `pages/CalendarApp.vue` | `test/pages/CalendarApp.test.ts` |
 | `components/TimelineNotesPanel.vue` | `test/components/TimelineNotesPanel.test.ts` |
@@ -186,7 +188,8 @@ Specs import `test`/`expect` from `./fixtures`, not from `@playwright/test`.
 | `components/SelectCalendarModal.vue` | `test/components/SelectCalendarModal.test.ts` |
 | `components/WeekDayPicker.vue` | `test/components/WeekDayPicker.test.ts` |
 | `components/CalendarDayPicker.vue` | `test/components/CalendarDayPicker.test.ts` |
-| **Gaps** | `utils/filterMatcher.ts` (no unit test despite being pure logic — easy win). `pages/SettingsApp.vue`. ~24 untested components, notably `TimelineCanvas.vue` (Konva canvas — only E2E coverage), `TimelineMinimap`, `TimelineDataPanel`, `TimelineGalleryPanel`, `TimelineFilterPanel` / `TimelineFilterSetupModal`, `ProjectContainer`, `LodDateInput`, `RelativeRuleEditor`, `CalendarManagerModal` / `CalendarMonthGrid` / `CalendarYearView` / `CalendarViewModal`, `AppSettingsModal`, `FontPicker`, `ImagePickerModal`, and the small modals (`ConfirmDelete`, `DuplicateTimeline`, `ExportTimeline`, `EditTimeline`). |
+| Everything else | The rest of `test/` is named after its source: `test/components/<Component>.test.ts`, `test/pages/<Page>.test.ts`, `test/utils/<util>.test.ts` (the Archive tabs, calendar manager and month grid, app settings, export / import, the map and relations utils, …). |
+| **Gaps** | `utils/filterMatcher.ts` (no unit test despite being pure logic — easy win). Untested components, notably `TimelineCanvas.vue` (Konva canvas — only E2E coverage), `TimelineMinimap`, `TimelineDataPanel`, `TimelineGalleryPanel`, `TimelineFilterPanel` / `TimelineFilterSetupModal`, `ProjectContainer`, `LodDateInput`, `RelativeRuleEditor`, `CalendarYearView` / `CalendarViewModal`, `FontPicker`, `ImagePickerModal`, and the small modals (`ConfirmDeleteModal`, `DuplicateTimelineModal`, `EditTimelineModal`). |
 
 ### E2E specs
 

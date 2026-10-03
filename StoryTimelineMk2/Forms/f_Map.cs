@@ -91,7 +91,7 @@ namespace StoryTimelineMk2.Forms
                     await wv_Map.EnsureCoreWebView2Async(webEnvironment);
                 }
                 var coreWV = wv_Map.CoreWebView2!;
-                wv_Map.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                ApplyChromeColor();
 
                 coreWV.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
 

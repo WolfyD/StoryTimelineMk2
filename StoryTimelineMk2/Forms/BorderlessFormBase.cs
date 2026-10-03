@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.WinForms;
 
 namespace StoryTimelineMk2.Forms
 {
@@ -80,6 +81,9 @@ namespace StoryTimelineMk2.Forms
         {
             base.OnHandleCreated(e);
             ApplyRoundedRegion();
+            // Before the first frame, so the WebView2 paints the theme's background while the page
+            // loads rather than the Designer's navy (D-48).
+            ApplyChromeColor();
         }
 
         // Pre-warmed forms are constructed long before they are shown and the user may
@@ -91,17 +95,28 @@ namespace StoryTimelineMk2.Forms
         }
 
         /// <summary>
-        /// Paints the resize rim with the current theme's title-bar start color so it
-        /// blends with the Vue chrome. Called on show and when the theme is saved.
+        /// Paints the resize rim with the current theme's title-bar start color so it blends with
+        /// the Vue chrome, and gives every WebView2 on the form the theme's page background for the
+        /// frames before the page paints: with a light theme those frames used to be navy, a flash
+        /// on every window open. Called when the handle is created, on show, after a WebView2 is
+        /// initialized and when the theme is saved.
         /// </summary>
         public void ApplyChromeColor()
         {
-            var hex = AppConfig.Instance.ChromeTheme.TbBgFrom;
-            try { BackColor = ColorTranslator.FromHtml(hex); }
-            catch (Exception ex)
+            var theme = AppConfig.Instance.ChromeTheme;
+            BackColor = Parse(theme.TbBgFrom, "tbBgFrom") ?? BackColor;
+            if (Parse(theme.AppBg, "appBg") is Color page)
+                foreach (var wv in Controls.OfType<WebView2>()) wv.DefaultBackgroundColor = page;
+
+            // The theme editor accepts free text; an unparsable color keeps the previous one.
+            static Color? Parse(string hex, string token)
             {
-                // The theme editor accepts free text; an unparsable color keeps the previous rim
-                Logger.Error("BorderlessFormBase.ApplyChromeColor", new FormatException($"tbBgFrom '{hex}'", ex));
+                try { return ColorTranslator.FromHtml(hex); }
+                catch (Exception ex)
+                {
+                    Logger.Error("BorderlessFormBase.ApplyChromeColor", new FormatException($"{token} '{hex}'", ex));
+                    return null;
+                }
             }
         }
 

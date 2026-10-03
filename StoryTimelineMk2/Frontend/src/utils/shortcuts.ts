@@ -57,11 +57,12 @@ export const SHORTCUTS: Shortcut[] = [
     { id: 'filter',       keys: 'F',            group: 'Panels & windows', label: 'Filter panel',      context: 'timeline' },
     { id: 'tags',         keys: 'T',            group: 'Panels & windows', label: 'Tags',              context: 'timeline' },
     { id: 'yearCalendar', keys: 'Y',            group: 'Panels & windows', label: 'Year calendar',     context: 'timeline' },
-    { id: 'miniMode',     keys: 'M',            group: 'Panels & windows', label: 'Mini mode',         context: 'timeline' },
+    { id: 'miniMode',     keys: 'M',            group: 'Panels & windows', label: 'Reading view — the panels big, the timeline a strip', context: 'timeline' },
+    { id: 'panels',       keys: 'Shift+P',      group: 'Panels & windows', label: 'Panels — the gallery, notes and contents above the timeline', context: 'timeline' },
     { id: 'massAdd',      keys: 'Shift+M',      group: 'Panels & windows', label: 'Mass add items',    context: 'timeline' },
     { id: 'settings',     keys: 'Ctrl+,',       group: 'Panels & windows', label: 'Timeline settings', context: 'timeline' },
-    { id: 'actionsMenu',  keys: 'Ctrl+Shift+A', group: 'Panels & windows', label: 'Actions menu',      context: 'timeline' },
-    { id: 'reference',    keys: 'R',            group: 'Panels & windows', label: 'Reference timeline — open another timeline read-only in its own window', context: 'timeline' },
+    { id: 'actionsMenu',  keys: 'Ctrl+Shift+A', group: 'Panels & windows', label: 'More menu (⋯ on the toolbar)', context: 'timeline' },
+    { id: 'reference',    keys: 'R',            group: 'Panels & windows', label: 'Reference timeline — draw another timeline underneath, or open it read-only in its own window', context: 'timeline' },
 
     { id: 'help',          keys: 'F1',     group: 'App', label: 'Help',                  context: 'timeline', fixed: true },
     { id: 'shortcuts',     keys: 'F2',     group: 'App', label: 'This list',             context: 'timeline', fixed: true },
@@ -136,6 +137,13 @@ export function chordParts(chord: string): string[] {
     if (chord === '+') return ['+']
     const parts = chord.endsWith('++') ? [...chord.slice(0, -2).split('+'), '+'] : chord.split('+')
     return parts.map(p => (IS_MAC ? MAC_LABELS[p] : undefined) ?? KEY_LABELS[p] ?? p)
+}
+
+/** A shortcut's first chord as one key-cap string — "Ctrl+Shift+A", "⌘⇧A", "T" — or '' if it has none. */
+export function keyHint(context: ShortcutContext, id: string): string {
+    const s = SHORTCUTS.find(x => x.context === context && x.id === id)
+    const chord = s && keysOf(s)[0]
+    return chord ? chordParts(chord).join(IS_MAC ? '' : '+') : ''
 }
 
 const isFKey = (key: string) => /^F\d{1,2}$/.test(key)

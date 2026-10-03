@@ -18,11 +18,11 @@ async function waitForCharacterTimeline(ctx: BrowserContext): Promise<Page> {
   throw new Error('CDP: no character-focused timeline window appeared')
 }
 
-/** The total the info bar reports, which is what a broadcast has to move. */
+/** The total the status bar reports ("N items" / "S of N items"), which is what a broadcast has to move. */
 async function itemCount(tl: Page): Promise<number> {
   const text = await tl.locator('#timeline-info-left').textContent()
-  const match = text?.match(/Items:\s*(\d+)/)
-  if (!match) throw new Error(`no item count in info bar: ${text}`)
+  const match = text?.match(/(\d+) items?/)
+  if (!match) throw new Error(`no item count in status bar: ${text}`)
   return parseInt(match[1]!, 10)
 }
 

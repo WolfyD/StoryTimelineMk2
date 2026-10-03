@@ -72,7 +72,7 @@ namespace StoryTimelineMk2.Forms
                 if (Directory.Exists(distPath))
                 {
                     var coreWV = form.wv_Relations.CoreWebView2!;
-                    form.wv_Relations.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                    form.ApplyChromeColor();
                     string mediaFolder = AppConfig.Instance.GetMediaFolder();
                     Directory.CreateDirectory(mediaFolder);
                     coreWV.SetVirtualHostNameToFolderMapping(
@@ -116,7 +116,7 @@ namespace StoryTimelineMk2.Forms
                     await wv_Relations.EnsureCoreWebView2Async(webEnvironment);
                 }
                 var coreWV = wv_Relations.CoreWebView2!;
-                wv_Relations.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                ApplyChromeColor();
 
                 coreWV.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
 

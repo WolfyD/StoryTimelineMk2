@@ -707,13 +707,27 @@ public class ItemRepoTests
         repo.SaveItemFull(item, [], [], [], []);
         string dest = Path.Combine(ctx.TempDir, "it's a copy.sqlite");
         File.WriteAllText(dest, "stale");
+        // What a replaced database leaves beside it; SQLite would replay the WAL onto the new file.
+        File.WriteAllText(dest + "-wal", "stale");
+        File.WriteAllText(dest + "-shm", "stale");
 
         repo.VacuumInto(dest);
 
+        Assert.False(File.Exists(dest + "-wal"));
+        Assert.False(File.Exists(dest + "-shm"));
         using (var copy = new SqliteConnection($"Data Source={dest}"))
         {
             copy.Open();
             Assert.Equal("Test Event", copy.QuerySingle<string>("SELECT title FROM items WHERE id = @Id", new { item.Id }));
+        }
+
+        // The copy was just open through a pooled connection, which still holds the file:
+        // a folder the app has used before looks like this, and it has to be replaceable.
+        repo.VacuumInto(dest);
+        using (var copy = new SqliteConnection($"Data Source={dest}"))
+        {
+            copy.Open();
+            Assert.Equal(1, copy.QuerySingle<int>("SELECT COUNT(*) FROM items WHERE id = @Id", new { item.Id }));
         }
         SqliteConnection.ClearAllPools(); // let DbTestContext delete the temp folder
     }

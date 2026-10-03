@@ -58,7 +58,7 @@ function startDrag(e: PointerEvent) {
             <div class="bm-header" data-tip="Drag to move" @pointerdown="startDrag">
                 <slot name="header">
                     <span class="bm-title">{{ title ?? '' }}</span>
-                    <button class="bm-close" @click="emit('close')"><PhX :size="18" /></button>
+                    <button class="bm-close" type="button" aria-label="Close" data-tip="Close" @click="emit('close')"><PhX :size="18" /></button>
                 </slot>
             </div>
             <slot />

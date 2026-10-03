@@ -167,7 +167,7 @@ onUnmounted(() => window.removeEventListener('calendars-changed', load))
 
         <ConfirmDeleteModal
             v-if="deleteTarget"
-            heading="Delete Calendar"
+            heading="Delete calendar"
             :title="deleteTarget.Name"
             :sub="deleteSub(deleteTarget)"
             @close="deleteTarget = null"

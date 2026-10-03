@@ -9,6 +9,12 @@ namespace StoryTimelineMk2.Bridge
     /// without a window, a file dialog or a shell. Both the WinForms host and the local server
     /// (BL-68) dispatch into this, so nothing here may reference WinForms.
     /// Replies go out through an <see cref="IBridgeChannel"/> rather than a WebView2 directly.
+    /// <para>
+    /// Handlers do not catch. Both hosts wrap the dispatch in a safety net that logs the stack
+    /// and replies <c>{ status: "error", message, detail }</c>, which the page shows; a catch
+    /// here could only say less. The exceptions are the handlers whose reply shape differs by
+    /// contract — <see cref="HandleGetLayoutSettingsById"/> answers null — or that run async.
+    /// </para>
     /// </summary>
     public sealed partial class DataActions
     {
@@ -88,17 +94,16 @@ namespace StoryTimelineMk2.Bridge
                 case "SaveTimelineInfo":         HandleSaveTimelineInfo(message); break;
                 case "GetCalendarList":          HandleGetCalendarList(message); break;
                 case "GetLayoutSettingsById":    HandleGetLayoutSettingsById(message); break;
+                case "GetTimelineLayout":        HandleGetTimelineLayout(message); break;
                 case "CreateLayoutPreset":       HandleCreateLayoutPreset(message); break;
                 case "SaveLayoutSettings":       HandleSaveLayoutSettings(message); break;
                 case "GetCalendarById":          HandleGetCalendarById(message); break;
                 case "SaveCalendar":             HandleSaveCalendar(message); break;
-                case "CreateCalendar":           HandleCreateCalendar(message); break;
                 case "DeleteCalendar":           HandleDeleteCalendar(message); break;
                 case "GetItemsForYear":          HandleGetItemsForYear(message); break;
                 case "DeleteItem":               HandleDeleteItem(message); break;
                 case "SaveNote":                 HandleSaveNote(message); break;
                 case "DeleteNote":               HandleDeleteNote(message); break;
-                case "GetHiddenRanges":          HandleGetHiddenRanges(message); break;
                 case "SaveHiddenRange":          HandleSaveHiddenRange(message); break;
                 case "DeleteHiddenRange":        HandleDeleteHiddenRange(message); break;
                 case "ShiftTimelineItems":       HandleShiftTimelineItems(message); break;
@@ -121,7 +126,6 @@ namespace StoryTimelineMk2.Bridge
                 case "DeleteFilterPreset":       HandleDeleteFilterPreset(message); break;
                 case "GetMiscSetting":           HandleGetMiscSetting(message); break;
                 case "SetMiscSetting":           HandleSetMiscSetting(message); break;
-                case "GetNotificationSettings":  HandleGetNotificationSettings(message); break;
                 case "SaveNotificationSettings": HandleSaveNotificationSettings(message); break;
                 case "SaveTimelineMinimised":    HandleSaveTimelineMinimised(message); break;
                 // BL-16, the Map feature. Setting a map's image reuses the existing picture library
@@ -284,7 +288,8 @@ namespace StoryTimelineMk2.Bridge
         {
             TimelineRepo repo = new TimelineRepo();
             IEnumerable<TimelineInfo> timelines = repo.GetAll();
-            ReplyToVue(message.MessageId, new { status = "ok", data = timelines });
+            ReplyToVue(message.MessageId,
+                new { status = "ok", data = timelines, itemCounts = new ItemRepo().CountPerTimeline() });
         }
 
         private void HandleGetItemForEdit(BridgeMessage message)
@@ -365,19 +370,11 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleRenameTag(BridgeMessage message)
         {
-            try
-            {
-                int id = message.Payload.GetProperty("id").GetInt32();
-                string name = message.Payload.GetProperty("name").GetString() ?? "";
-                string stored = new TagRepo().RenameTag(id, name);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-                BridgeHub.Broadcast("TagsChanged", new { Id = id, Into = new { TagId = id, TagName = stored } });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("RenameTag", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            int id = message.Payload.GetProperty("id").GetInt32();
+            string name = message.Payload.GetProperty("name").GetString() ?? "";
+            string stored = new TagRepo().RenameTag(id, name);
+            ReplyToVue(message.MessageId, new { status = "ok" });
+            BridgeHub.Broadcast("TagsChanged", new { Id = id, Into = new { TagId = id, TagName = stored } });
         }
 
         private void HandleMergeTag(BridgeMessage message)
@@ -392,18 +389,10 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteTag(BridgeMessage message)
         {
-            try
-            {
-                int id = message.Payload.GetProperty("id").GetInt32();
-                int unlinked = new TagRepo().DeleteTag(id);
-                ReplyToVue(message.MessageId, new { status = "ok", unlinked });
-                BridgeHub.Broadcast("TagsChanged", new { Id = id, Into = (object?)null });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("DeleteTag", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            int id = message.Payload.GetProperty("id").GetInt32();
+            int unlinked = new TagRepo().DeleteTag(id);
+            ReplyToVue(message.MessageId, new { status = "ok", unlinked });
+            BridgeHub.Broadcast("TagsChanged", new { Id = id, Into = (object?)null });
         }
 
         private void HandleGetTimelineCharacters(BridgeMessage message)
@@ -459,18 +448,7 @@ namespace StoryTimelineMk2.Bridge
         private void HandleDeleteCharacter(BridgeMessage message)
         {
             string id = message.Payload.GetProperty("id").GetString()!;
-            var repo = new CharacterRepo();
-            var character = repo.GetCharacter(id);
-            repo.DeleteCharacter(id);
-
-            // Everything the character owned goes with it: the portrait file, and the birth and
-            // death items "Show on timeline" generated.
-            if (!string.IsNullOrEmpty(character?.PortraitPictureId))
-                new MediaRepo().DeleteMedia(character.PortraitPictureId);
-
-            var itemRepo = new ItemRepo();
-            string[] owned = new[] { character?.BirthItemId, character?.DeathItemId }.OfType<string>().Where(s => s != "").ToArray();
-            foreach (string itemId in owned) itemRepo.DeleteItem(itemId);
+            string[] owned = new CharacterRepo().DeleteCharacter(id);
 
             ReplyToVue(message.MessageId, new { status = "ok" });
             // The timeline drawing them is not the window that deleted them.
@@ -762,7 +740,7 @@ namespace StoryTimelineMk2.Bridge
         private void HandleGetLayoutSettingsList(BridgeMessage message)
         {
             var presets = new LayoutSettingsRepo().GetAll()
-                .Select(ls => new { ls.Id, ls.Name });
+                .Select(ls => new { ls.Id, ls.Name, IsBuiltin = BuiltinLayoutPresets.IsBuiltin(ls.Id) });
             ReplyToVue(message.MessageId, presets);
         }
 
@@ -770,16 +748,8 @@ namespace StoryTimelineMk2.Bridge
         {
             var pictureId = message.Payload.GetProperty("pictureId").GetString()!;
             var itemId    = message.Payload.GetProperty("itemId").GetString()!;
-            try
-            {
-                new MediaRepo().UnlinkAndPruneImage(pictureId, itemId);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/RemoveImageFromItem", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            new MediaRepo().UnlinkAndPruneImage(pictureId, itemId);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleGetAllPictures(BridgeMessage message)
@@ -791,16 +761,8 @@ namespace StoryTimelineMk2.Bridge
         {
             var pictureId = message.Payload.GetProperty("pictureId").GetString()!;
             var itemId    = message.Payload.GetProperty("itemId").GetString()!;
-            try
-            {
-                new MediaRepo().LinkPictureToItem(pictureId, itemId);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/LinkImageToItem", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            new MediaRepo().LinkPictureToItem(pictureId, itemId);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleDeleteTimeline(BridgeMessage message)
@@ -814,16 +776,8 @@ namespace StoryTimelineMk2.Bridge
         {
             int id = message.Payload.GetProperty("id").GetInt32();
             string newTitle = message.Payload.GetProperty("newTitle").GetString() ?? "Duplicate";
-            try
-            {
-                int newId = new TimelineRepo().DuplicateTimeline(id, newTitle);
-                ReplyToVue(message.MessageId, new { status = "ok", newId });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/DuplicateTimeline", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            int newId = new TimelineRepo().DuplicateTimeline(id, newTitle);
+            ReplyToVue(message.MessageId, new { status = "ok", newId });
         }
 
         private void HandleSaveTimelineInfo(BridgeMessage message)
@@ -866,49 +820,39 @@ namespace StoryTimelineMk2.Bridge
             }
         }
 
+        /// <summary>
+        /// The layout a timeline shows right now, by the same rule GetTimelineData uses: its own
+        /// when locked, the app theme's otherwise. The timeline page asks after a theme change
+        /// instead of reloading everything (D-47).
+        /// </summary>
+        private void HandleGetTimelineLayout(BridgeMessage message)
+        {
+            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            ReplyToVue(message.MessageId, new TimelineRepo().GetTimelineById(timelineId).LayoutSettings);
+        }
+
         private void HandleCreateLayoutPreset(BridgeMessage message)
         {
-            try
-            {
-                string name      = message.Payload.TryGetProperty("name",      out var np) ? np.GetString() ?? "New Preset" : "New Preset";
-                string cloneFrom = message.Payload.TryGetProperty("cloneFrom", out var cp) ? cp.GetString() ?? "ls_default" : "ls_default";
+            string name      = message.Payload.TryGetProperty("name",      out var np) ? np.GetString() ?? "New Preset" : "New Preset";
+            string cloneFrom = message.Payload.TryGetProperty("cloneFrom", out var cp) ? cp.GetString() ?? "ls_default" : "ls_default";
 
-                var repo   = new LayoutSettingsRepo();
-                var source = repo.GetById(cloneFrom);
-                source.Id   = Guid.NewGuid().ToString();
-                source.Name = name;
-                repo.SaveLayoutSettings(source);
+            var repo   = new LayoutSettingsRepo();
+            var source = repo.GetById(cloneFrom);
+            source.Id   = Guid.NewGuid().ToString();
+            source.Name = name;
+            repo.SaveLayoutSettings(source);
 
-                ReplyToVue(message.MessageId, new { status = "ok", preset = new { source.Id, source.Name }, layoutSettings = source });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/CreateLayoutPreset", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            ReplyToVue(message.MessageId, new { status = "ok", preset = new { source.Id, source.Name }, layoutSettings = source });
         }
 
         private void HandleSaveLayoutSettings(BridgeMessage message)
         {
-            try
-            {
-                var ls = JsonSerializer.Deserialize<LayoutSettingsItem>(message.Payload.GetRawText(), _jsonOpts);
-                if (ls == null)
-                {
-                    ReplyToVue(message.MessageId, new { status = "error", message = "Invalid payload" });
-                    return;
-                }
-                new LayoutSettingsRepo().SaveLayoutSettings(ls);
-                ReplyToVue(message.MessageId, new { status = "ok", layoutSettings = ls });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/SaveLayoutSettings", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            var ls = JsonSerializer.Deserialize<LayoutSettingsItem>(message.Payload.GetRawText(), _jsonOpts)
+                ?? throw new ArgumentException("Invalid payload");
+            new LayoutSettingsRepo().SaveLayoutSettings(ls);
+            ReplyToVue(message.MessageId, new { status = "ok", layoutSettings = ls });
         }
 
-        // No local catch: the router's safety net logs Bridge/{action} with the stack and replies with the error.
         private void HandleGetCalendarById(BridgeMessage message)
         {
             string? id = message.Payload.GetProperty("id").GetString();
@@ -918,64 +862,17 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveCalendar(BridgeMessage message)
         {
-            try
-            {
-                var cal = JsonSerializer.Deserialize<CalendarItem>(message.Payload.GetRawText(), _jsonOpts);
-                if (cal == null) { ReplyToVue(message.MessageId, new { status = "error", message = "Invalid payload" }); return; }
-                new CalendarRepo().SaveCalendarWithLod(cal);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/SaveCalendar", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
-        }
-
-        private void HandleCreateCalendar(BridgeMessage message)
-        {
-            try
-            {
-                string cloneFrom = "cal_default_gregorian";
-                if (message.Payload.TryGetProperty("cloneFrom", out var cfProp) && cfProp.GetString() != null)
-                    cloneFrom = cfProp.GetString()!;
-
-                var calRepo = new CalendarRepo();
-                var lodRepo = new LodRepo();
-
-                var source = calRepo.GetCalendarById(cloneFrom);
-
-                var newLod = new LodItem { Id = Guid.NewGuid().ToString(), Name = "Custom LOD Profile", Profile = source.LodProfile?.Profile ?? "[]" };
-                lodRepo.SaveLodProfile(newLod);
-
-                source.Id = Guid.NewGuid().ToString();
-                source.Name = "New Calendar";
-                source.LodProfileId = newLod.Id;
-                source.LodProfile = newLod;
-                calRepo.SaveCalendar(source);
-
-                ReplyToVue(message.MessageId, new { status = "ok", calendarId = source.Id });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/CreateCalendar", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            var cal = JsonSerializer.Deserialize<CalendarItem>(message.Payload.GetRawText(), _jsonOpts)
+                ?? throw new ArgumentException("Invalid payload");
+            new CalendarRepo().SaveCalendarWithLod(cal);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleDeleteCalendar(BridgeMessage message)
         {
-            try
-            {
-                string? id = message.Payload.GetProperty("id").GetString();
-                int reassigned = new CalendarRepo().DeleteCalendar(id!);
-                ReplyToVue(message.MessageId, new { status = "ok", reassigned });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("DeleteCalendar", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            string? id = message.Payload.GetProperty("id").GetString();
+            int reassigned = new CalendarRepo().DeleteCalendar(id!);
+            ReplyToVue(message.MessageId, new { status = "ok", reassigned });
         }
 
         private void HandleGetItemsForYear(BridgeMessage message)
@@ -998,7 +895,6 @@ namespace StoryTimelineMk2.Bridge
             BridgeHub.Broadcast("ItemDeleted", new { ItemId = itemId });
         }
 
-        // No local catch: the router's safety net logs Bridge/{action} with the stack and replies with the error.
         private void HandleSaveNote(BridgeMessage message)
         {
             var note = JsonSerializer.Deserialize<NoteItem>(message.Payload.GetRawText(), _jsonOpts)
@@ -1017,14 +913,6 @@ namespace StoryTimelineMk2.Bridge
             BridgeHub.Broadcast("NoteDeleted", new { NoteId = noteId });
         }
 
-        private void HandleGetHiddenRanges(BridgeMessage message)
-        {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
-            ReplyToVue(message.MessageId, new HiddenRangeRepo().GetByTimeline(timelineId).ToList());
-        }
-
-        // No catch in these three: a failure goes to the router's safety net, which logs the stack
-        // and replies { status: 'error' } — the catch that was here replied without logging it.
         private void HandleSaveHiddenRange(BridgeMessage message)
         {
             int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
@@ -1050,8 +938,8 @@ namespace StoryTimelineMk2.Bridge
             if (timelineId is int tl) BroadcastHiddenRanges(tl);
         }
 
-        /// <summary>BL-88: the Archive restores a range while the timeline's Actions menu may be open,
-        /// so every page holding this timeline takes the new list.</summary>
+        /// <summary>BL-88: the Archive restores a range while the timeline's Hide years dialog may be
+        /// open, so every page holding this timeline takes the new list.</summary>
         private static void BroadcastHiddenRanges(int timelineId)
             => BridgeHub.Broadcast("HiddenRangesChanged", new
             {
@@ -1082,34 +970,18 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSetTimelineItemsLodMask(BridgeMessage message)
         {
-            try
-            {
-                int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
-                int mask       = message.Payload.GetProperty("mask").GetInt32();
-                int affected = new ItemRepo().SetLodMask(timelineId, mask);
-                ReplyToVue(message.MessageId, new { status = "ok", affected });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/SetTimelineItemsLodMask", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int mask       = message.Payload.GetProperty("mask").GetInt32();
+            int affected = new ItemRepo().SetLodMask(timelineId, mask);
+            ReplyToVue(message.MessageId, new { status = "ok", affected });
         }
 
         private void HandleResetLayoutPreset(BridgeMessage message)
         {
-            try
-            {
-                var id = message.Payload.GetProperty("id").GetString()!;
-                DbInitializer.ResetBuiltinPreset(id);
-                var fresh = new LayoutSettingsRepo().GetById(id);
-                ReplyToVue(message.MessageId, new { status = "ok", layoutSettings = fresh });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/ResetLayoutPreset", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message, detail = ex.ToString() });
-            }
+            var id = message.Payload.GetProperty("id").GetString()!;
+            DbInitializer.ResetBuiltinPreset(id);
+            var fresh = new LayoutSettingsRepo().GetById(id);
+            ReplyToVue(message.MessageId, new { status = "ok", layoutSettings = fresh });
         }
 
         private void HandleGetAppConfig(BridgeMessage message)
@@ -1123,6 +995,8 @@ namespace StoryTimelineMk2.Bridge
                 BackupsFolder          = cfg.GetBackupsFolder(),
                 chromeTheme            = cfg.ChromeTheme,
                 themeInitialized       = cfg.ThemeInitialized,
+                themes                 = cfg.Themes,
+                activeThemeId          = cfg.ActiveThemeId,
                 systemPrefersDark      = SystemPrefersDark(),
                 performantPanning      = cfg.PerformantPanning,
                 showAchievementPopups  = cfg.ShowAchievementPopups,
@@ -1140,76 +1014,67 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSetDataRoot(BridgeMessage message)
         {
-            var newPath = message.Payload.GetProperty("path").GetString()?.Trim();
-            if (string.IsNullOrEmpty(newPath))
-            {
-                ReplyToVue(message.MessageId, new { status = "error", message = "Invalid path." });
-                return;
-            }
-            try
-            {
-                Directory.CreateDirectory(newPath);
-                string dbPath = Path.Combine(newPath, "timeline.sqlite");
-                bool isNewDb = !File.Exists(dbPath);
-                AppConfig.Instance.DataRoot = newPath;
-                AppConfig.Instance.Save();
-                DbInitializer.Initialize();
-                ReplyToVue(message.MessageId, new { status = "ok", path = newPath, isNewDb });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("SetDataFolder", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            string newPath = RequestedDataRoot(message);
+            Directory.CreateDirectory(newPath);
+            string dbPath = Path.Combine(newPath, "timeline.sqlite");
+            bool isNewDb = !File.Exists(dbPath);
+            AppConfig.Instance.DataRoot = newPath;
+            AppConfig.Instance.Save();
+            DbInitializer.Initialize();
+            ReplyToVue(message.MessageId, new { status = "ok", path = newPath, isNewDb });
         }
 
         private void HandleMoveDataFolder(BridgeMessage message)
         {
-            var newPath = message.Payload.GetProperty("path").GetString()?.Trim();
-            if (string.IsNullOrEmpty(newPath))
+            string newPath = RequestedDataRoot(message);
+            bool overwrite = message.Payload.TryGetProperty("overwrite", out var ow) && ow.ValueKind == JsonValueKind.True;
+
+            // Neither answer is an error to log. A folder under the current one would copy Media
+            // into itself until the path ran out of room, so that is refused. A folder that already
+            // holds a database is the writer's call, not ours: "exists" makes the settings window
+            // ask, and it sends the request again with overwrite once they have said yes.
+            if (IsSameOrInside(newPath, AppConfig.Instance.DataRoot))
             {
-                ReplyToVue(message.MessageId, new { status = "error", message = "Invalid path." });
+                ReplyToVue(message.MessageId, new { status = "error",
+                    message = "That folder is the current data folder or lies inside it. Choose one outside it." });
                 return;
             }
-            try
+            if (!overwrite && File.Exists(Path.Combine(newPath, "timeline.sqlite")))
             {
-                Directory.CreateDirectory(newPath);
-
-                string oldDb    = AppConfig.Instance.GetDbPath();
-                string oldMedia = AppConfig.Instance.GetMediaFolder();
-
-                if (File.Exists(oldDb))
-                    new ItemRepo().VacuumInto(Path.Combine(newPath, "timeline.sqlite"));
-
-                if (Directory.Exists(oldMedia))
-                    CopyDirectory(oldMedia, Path.Combine(newPath, "Media"));
-
-                AppConfig.Instance.DataRoot = newPath;
-                AppConfig.Instance.Save();
-                DbInitializer.Initialize();
-                ReplyToVue(message.MessageId, new { status = "ok", path = newPath });
+                ReplyToVue(message.MessageId, new { status = "exists" });
+                return;
             }
-            catch (Exception ex)
-            {
-                Logger.Error("MoveDataFolder", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+
+            Directory.CreateDirectory(newPath);
+
+            string oldDb    = AppConfig.Instance.GetDbPath();
+            string oldMedia = AppConfig.Instance.GetMediaFolder();
+
+            if (File.Exists(oldDb))
+                new ItemRepo().VacuumInto(Path.Combine(newPath, "timeline.sqlite"));
+
+            if (Directory.Exists(oldMedia))
+                CopyDirectory(oldMedia, Path.Combine(newPath, "Media"));
+
+            AppConfig.Instance.DataRoot = newPath;
+            AppConfig.Instance.Save();
+            DbInitializer.Initialize();
+            ReplyToVue(message.MessageId, new { status = "ok", path = newPath });
+        }
+
+        private static string RequestedDataRoot(BridgeMessage message)
+        {
+            string? path = message.Payload.GetProperty("path").GetString()?.Trim();
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("Invalid path.");
+            return path;
         }
 
         private void HandleCreateBackup(BridgeMessage message)
         {
             bool includeMedia = message.Payload.TryGetProperty("includeMedia", out var im) && im.GetBoolean();
-            try
-            {
-                string path = BackupService.CreateBackup(includeMedia);
-                BackupService.PruneOldBackups();
-                ReplyToVue(message.MessageId, new { status = "ok", path });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("CreateBackup", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            string path = BackupService.CreateBackup(includeMedia);
+            BackupService.PruneOldBackups();
+            ReplyToVue(message.MessageId, new { status = "ok", path });
         }
 
         private void HandleGetBackupSettings(BridgeMessage message)
@@ -1237,148 +1102,66 @@ namespace StoryTimelineMk2.Bridge
         {
             string path = message.Payload.GetProperty("path").GetString()
                 ?? throw new Exception("Missing path parameter.");
-            try
-            {
-                TimelineExporter.ImportFromZip(path);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("ImportTimeline", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-            }
+            TimelineExporter.ImportFromZip(path);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleGetFilterRules(BridgeMessage message)
         {
-            try
-            {
-                int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
-                var rules = new FilterRuleRepo().GetByTimeline(timelineId);
-                ReplyToVue(message.MessageId, new { status = "ok", rules });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/GetFilterRules", ex);
-                ReplyToVue(message.MessageId, new { status = "error", detail = ex.ToString() });
-            }
+            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            var rules = new FilterRuleRepo().GetByTimeline(timelineId);
+            ReplyToVue(message.MessageId, new { status = "ok", rules });
         }
 
         private void HandleSaveFilterRule(BridgeMessage message)
         {
-            try
-            {
-                var rule = JsonSerializer.Deserialize<FilterRuleItem>(message.Payload.GetRawText(), _jsonOpts);
-                new FilterRuleRepo().Save(rule!);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/SaveFilterRule", ex);
-                ReplyToVue(message.MessageId, new { status = "error", detail = ex.ToString() });
-            }
+            var rule = JsonSerializer.Deserialize<FilterRuleItem>(message.Payload.GetRawText(), _jsonOpts);
+            new FilterRuleRepo().Save(rule!);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleDeleteFilterRule(BridgeMessage message)
         {
-            try
-            {
-                string? id = message.Payload.GetProperty("id").GetString();
-                new FilterRuleRepo().Delete(id!);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/DeleteFilterRule", ex);
-                ReplyToVue(message.MessageId, new { status = "error", detail = ex.ToString() });
-            }
+            string? id = message.Payload.GetProperty("id").GetString();
+            new FilterRuleRepo().Delete(id!);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleGetFilterPresets(BridgeMessage message)
         {
-            try
-            {
-                var presets = new FilterPresetRepo().GetAll();
-                ReplyToVue(message.MessageId, new { status = "ok", presets });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/GetFilterPresets", ex);
-                ReplyToVue(message.MessageId, new { status = "error", detail = ex.ToString() });
-            }
+            var presets = new FilterPresetRepo().GetAll();
+            ReplyToVue(message.MessageId, new { status = "ok", presets });
         }
 
         private void HandleSaveFilterPreset(BridgeMessage message)
         {
-            try
-            {
-                var preset = JsonSerializer.Deserialize<FilterPresetItem>(message.Payload.GetRawText(), _jsonOpts);
-                new FilterPresetRepo().Save(preset!);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/SaveFilterPreset", ex);
-                ReplyToVue(message.MessageId, new { status = "error", detail = ex.ToString() });
-            }
+            var preset = JsonSerializer.Deserialize<FilterPresetItem>(message.Payload.GetRawText(), _jsonOpts);
+            new FilterPresetRepo().Save(preset!);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleDeleteFilterPreset(BridgeMessage message)
         {
-            try
-            {
-                string? id = message.Payload.GetProperty("id").GetString();
-                new FilterPresetRepo().Delete(id!);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/DeleteFilterPreset", ex);
-                ReplyToVue(message.MessageId, new { status = "error", detail = ex.ToString() });
-            }
+            string? id = message.Payload.GetProperty("id").GetString();
+            new FilterPresetRepo().Delete(id!);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleGetMiscSetting(BridgeMessage message)
         {
-            try
-            {
-                string? key = message.Payload.GetProperty("key").GetString();
-                int timelineId = message.Payload.TryGetProperty("timelineId", out var tl) ? tl.GetInt32() : 0;
-                string value = new MiscSettingsRepo().Get(key!, timelineId);
-                ReplyToVue(message.MessageId, new { status = "ok", value });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/GetMiscSetting", ex);
-                ReplyToVue(message.MessageId, new { status = "error", detail = ex.ToString() });
-            }
+            string? key = message.Payload.GetProperty("key").GetString();
+            int timelineId = message.Payload.TryGetProperty("timelineId", out var tl) ? tl.GetInt32() : 0;
+            string value = new MiscSettingsRepo().Get(key!, timelineId);
+            ReplyToVue(message.MessageId, new { status = "ok", value });
         }
 
         private void HandleSetMiscSetting(BridgeMessage message)
         {
-            try
-            {
-                string? key = message.Payload.GetProperty("key").GetString();
-                string? value = message.Payload.GetProperty("value").GetString();
-                int timelineId = message.Payload.TryGetProperty("timelineId", out var tl) ? tl.GetInt32() : 0;
-                new MiscSettingsRepo().Set(key!, value!, timelineId);
-                ReplyToVue(message.MessageId, new { status = "ok" });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/SetMiscSetting", ex);
-                ReplyToVue(message.MessageId, new { status = "error", detail = ex.ToString() });
-            }
-        }
-
-        private void HandleGetNotificationSettings(BridgeMessage message)
-        {
-            var cfg = AppConfig.Instance;
-            ReplyToVue(message.MessageId, new
-            {
-                showAchievementPopups = cfg.ShowAchievementPopups,
-                achievementSound      = cfg.AchievementSound,
-            });
+            string? key = message.Payload.GetProperty("key").GetString();
+            string? value = message.Payload.GetProperty("value").GetString();
+            int timelineId = message.Payload.TryGetProperty("timelineId", out var tl) ? tl.GetInt32() : 0;
+            new MiscSettingsRepo().Set(key!, value!, timelineId);
+            ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
         private void HandleSaveNotificationSettings(BridgeMessage message)
@@ -1407,10 +1190,6 @@ namespace StoryTimelineMk2.Bridge
 
         // ── BL-16: maps and locations ─────────────────────────────────────────────────────────────
         //
-        // No try/catch in any of these: MessageRouter.Dispatch and the server's BridgeSession both
-        // log the full stack, reply with it and tell the user where the log is. A local catch here
-        // would only send ex.Message and lose the stack.
-
         /// <summary>Every map in the timeline with its pins attached — the whole tree in one call.</summary>
         private void HandleGetMaps(BridgeMessage message)
         {
@@ -1487,6 +1266,17 @@ namespace StoryTimelineMk2.Bridge
         {
             int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
             ReplyToVue(message.MessageId, new MapRepo().GetMapEvents(timelineId));
+        }
+
+        /// <summary>Whether <paramref name="path"/> is <paramref name="root"/> or lies under it, however either is spelled.</summary>
+        private static bool IsSameOrInside(string path, string root)
+        {
+            string a = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            string b = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            // Case-insensitive on every platform: right for Windows and macOS, and on Linux the
+            // only cost is refusing a folder that differs from the data folder by case alone.
+            return a.Equals(b, StringComparison.OrdinalIgnoreCase)
+                || a.StartsWith(b + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
         }
 
         private static void CopyDirectory(string src, string dst)

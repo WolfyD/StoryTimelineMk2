@@ -1,11 +1,9 @@
 import { test, expect, findPageByRole, openTimelinePage } from './fixtures'
 import type { Page } from '@playwright/test'
 
-/** Read the "Current year: N" text and return N as a number. */
+/** The year the view is centred on, as the status bar's year box shows it while it has no focus. */
 async function getCurrentYear(tl: Page): Promise<number> {
-  const text = await tl.locator('#timeline-info p').first().textContent() ?? ''
-  const match = text.match(/-?\d+(\.\d+)?/)
-  return match ? parseFloat(match[0]) : 0
+  return Number(await tl.locator('#jump-to-year-input').inputValue())
 }
 
 /** Get the bounding box of the Konva canvas element. */
@@ -238,10 +236,10 @@ test.describe('Timeline canvas interactions — real backend', () => {
     const lodContainer = tl.locator('#timeline-lod-container')
     await expect(lodContainer).toBeVisible({ timeout: 5000 })
 
-    const lodText = lodContainer.locator('p')
+    const lodText = lodContainer.locator('.st-lod')
     const before = await lodText.textContent()
 
-    await lodContainer.locator('.button').last().click()
+    await lodContainer.locator('button').last().click()
     await tl.waitForTimeout(300)
 
     const after = await lodText.textContent()
@@ -256,14 +254,14 @@ test.describe('Timeline canvas interactions — real backend', () => {
     const lodContainer = tl.locator('#timeline-lod-container')
     await expect(lodContainer).toBeVisible({ timeout: 5000 })
 
-    const lodText = lodContainer.locator('p')
+    const lodText = lodContainer.locator('.st-lod')
 
     // Zoom in first so there is room to zoom out
-    await lodContainer.locator('.button').last().click()
+    await lodContainer.locator('button').last().click()
     await tl.waitForTimeout(200)
 
     const before = await lodText.textContent()
-    await lodContainer.locator('.button').first().click()
+    await lodContainer.locator('button').first().click()
     await tl.waitForTimeout(300)
     const after = await lodText.textContent()
     expect(after).not.toBe(before)
@@ -276,12 +274,12 @@ test.describe('Timeline canvas interactions — real backend', () => {
     const lodContainer = tl.locator('#timeline-lod-container')
     await expect(lodContainer).toBeVisible({ timeout: 5000 })
 
-    const lodText = lodContainer.locator('p')
+    const lodText = lodContainer.locator('.st-lod')
     const initial = await lodText.textContent()
 
-    await lodContainer.locator('.button').last().click()
+    await lodContainer.locator('button').last().click()
     await tl.waitForTimeout(200)
-    await lodContainer.locator('.button').first().click()
+    await lodContainer.locator('button').first().click()
     await tl.waitForTimeout(300)
 
     const final = await lodText.textContent()
@@ -296,7 +294,7 @@ test.describe('Timeline canvas interactions — real backend', () => {
     await expect(lodContainer).toBeVisible({ timeout: 5000 })
 
     // Zoom in (finer LOD)
-    await lodContainer.locator('.button').last().click()
+    await lodContainer.locator('button').last().click()
     await tl.waitForTimeout(300)
 
     // Now do a long drag

@@ -160,7 +160,7 @@ onMounted(load)
 
         <ConfirmDeleteModal
             v-if="deleteTarget"
-            heading="Delete Tag"
+            heading="Delete tag"
             :title="deleteTarget.Name"
             :sub="deleteSub(deleteTarget)"
             @close="deleteTarget = null"

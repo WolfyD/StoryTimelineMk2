@@ -10,6 +10,7 @@ import { BackendAPI } from '@/bridge/api'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import ArchiveItemLinks from '@/components/ArchiveItemLinks.vue'
 import type { TrashEntry } from '@/utils/archiveItems'
+import { plural } from '@/utils/plural'
 import type { TimelineItem } from '@/types/models'
 
 type TagRow = { Id: number; Name: string; UsageCount: number }
@@ -46,7 +47,6 @@ const rows = computed(() => {
     return sort.value === 'used' ? list.sort((a, b) => here(b).length - here(a).length || a.Name.localeCompare(b.Name)) : list
 })
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 const meta = (t: TagRow) => t.UsageCount === 0
     ? 'unused'
     : [plural(here(t).length, 'item'), elsewhere(t) ? `${elsewhere(t)} in other timelines` : ''].filter(Boolean).join(' · ')

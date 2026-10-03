@@ -236,16 +236,13 @@ describe('WindowTitleBar in a browser', () => {
     wrapper.unmount()
   })
 
-  it('a pop-up gets a close button instead, and it still defers to closeHandler', async () => {
+  it('a pop-up renders no bar: the browser window has the title and the X already', async () => {
     setOpener({})
-    const closeHandler = vi.fn()
-    const wrapper = mountAt('/editItem.html', { closeHandler })
+    const wrapper = mountAt('/archive.html', { closeHandler: vi.fn() })
     await flushPromises()
 
-    expect(wrapper.find('.tb-back').exists()).toBe(false)
-    await wrapper.find('.tb-btn--close').trigger('click')
-    expect(closeHandler).toHaveBeenCalledOnce()
-    expect(BackendAPI.WindowClose).not.toHaveBeenCalled()
+    expect(wrapper.find('.title-bar').exists()).toBe(false)
+    expect(document.title).toBe('The Long War — Story Timeline')   // the one thing it still does there
 
     wrapper.unmount()
   })

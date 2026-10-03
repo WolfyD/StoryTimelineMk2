@@ -3,11 +3,13 @@ import { ref } from 'vue'
 import { PhWarning } from '@phosphor-icons/vue'
 import BaseModal from './BaseModal.vue'
 import type { ImportPreview } from '@/types/models'
+import { plural } from '@/utils/plural'
 
 const props = defineProps<{ preview: ImportPreview }>()
 const emit  = defineEmits<{ close: []; confirm: [path: string] }>()
 
 const isWorking = ref(false)
+const replaces = props.preview.conflictingTimelines.length
 
 function confirm() {
     isWorking.value = true
@@ -20,7 +22,7 @@ function formatPath(p: string) {
 </script>
 
 <template>
-    <BaseModal title="Import Database" width="min(480px, 92vw)" @close="emit('close')">
+    <BaseModal title="Import database" width="min(480px, 92vw)" @close="emit('close')">
         <div class="modal-body">
             <p class="source-path" :data-tip="preview.sourcePath">{{ formatPath(preview.sourcePath) }}</p>
 
@@ -37,10 +39,10 @@ function formatPath(p: string) {
                 <span class="stat-value">{{ preview.itemCount }}</span>
             </div>
 
-            <div v-if="preview.conflictingTimelines.length" class="conflict-block">
+            <div v-if="replaces" class="conflict-block">
                 <div class="conflict-header">
                     <PhWarning :size="15" />
-                    {{ preview.conflictingTimelines.length }} timeline{{ preview.conflictingTimelines.length > 1 ? 's' : '' }} will be replaced
+                    {{ plural(replaces, 'timeline') }} will be replaced
                 </div>
                 <ul class="conflict-list">
                     <li v-for="t in preview.conflictingTimelines" :key="t">{{ t }}</li>
@@ -48,12 +50,20 @@ function formatPath(p: string) {
                 <p class="conflict-note">Existing data for these timelines (items, characters, settings) will be deleted before the import. Other timelines are not affected.</p>
             </div>
 
-            <p v-else class="no-conflict">No conflicts detected — all timelines will be added.</p>
+            <p v-else class="no-conflict">No conflicts — every timeline in it will be added.</p>
         </div>
         <template #footer>
-            <button class="btn btn-cancel" data-cancel :disabled="isWorking" @click="emit('close')">Cancel</button>
-            <button class="btn btn-danger" data-primary :disabled="isWorking" @click="confirm">
-                {{ isWorking ? 'Importing…' : 'Import' }}
+            <button class="btn btn--ghost" type="button" data-cancel :disabled="isWorking" @click="emit('close')">Cancel</button>
+            <!-- Only red when it overwrites something: adding timelines is not destructive. -->
+            <button
+                class="btn"
+                :class="replaces ? 'btn--danger' : 'btn--primary'"
+                type="button"
+                data-primary
+                :disabled="isWorking"
+                @click="confirm"
+            >
+                {{ isWorking ? 'Importing…' : replaces ? 'Replace & import' : 'Import' }}
             </button>
         </template>
     </BaseModal>
@@ -64,46 +74,33 @@ function formatPath(p: string) {
     padding: 20px 24px; display: flex; flex-direction: column; gap: 10px;
 }
 .source-path {
-    margin: 0; font-size: 11px; font-family: monospace;
-    color: var(--app-text-dim, #4a6080);
+    margin: 0; font-size: var(--fs-xs); font-family: monospace;
+    color: var(--app-text-dim);
     word-break: break-all;
 }
 .stat-row {
     display: flex; justify-content: space-between; align-items: center;
-    font-size: 13px; padding: 4px 0;
-    border-bottom: 1px solid var(--app-border, #2d3a56);
+    font-size: var(--fs-md); padding: 4px 0;
+    border-bottom: 1px solid var(--app-border);
 }
-.stat-label { color: var(--app-text-muted, #94a3b8); }
-.stat-value { color: var(--app-text, #e2e8f0); font-weight: 500; }
+.stat-label { color: var(--app-text-muted); }
+.stat-value { color: var(--app-text); font-weight: 500; }
 
 .conflict-block {
-    background: #3a1a1a; border: 1px solid #6b2d2d; border-radius: 6px;
+    background: color-mix(in srgb, var(--app-danger) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--app-danger) 40%, transparent);
+    border-radius: var(--app-radius);
     padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
 }
 .conflict-header {
     display: flex; align-items: center; gap: 6px;
-    color: #f87171; font-size: 13px; font-weight: 600;
+    color: var(--app-danger-hover); font-size: var(--fs-md); font-weight: 600;
 }
 .conflict-list {
     margin: 0; padding-left: 20px;
-    color: #f87171; font-size: 12px;
+    color: var(--app-text); font-size: var(--fs-sm);
     li + li { margin-top: 2px; }
 }
-.conflict-note { margin: 0; font-size: 11px; color: #c87171; line-height: 1.5; }
-.no-conflict { margin: 0; font-size: 12px; color: #6fcf97; }
-
-.btn {
-    font-size: 13px; font-weight: 500; padding: 6px 16px;
-    border-radius: 5px; cursor: pointer; border: none; transition: background 0.15s, opacity 0.15s;
-    &:disabled { opacity: 0.4; cursor: not-allowed; }
-}
-.btn-cancel {
-    background: transparent; color: var(--app-text-muted, #94a3b8);
-    border: 1px solid var(--app-border, #2d3a56);
-    &:hover:not(:disabled) { background: rgba(255,255,255,0.05); color: var(--app-text, #e2e8f0); }
-}
-.btn-danger {
-    background: #7f1d1d; color: #fecaca;
-    &:hover:not(:disabled) { background: #991b1b; }
-}
+.conflict-note { margin: 0; font-size: var(--fs-sm); color: var(--app-text-muted); line-height: 1.5; }
+.no-conflict { margin: 0; font-size: var(--fs-sm); color: var(--app-text-muted); }
 </style>

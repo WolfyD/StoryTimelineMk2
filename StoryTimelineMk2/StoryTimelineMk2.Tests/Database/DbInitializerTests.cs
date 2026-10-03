@@ -201,6 +201,10 @@ public class DbInitializerTests
     [Theory]
     [InlineData("ls_default", "Default (Light)")]
     [InlineData("ls_dark", "Dark")]
+    [InlineData("ls_parchment", "Parchment")]
+    [InlineData("ls_jade", "Jade")]
+    [InlineData("ls_sakura", "Sakura")]
+    [InlineData("ls_lagoon", "Lagoon")]
     public void ResetBuiltinPreset_RestoresBuiltinValues(string id, string expectedName)
     {
         using var ctx = new DbTestContext();
@@ -236,5 +240,69 @@ public class DbInitializerTests
         DbInitializer.ResetBuiltinPreset("ls_custom");
 
         Assert.Equal("tampered", db.QuerySingle<string>("SELECT name FROM layout_settings WHERE id = 'ls_default'"));
+    }
+
+    // ── the six built-in presets (D-46) ───────────────────────────────────────
+
+    [Fact]
+    public void Initialize_SeedsEveryBuiltinPreset()
+    {
+        using var ctx = new DbTestContext();
+        using var db = ctx.OpenConnection();
+
+        var ids = db.Query<string>("SELECT id FROM layout_settings").ToList();
+        foreach (var id in BuiltinLayoutPresets.Ids)
+            Assert.Contains(id, ids);
+    }
+
+    [Fact]
+    public void BuiltinPreset_FreshRowIsWhatResetRestores()
+    {
+        // The migration seeds and Reset restores from the one source, so a fresh database and a reset
+        // preset must agree column for column — including the two frozen steps that seed Light and Dark.
+        using var ctx = new DbTestContext();
+        var repo = new LayoutSettingsRepo();
+
+        foreach (var id in BuiltinLayoutPresets.Ids)
+        {
+            var seeded = System.Text.Json.JsonSerializer.Serialize(repo.GetById(id));
+            DbInitializer.ResetBuiltinPreset(id);
+            var reset = System.Text.Json.JsonSerializer.Serialize(repo.GetById(id));
+            Assert.True(seeded == reset, $"{id}: fresh row differs from Reset\n{seeded}\n{reset}");
+        }
+    }
+
+    [Theory]
+    [InlineData("ls_parchment")]
+    [InlineData("ls_jade")]
+    [InlineData("ls_sakura")]
+    [InlineData("ls_lagoon")]
+    public void BuiltinPreset_DataPanelTextReadsAgainstItsPanel(string id)
+    {
+        // WCAG AA body text, 4.5:1. ls_default and ls_dark predate the floor (Dark's body grey sits at
+        // 3.75:1) and lifting a shipped look is a decision, not a test's call — decisions D-46.
+        var p = BuiltinLayoutPresets.Build(id);
+        foreach (var ink in new[] { p.DataPanelH1Color, p.DataPanelH2Color, p.DataPanelH3Color, p.DataPanelH4Color })
+        {
+            double ratio = Contrast(ink, p.DataPanelBackgroundColor);
+            Assert.True(ratio >= 4.5, $"{id}: {ink} on {p.DataPanelBackgroundColor} reads at {ratio:F2}:1");
+        }
+    }
+
+    private static double Contrast(string a, string b)
+    {
+        double la = Luminance(a), lb = Luminance(b);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    /// <summary>WCAG relative luminance of a #rrggbb colour.</summary>
+    private static double Luminance(string hex)
+    {
+        double Channel(int at)
+        {
+            double c = Convert.ToInt32(hex.Substring(at, 2), 16) / 255.0;
+            return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Channel(1) + 0.7152 * Channel(3) + 0.0722 * Channel(5);
     }
 }

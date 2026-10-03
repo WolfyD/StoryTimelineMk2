@@ -49,7 +49,7 @@ namespace StoryTimelineMk2.Forms
                 var webEnvironment = await WebView2EnvironmentFactory.GetAsync("map");
                 await wv_MapCast.EnsureCoreWebView2Async(webEnvironment);
                 var coreWV = wv_MapCast.CoreWebView2!;
-                wv_MapCast.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                ApplyChromeColor();
 
                 coreWV.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
 

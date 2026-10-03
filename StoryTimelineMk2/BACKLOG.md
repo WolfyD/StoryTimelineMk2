@@ -39,6 +39,9 @@ Also in this modal since 1.2.0 (2026-09-26), but not part of BL-66: **Second yea
 active timeline's own display-only year offset (BL-41). It sits outside the `v-if="store.reference"`
 block — it is worth having with no reference loaded — and is the reason the modal's "Shift by N
 years" styling (`.rt-shift`) is now used twice.
+Since the 1.2.0 timeline-window redesign (2026-10-01): the strip button is gone — the modal opens
+from the toolbar's ⋯ → **Reference timeline…** (still `R`), and that row is ticked while an
+underlay is drawn instead of the strip button lighting up.
 
 Writers often need a second timeline for reference while working in one. New activity-strip icon
 **Open reference timeline** (and `R`): a modal lists the other timelines and offers two ways to
@@ -1177,6 +1180,101 @@ New moving parts; each needs its own design pass before code. This group was 1.1
 2026-09-21, when 1.1.0 was refocused on the browser build and signing, and 1.2.0 until 2026-09-26,
 when the characters-and-relations release took that number for being far too large to ship as 1.1.1.
 The items themselves have not moved; only the number on the door has.
+
+## [BL-89] Years without a ceiling — the infinite timeline
+
+**Status:** Not started (2026-10-02). Important, not urgent. Needs its own design pass before code,
+and the three decisions at the bottom. Until it lands, D-41 in the redesign log keeps the view
+inside ±2,147,483,647 so nothing freezes; that clamp comes out with this item.
+
+### Problem
+
+The app is advertised as an infinite timeline, and it is not. Every year is a double in the
+frontend and a 32-bit `int` in `TimelineItem.Year` / `EndYear`, with the item's position kept as
+the pre-computed double `AbsoluteStart` / `AbsoluteEnd` (year plus fraction of a year). A double
+holds about sixteen significant digits, so the digits left for the position inside the year shrink
+as the year grows:
+
+| Year reaches | What is lost |
+| --- | --- |
+| ~10 billion | hour precision |
+| ~25 trillion | day precision |
+| ~9 quadrillion (2^53) | whole years: `y++` returns `y`, and the ruler's year walk never ends |
+
+Found 2026-10-02: jump to year 9999932800100000 at Millennia, zoom in to Years, the window freezes
+for good; with the view saved per timeline (D-18) every reopen froze too. The freeze is the loud
+symptom, but an item dated "day 200 of year 100 trillion" is already on the wrong day long before
+it. The backend's `int` is a second, lower ceiling: an item past ±2.1 billion cannot be saved at all,
+which is why only the *view* ever reached the freeze.
+
+Related, done: BL-01 (label drift at year 1.5 million, patched with `Math.round`), BL-44 (integer
+day-of-year for ticks and labels, and the `dayOfYearAt` slack that scales with the year). Both
+treated the symptoms of the same root: an absolute double where an integer year belongs.
+
+### The idea
+
+**Split the year from the position in it.** An instant is a pair: an integer year of any size, and
+a fraction in `[0, 1)` for the place inside the year. The year never needs decimals; the fraction
+never needs magnitude; neither runs out of digits.
+
+**Draw everything relative to the view's centre** (the "floating origin" games and astronomy
+software use). The viewport keeps its centre as such a pair. For each item the canvas first takes
+"how many years from the centre", as an integer difference, and only *that* becomes a double. On
+screen the difference is small at any zoom — a few thousand years at Millennia, a month at Days —
+so every pixel, tick and label is exact at year 10^30 as at year 1455. Panning moves the fraction
+and carries into the year. Ruler labels add a tick's integer offset to the centre's year and print
+the result. Hidden ranges, the reference shift, Shift all items, the BL-41 year offset all become
+integer years.
+
+`AbsoluteStart` / `AbsoluteEnd` go. They are the lossy pre-computation, read in 164 places across
+30 frontend files, and are derivable from `Year` + `Subtick` on load; the pair replaces them.
+
+### Storage — two honest options
+
+- **A. 64-bit integers.** C# `long`, SQLite's native INTEGER, JS `BigInt`, carried over the bridge
+  as strings (JSON numbers lose digits past sixteen). Range ±9.2 quintillion, nineteen digits.
+  SQLite sorts and filters natively; Dapper maps it for free. New plumbing: string transport plus
+  `BigInt` in the frontend.
+- **B. Unlimited digits.** C# `BigInteger`, SQLite TEXT, JS `BigInt`. Any number anyone types.
+  SQLite cannot order text years numerically, so sorting moves into memory (a timeline's items are
+  loaded whole already) and the one distance-ordered query in `ItemRepo.cs` (`ORDER BY
+  ABS(absolute_start - @AbsoluteStart)`) is rewritten. Dapper needs a type handler, `System.Text.Json`
+  a converter.
+
+The frontend work is identical in both. **Recommendation: B.** It is the only one that keeps the
+word "infinite" true, and the extra backend plumbing is a day, not a week.
+
+### What else "infinite" pulls in
+
+- **The zoom ladder past Millennia.** Rungs generate themselves: tens of thousands, hundreds of
+  thousands, millions, and on without end, each a power of ten at the same tick spacing, so zooming
+  out never hits a wall either.
+- **Writing big years.** `9999932800100000` is unreadable. Digit grouping with thin spaces, named
+  magnitudes ("9.99 quadrillion"), or powers of ten (1×10¹⁵); could follow the rung — full digits at
+  Years, named magnitudes once the rung itself is in the millions.
+- **Inputs.** A number box cannot hold more than sixteen digits exactly. The year box, `LodDateInput`,
+  Shift all items and Hide years become text boxes accepting digits, a sign, and perhaps `1e30`.
+- **The saved view** (`last_view`, D-18) is a string already and simply carries the big year.
+- **Import / export.** Old files with integer years read fine; new files write years as strings.
+- **A schema migration**, the first the redesign would need: `year`, `end_year`, hidden ranges'
+  `start_year` / `end_year`, characters' birth / death years, the map's `year` / `end_year`.
+- **Performance.** `BigInt` arithmetic is slower than doubles by an order of magnitude, but the
+  per-render cost is one subtraction per item; everything after is a double.
+
+### Scope
+
+A change at the root of the data model, read by everything downstream: canvas, minimap, archive,
+characters, map, calendar, relations, search, edit form, exporter, bridge. Several days with the
+suites rewritten alongside. It touches most of the files the other 1.3.0 items touch, so order
+matters.
+
+### Decisions needed before code
+
+1. Option A or B.
+2. How big years read on the ruler and in the status bar.
+3. Before or after the other major changes.
+
+---
 
 ## [BL-88] The Archive — one window for everything a timeline holds
 
@@ -4239,6 +4337,12 @@ Mapbox's proprietary terms; MapLibre GL JS is its BSD-3-Clause fork.)
 
 Nothing on the data model. Build order is settled: static display → scrubber → movement.
 
+> **2026-10-02 — the picture button in the browser build.** `browserHost.ts` had no `SetMapPicture`
+> handler, so the map's *Picture* button failed there with "Unknown action". It now pairs with a
+> `SetMapPictureFromPath` data action the way the portrait does (BL-15 phase 1), and the import itself
+> is one method, `DataActions.ImportMapPicture`, shared by the desktop's dialog handler and the
+> browser's upload half.
+
 > ~~**Columns are already waiting for this (migration 17).**~~ Resolved by migration 22: the two
 > `characters.*_location_id` placeholders are dropped, `items.location_id` is indexed and cleared by
 > `trg_locations_clear_items` when a place is deleted (a real FK would have meant rebuilding `items`,
@@ -4562,6 +4666,11 @@ The image picker currently allows selecting only one image at a time despite the
 ## [BL-08] New "actions" menu in timeline toolbar
 
 **Status:** Done. `TimelineActionsMenu.vue` — popover with hidden ranges and shift date — is implemented and wired into the timeline header.
+Since the 1.2.0 timeline-window redesign (2026-10-01): the popover is gone. Its rows are the
+second group of the toolbar's ⋯ menu (`TimelineToolbar.vue`, still `Ctrl+Shift+A`) — **Hide
+years…**, **Shift all items…**, **Visibility of all items…** — and each opens an ordinary dialog
+(`HiddenRangesModal`, `ShiftItemsModal`, `ItemVisibilityModal`). Hide years lists the ranges and
+updates as you add or remove one; the other two close and say what they did in a toast.
 
 A new menu button in the timeline screen (next to the gear icon) for non-settings actions: hiding sections, and future operations like Shift Date.
 
@@ -4572,6 +4681,8 @@ A new menu button in the timeline screen (next to the gear icon) for non-setting
 ## [BL-09] Shift Date function
 
 **Status:** Done. Implemented inside `TimelineActionsMenu.vue` — shift input with backend call to `ShiftTimelineItems`, reloads data and animates to new position on success.
+Since the 1.2.0 redesign (2026-10-01) it is `ShiftItemsModal.vue` (⋯ → **Shift all items…**);
+same call, reload and jump, plus a toast: "Shifted 12 items by +5 years."
 
 A modal triggered from the actions menu that shifts every item in the current timeline by N years (positive or negative), moving the entire content along the time axis.
 
@@ -4605,6 +4716,10 @@ A sticky search/filter input at the top of the settings page that helps the user
 (`TimelineActivityStrip.vue`, BL-38 era) is the app's navigation: Timeline active, Characters /
 Map / Search / Statistics ghosted until their modules exist, help flyout and settings at the
 bottom. No top menu bar is planned; new sections get a sidebar icon instead.
+Since the 1.2.0 timeline-window redesign (2026-10-01) the strip is 76 px with a label under every
+icon and holds only the way to the project's windows — Timeline, Characters, Relations, Map,
+Archive — plus Help and Settings at the foot. The timeline's own commands moved to a toolbar
+across the top (`TimelineToolbar.vue`), the rarer ones behind its ⋯.
 
 A persistent top-of-screen menu bar (or equivalent) providing navigation to all screens: item management, search, export options, map screen, characters, statistics, etc.
 
@@ -4782,6 +4897,7 @@ calendar isn't recomputing every wheel event during fast scroll.
 ## [BL-29] Toolstrip year-calendar window
 
 **Status:** Done. Step 3 (gallery panel calendar tab): `CalendarPanel.vue` added as a third tab in `TimelineGalleryPanel.vue` with LOD-aware calendar context. Step 4 (floating year calendar window): `f_YearCalendar.cs` borderless WinForms form added with `yearCalendar.html` / `YearCalendarApp.vue` entry point; `PhCalendarDots` toggle button added to `TimelineActivityStrip`; `OpenYearCalendarWindow` / `GetItemsForYear` / `SetCalendarYear` bridge actions added; `CalendarMonthGrid` extended with `itemDots` prop for timeline-item highlighting; `ItemRepo.GetItemsByYear` added; year-calendar window position persisted in settings table. The previously-listed "Step 5 (CC-1/CC-2)" items are bridge error-path issues tracked under BL-18, not year-calendar specific.
+Since the 1.2.0 redesign (2026-10-01) the toggle is ⋯ → **Year calendar** on the toolbar (still `Y`), ticked while the window is open.
 
 A new toggle in the left activity strip (multi-calendar / year-grid icon — Phosphor, as it
 represents a section/feature). Clicking it opens a dedicated side window (`f_YearCalendar.cs`,
@@ -4865,6 +4981,7 @@ Add `year_start_day_of_week INTEGER DEFAULT 0` to the `timelines` table via the 
 ## [BL-32] Minimised timeline mode — data-first layout
 
 **Status:** Done. Toggle button in `TimelineActivityStrip.vue`, `isMinimised` ref in `TimelineApp.vue` gates the splitpanes layout, `miniMode` prop wired into `TimelineCanvas.vue` with dedicated mini layer (pin-head stems), `SaveTimelineMinimised` bridge action persists state via `SettingsRepo`, `timeline_minimised` DB column in `settings` table.
+Since the 1.2.0 redesign (2026-10-01) it is called **Reading view**: ⋯ → Reading view (still `M`), and while it is on a "Reading view ×" chip on the toolbar leads back. A timeline closed in reading view now reopens in it — the flag was saved but never read back.
 
 A collapse/minimise button on the timeline strip. When activated, the timeline shrinks to a
 fixed 100 px rail at the bottom of the workspace and the data panel expands to fill the freed
@@ -4947,6 +5064,8 @@ data). The exact toggle mechanism for the side panel is out of scope for this it
 **Status:** Done for 1.1.0 (2026-09-22). Snapshot diff, not triggers. A session turned out to be a
 **day**, not an app run: the `session_days` log survives closing the app, and the export screen
 lets the user tick which days go in the file.
+Since the 1.2.0 redesign (2026-10-01) the Export dialog opens from the toolbar's ⋯ → **Export…**,
+not from a strip button.
 
 `StoryTimeline.Data/Database/SessionChanges.cs` is the whole engine. `EnsureSnapshot(timelineId)`
 is called from `HandleGetTimelineData`, so opening a timeline starts — or resumes — today's row in
@@ -5130,6 +5249,8 @@ places (Windows file properties, Task Manager, Add/Remove Programs, UAC prompt).
 items, filters, calendar, time breaks, import/export, keyboard shortcuts); `AboutModal.vue` shows
 the version (`__APP_VERSION__`), art credit and "Check for updates". Both are Vue modals rather
 than a separate `f_Help` window; the full manual remains BL-34.
+Since the 1.2.0 timeline-window redesign (2026-10-01) the button is labelled **Help** and its
+flyout has three rows: Help, Keyboard shortcuts and About Story Timeline.
 
 A `?` button at the bottom of the left activity strip opens a small submenu with two items:
 **Help** and **About**.
@@ -5174,6 +5295,10 @@ speed setting lives in Timeline settings → **General** next to the mouse pan s
 (`settings.keyboard_pan_speed`, migration 7). Also added: the `?` flyout's Shortcuts entry, F1 /
 F2 in the edit and both calendar windows, title autofocus on open, and Ctrl+Z actually wired
 (it was documented in Help but never implemented). Power-user set still empty.
+Since the 1.2.0 timeline-window redesign (2026-10-01): `M` is **Reading view** (the old mini
+mode), `Ctrl+Shift+A` opens the toolbar's ⋯ menu (the old actions menu), and the toolbar, the
+strip, the ⋯ menu and the keys all run through one `commands` table in `TimelineApp.vue`, so a
+button and its key cannot do different things. Every key in the table below still works.
 
 **Remapping done for 1.1.0 (2026-09-22).** `Shortcut.fixed` marks the conventions the user cannot
 take away (Esc, Enter, Ctrl+S, Ctrl+Enter, F1 / F2 / F10 / F11, arrows, Tab, Ctrl+Z); everything
@@ -5299,6 +5424,9 @@ behaviour), **Above**, **Below**.
 modal's Window section, stored in `settings.header_mode` (migration 3) and saved through the
 existing `SaveSettings` action. Compact is a single small left-aligned title line; Hidden removes
 the strip (the window title bar still shows the title).
+Since the 1.2.0 timeline-window redesign (2026-10-01) the header is the toolbar, so the select
+reads **Toolbar Title**: Title and author / Title only / Hidden — same `header_mode` values, and
+the toolbar's buttons stay in every mode.
 
 `#timeline-header` (`TimelineApp.vue`) takes a fixed strip at the top of the timeline window for
 the title, author and color strip. Add a compact mode (single line, smaller type) and a way to
@@ -5317,6 +5445,8 @@ step the year from anywhere in the modal (title box included). Queued rows are c
 (Add → Update, plus Cancel). Finished saves sequentially through the existing `SaveItem` with the
 edit window's new-item defaults, then reloads the timeline; a failed save keeps the unsaved rows
 listed and shows the error. Closing with unsaved rows asks first via `ConfirmModal`.
+Since the 1.2.0 timeline-window redesign (2026-10-01) it opens from the toolbar's ⋯ → **Add many
+items…** (still `Shift+M`); the strip no longer carries it.
 
 New side-panel entry opening a small **"Mass add items"** modal. Left side: title, type and a
 Year / from–to input. Each *Add* pushes the item onto a list on the right; the user keeps adding
@@ -5466,6 +5596,9 @@ timeline) behind `SetTimelineItemsLodMask`. Two front ends: the Actions menu ("S
 All Items" — a **Set visibility…** button opens `LodMaskModal` in run-it-yourself mode, whose red
 **Apply to N items** button does the update, then `store.loadTimelineData`) and
 `__stl.setAllLodMask(levels)` for the console (BL-53 step 1), which takes level names.
+Since the 1.2.0 timeline-window redesign (2026-10-01) the first front end is the toolbar's ⋯ →
+**Visibility of all items…**, which opens `ItemVisibilityModal` (a wrapper around the same
+`LodMaskModal`) directly and confirms with a toast: "Updated 42 items."
 
 Power-user command (BL-53) — and possibly a Timeline Settings / actions-menu entry — that
 rewrites `lod_visibility_mask` for all items of the current timeline to a given mask, e.g.
@@ -5787,6 +5920,9 @@ server.
    - **The pan speed sits next to the FPS counter**, editing the existing per-timeline
      `KeyboardPanSpeed` (clamped 50–5000) through a new `store.savePanSpeed()` — the settings modal
      still owns the same value, so the two cannot drift apart.
+     Since the 1.2.0 timeline-window redesign (2026-10-01) that box is gone again: it was a
+     second home for Keyboard Pan Speed, which stays in Timeline settings → General. The frame
+     rate is opt-in now too (App settings → Performance → Show frame rate).
      Both new settings are app-wide and ride the existing `SetMiscSetting(key, value, 0)`
      key-value store, so **no C# changes were needed**.
    - **Low resource mode** (`store.lowResourceMode`, App settings → Performance, off by default).

@@ -343,7 +343,6 @@ export async function injectBridgeMock(page: Page, overrides: Record<string, unk
       SaveItem: { status: 'ok', itemId: 'item-uuid-1' },
       SaveNote: { status: 'ok', noteId: 'note-uuid-1' },
       DeleteNote: { status: 'ok' },
-      GetHiddenRanges: { status: 'ok', ranges: [] },
       SearchTags: [],
       GetTimelineCharacters: [],
       GetAllStories: [],
@@ -354,11 +353,9 @@ export async function injectBridgeMock(page: Page, overrides: Record<string, unk
       SaveTimelineInfo: { status: 'ok' },
       ExportTimeline: { status: 'ok' },
       SaveSettings: { status: 'ok' },
-      ImportDB: { status: 'ok' },
       CreateProject: { status: 'ok' },
       GetCalendarById: { status: 'ok' },
       SaveCalendar: { status: 'ok' },
-      CreateCalendar: { status: 'ok', calendarId: 'cal-new-1' },
       DeleteCalendar: { status: 'ok' },
       BrowseDataFolder: { path: null },
       SetDataRoot: { status: 'ok', path: 'C:/test' },
@@ -413,7 +410,6 @@ export async function injectBridgeMock(page: Page, overrides: Record<string, unk
       ImportTimeline: { status: 'ok' },
 
       // Notification / achievement actions
-      GetNotificationSettings: { showAchievementPopups: true, achievementSound: true },
       SaveNotificationSettings: { status: 'ok' },
       TriggerTestAchievement: { status: 'ok' },
       TriggerRandomAchievement: { status: 'ok' },

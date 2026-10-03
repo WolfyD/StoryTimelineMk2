@@ -532,14 +532,35 @@ namespace StoryTimelineMk2.Database
         }
 
         /// <summary>
-        /// Deletes the row only. What the character owned — its portrait file and the two items
-        /// <i>Show on timeline</i> generated — is cleaned up by the caller, which reads the character
-        /// with <see cref="GetCharacter"/> first; those live in other repos.
+        /// The character and everything they owned — the portrait, and the birth and death items
+        /// <i>Show on timeline</i> generated — in one transaction, the mirror of
+        /// <see cref="SaveCharacterFull"/>. Returns the ids of the items that went, for the windows
+        /// still drawing them. A stale id is a no-op.
         /// </summary>
-        public void DeleteCharacter(string id)
+        public string[] DeleteCharacter(string id)
         {
             using var db = new SqliteConnection(_connString);
-            db.Execute("DELETE FROM characters WHERE id = @Id", new { Id = id });
+            db.Open();
+            using var tx = db.BeginTransaction();
+
+            var character = db.QuerySingleOrDefault<CharacterItem>($"{SelectCharacter} WHERE c.id = @Id", new { Id = id }, tx);
+            if (character == null) return Array.Empty<string>();
+
+            string[] owned = new[] { character.BirthItemId, character.DeathItemId }.OfType<string>().Where(s => s != "").ToArray();
+            var items = new ItemRepo();
+            var media = new MediaRepo();
+            string? portraitFile = null;
+
+            db.Execute("DELETE FROM characters WHERE id = @Id", new { Id = id }, tx);
+            foreach (string itemId in owned) items.DeleteItem(db, tx, itemId);
+            if (!string.IsNullOrEmpty(character.PortraitPictureId))
+                portraitFile = media.DeleteMediaRow(db, tx, character.PortraitPictureId);
+            tx.Commit();
+
+            // The file only after the commit: a delete that rolled back must still have its portrait.
+            if (!string.IsNullOrEmpty(character.PortraitPictureId))
+                media.DeleteMediaFiles(character.PortraitPictureId, portraitFile);
+            return owned;
         }
     }
 }

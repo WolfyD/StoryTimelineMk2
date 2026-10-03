@@ -5,17 +5,17 @@ test.describe('Timeline navigation — real backend', () => {
     await openTimelinePage(mainPage, appContext, pageErrors)
   })
 
-  test('info bar shows item count and visible count', async ({ appContext }) => {
+  test('status bar shows item count and visible count', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     const infoLeft = tl.locator('#timeline-info-left')
     await expect(infoLeft).toBeVisible()
-    await expect(infoLeft).toContainText('Items:')
-    await expect(infoLeft).toContainText('Visible:')
+    await expect(infoLeft).toContainText(/\d+ items?/)
+    await expect(infoLeft).toContainText('in view')
   })
 
-  test('FPS counter is displayed', async ({ appContext }) => {
+  test('frame rate stays hidden until switched on in App settings', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
-    await expect(tl.locator('#timeline-info-right')).toContainText('FPS:')
+    await expect(tl.locator('.st-fps')).toHaveCount(0)
   })
 
   test('all three data panel panes are rendered', async ({ appContext }) => {
@@ -34,22 +34,22 @@ test.describe('Timeline navigation — real backend', () => {
     const tl = findPageByRole(appContext, 'timeline')!
     const lodContainer = tl.locator('#timeline-lod-container')
     await expect(lodContainer).toBeVisible()
-    await expect(lodContainer.locator('p')).toContainText('LoD level:')
+    await expect(lodContainer.locator('.st-lod')).not.toBeEmpty()
   })
 
   test('LOD zoom-out button is clickable without crashing', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     const lodContainer = tl.locator('#timeline-lod-container')
-    await lodContainer.locator('.button').first().click()
+    await lodContainer.locator('button').first().click()
     await tl.waitForTimeout(300)
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
-    await expect(lodContainer.locator('p')).toContainText('LoD level:')
+    await expect(lodContainer.locator('.st-lod')).not.toBeEmpty()
   })
 
   test('LOD zoom-in button is clickable without crashing', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     const lodContainer = tl.locator('#timeline-lod-container')
-    await lodContainer.locator('.button').nth(1).click()
+    await lodContainer.locator('button').nth(1).click()
     await tl.waitForTimeout(300)
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
   })
@@ -57,14 +57,14 @@ test.describe('Timeline navigation — real backend', () => {
   test('LOD zoom changes the label text', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     const lodContainer = tl.locator('#timeline-lod-container')
-    const lodLabel = lodContainer.locator('p')
+    const lodLabel = lodContainer.locator('.st-lod')
     const before = await lodLabel.textContent()
     // Zoom in once; may not change if already at max, so just verify no crash
-    await lodContainer.locator('.button').nth(1).click()
+    await lodContainer.locator('button').nth(1).click()
     await tl.waitForTimeout(300)
     const afterZoomIn = await lodLabel.textContent()
     // Zoom out once
-    await lodContainer.locator('.button').first().click()
+    await lodContainer.locator('button').first().click()
     await tl.waitForTimeout(300)
     const afterZoomOut = await lodLabel.textContent()
     // At least one change should have occurred across the round-trip
@@ -92,20 +92,22 @@ test.describe('Timeline navigation — real backend', () => {
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
   })
 
-  test('jump-to-year button navigates without crash', async ({ appContext }) => {
+  test('G puts the cursor in the year box', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
-    await tl.locator('#jump-to-year-input').fill('2500')
-    await tl.locator('#jump-to-year-button').click()
-    await tl.waitForTimeout(700)
-    await expect(tl.locator('#timeline-workspace')).toBeVisible()
+    await tl.locator('#timeline-header h1').click()            // focus off any field
+    await tl.keyboard.press('g')
+    await expect(tl.locator('#jump-to-year-input')).toBeFocused()
   })
 
-  test('current year readout updates after jump', async ({ appContext }) => {
+  test('the year box reads the year the view moved to', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
-    await tl.locator('#jump-to-year-input').fill('1234')
-    await tl.locator('#jump-to-year-button').click()
-    await tl.waitForTimeout(800)
-    await expect(tl.locator('#timeline-info-left')).toContainText('Current year:')
+    const input = tl.locator('#jump-to-year-input')
+    await input.fill('1234')
+    await input.press('Enter')
+    await input.blur()                                          // leaving it puts the view's year back
+    // A jump may animate, and the floor of a float centre can land one short.
+    await expect.poll(async () => Math.abs(Number(await input.inputValue()) - 1234), { timeout: 3000 })
+      .toBeLessThanOrEqual(1)
   })
 
   test('header title is not empty', async ({ appContext }) => {
@@ -118,14 +120,14 @@ test.describe('Timeline navigation — real backend', () => {
     await expect(tl.locator('.strip-btn--settings')).toBeVisible()
   })
 
-  test('activity strip filter toggle button is visible', async ({ appContext }) => {
+  test('sidebar filter toggle button is visible', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     await expect(tl.locator('.strip-btn--filter')).toBeVisible()
   })
 
-  test('actions trigger button is visible in activity strip', async ({ appContext }) => {
+  test('toolbar ⋯ button is visible', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
-    await expect(tl.locator('.actions-trigger')).toBeVisible()
+    await expect(tl.locator('.tb-more')).toBeVisible()
   })
 
   test('undo delete bar is not shown when no deletion has occurred', async ({ appContext }) => {

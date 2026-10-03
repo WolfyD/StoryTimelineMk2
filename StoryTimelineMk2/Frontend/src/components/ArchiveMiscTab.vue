@@ -138,7 +138,7 @@ async function restoreRange(r: HiddenRange) {
         </template>
 
         <template v-else-if="part === 'ranges'">
-            <p v-if="!store.hiddenRanges.length" class="ar-empty">Nothing is hidden. Hide a stretch of years from the timeline's Actions menu.</p>
+            <p v-if="!store.hiddenRanges.length" class="ar-empty">Nothing is hidden. To hide a stretch of years, use ⋯ → Hide years on the timeline's toolbar.</p>
             <ul v-else class="ar-rows">
                 <li v-for="r in store.hiddenRanges" :key="r.Id" class="ar-row">
                     <div class="ar-row-head">

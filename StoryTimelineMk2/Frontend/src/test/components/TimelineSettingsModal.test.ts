@@ -8,7 +8,7 @@ import type { LayoutSettings, TimelineSettings } from '@/types/models'
 vi.mock('@/bridge/api', () => ({
   logError: vi.fn(),
   BackendAPI: {
-    GetLayoutSettingsList: vi.fn().mockResolvedValue([{ Id: 'ls_default', Name: 'Default' }]),
+    GetLayoutSettingsList: vi.fn().mockResolvedValue([{ Id: 'ls_default', Name: 'Default', IsBuiltin: true }]),
     GetSystemFonts: vi.fn().mockResolvedValue(['Arial', 'Times New Roman']),
     SaveSettings: vi.fn().mockResolvedValue({ status: 'ok' }),
     SaveLayoutSettings: vi.fn().mockResolvedValue({ status: 'ok', layoutSettings: null }),
@@ -36,7 +36,7 @@ vi.mock('@/components/FontPicker.vue', () => ({
 import TimelineSettingsModal from '@/components/TimelineSettingsModal.vue'
 import { BackendAPI } from '@/bridge/api'
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Fixtures Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// ── Fixtures ──────────────────────────────────────────────────────────────────
 
 function makeSettings(overrides: Partial<TimelineSettings> = {}): TimelineSettings {
   return Object.assign({
@@ -166,7 +166,7 @@ function makeLayoutSettings(overrides: Partial<LayoutSettings> = {}): LayoutSett
   }, overrides)
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Tests Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('TimelineSettingsModal', () => {
   let pinia: ReturnType<typeof createPinia>
@@ -191,7 +191,7 @@ describe('TimelineSettingsModal', () => {
     })
   }
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ Rendering Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── Rendering ─────────────────────────────────────────────────────────────
 
   it('renders the modal panel', () => {
     const wrapper = mountModal()
@@ -216,11 +216,29 @@ describe('TimelineSettingsModal', () => {
     wrapper.unmount()
   })
 
-  // NOTE: hidden-range management moved from this modal to TimelineActionsMenu
-  // when the activity strip was introduced Ã¢â‚¬â€ those tests now live in
-  // TimelineActionsMenu.test.ts.
+  // Which presets are built in is the backend's call (it marks them in the list); the modal used to
+  // keep its own two-id list, which would have hidden Reset for the four presets added in 1.2.0.
+  it('offers Reset to defaults only for presets the backend marks built-in', async () => {
+    ;(BackendAPI.GetLayoutSettingsList as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { Id: 'ls_jade', Name: 'Jade', IsBuiltin: true },
+      { Id: 'ls_mine', Name: 'Mine', IsBuiltin: false },
+    ])
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ save Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+    const builtin = mountModal({ layoutSettings: makeLayoutSettings({ Id: 'ls_jade' }) })
+    await flushPromises()
+    expect(builtin.find('.icon-btn--reset').exists()).toBe(true)
+    builtin.unmount()
+
+    const mine = mountModal({ layoutSettings: makeLayoutSettings({ Id: 'ls_mine' }) })
+    await flushPromises()
+    expect(mine.find('.icon-btn--reset').exists()).toBe(false)
+    mine.unmount()
+  })
+
+  // NOTE: hidden-range management lives in its own dialog (toolbar ⋯ → Hide years); its tests are
+  // in HiddenRangesModal.test.ts.
+
+  // ── save ──────────────────────────────────────────────────────────────────
 
   it('calls both BackendAPI.SaveSettings and BackendAPI.SaveLayoutSettings on save', async () => {
     ;(BackendAPI.SaveSettings as ReturnType<typeof vi.fn>).mockResolvedValue({ status: 'ok' })
@@ -312,7 +330,7 @@ describe('TimelineSettingsModal', () => {
     expect(rows.map(r => (r.find('input').element as HTMLInputElement).checked)).toEqual([false, true, false])
 
     await rows[2]!.find('input').trigger('change')   // + index 5
-    await wrapper.findAll('.bm-footer .btn-primary').find(b => b.text() === 'Apply')!.trigger('click')
+    await wrapper.find('.lod-apply').trigger('click')
     expect(wrapper.find('.lod-row').exists()).toBe(false)
     expect(wrapper.find('.lod-summary').text()).toBe('Years, Months')
 
@@ -353,7 +371,7 @@ describe('TimelineSettingsModal', () => {
     const wrapper = mountModal({ settings: makeSettings({ HeaderMode: 1 }) })
     await flushPromises()
 
-    const select = wrapper.findAll('select').find(s => s.text().includes('Compact'))!
+    const select = wrapper.findAll('select').find(s => s.text().includes('Title only'))!
     expect((select.element as HTMLSelectElement).value).toBe('1')
 
     await select.setValue('2')
@@ -380,7 +398,7 @@ describe('TimelineSettingsModal', () => {
     wrapper.unmount()
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ Escape key Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── Escape key ────────────────────────────────────────────────────────────
 
   it('emits "close" when Escape key is pressed', async () => {
     const wrapper = mountModal()

@@ -6,6 +6,7 @@
 import { computed, ref } from 'vue'
 import { PhImages, PhLinkBreak, PhTrash, PhX } from '@phosphor-icons/vue'
 import { BackendAPI, logError } from '@/bridge/api'
+import { plural } from '@/utils/plural'
 import BaseModal from '@/components/BaseModal.vue'
 import type { MediaItem, TimelineItem } from '@/types/models'
 
@@ -29,7 +30,6 @@ const query = ref('')
 const itemId = ref('')
 
 const n = computed(() => props.pictures.length)
-const plural = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`
 
 /**
  * A character's birth or death shows the portrait and nothing else; a timeline's ends show nothing.

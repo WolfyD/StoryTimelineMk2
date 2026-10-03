@@ -5,12 +5,7 @@ defineEmits<{ close: [] }>()
 </script>
 
 <template>
-    <BaseModal width="min(680px, 94vw)" max-height="82vh" @close="$emit('close')">
-        <template #header>
-            <span class="bm-title">Help</span>
-            <button class="bm-close" @click="$emit('close')"><i class="ri-close-line" /></button>
-        </template>
-
+    <BaseModal title="Help" width="min(680px, 94vw)" max-height="82vh" @close="$emit('close')">
         <div class="help-body">
 
             <!-- NAVIGATION -->
@@ -19,43 +14,49 @@ defineEmits<{ close: [] }>()
                 <table>
                     <tbody>
                         <tr><td>Pan</td><td>Drag the canvas, or scroll horizontally</td></tr>
-                        <tr><td>Zoom</td><td>Scroll wheel, or the <kbd>+</kbd> / <kbd>−</kbd> buttons</td></tr>
-                        <tr><td>Jump to year</td><td>Type in the year input and press <kbd>Enter</kbd></td></tr>
-                        <tr><td>Change LOD</td><td>LOD buttons in the toolbar (Millennia → Days)</td></tr>
-                        <tr><td>Minimise view</td><td>Arrow-in button in the activity strip</td></tr>
+                        <tr><td>Zoom</td><td>Scroll wheel, or <kbd>−</kbd> / <kbd>+</kbd> at the bottom right. The word between them is the level of detail, Millennia down to Days.</td></tr>
+                        <tr><td>Jump to year</td><td>Type a year in the box at the bottom left and press <kbd>Enter</kbd>. <kbd>G</kbd> puts you in it.</td></tr>
+                        <tr><td>Reading view</td><td><strong>⋯ → Reading view</strong> on the toolbar, or <kbd>M</kbd>. The panels take the window and the timeline becomes a strip under them.</td></tr>
                         <tr><td>On-screen buttons</td><td>A round button on each side that scrolls while you hold it — turn them on in <strong>App settings → Appearance</strong>. Hold <kbd>Shift</kbd> as well for triple speed.</td></tr>
-                        <tr><td>Scroll speed</td><td>The number box at the bottom of the window, beside the FPS counter. It is the same setting as the one in Timeline settings.</td></tr>
+                        <tr><td>Scroll speed</td><td><strong>Keyboard Pan Speed</strong> in <strong>Timeline settings → General</strong>, for <kbd>←</kbd> / <kbd>→</kbd> and the on-screen buttons. <strong>Pan Speed</strong> beside it is the middle mouse button's.</td></tr>
                     </tbody>
                 </table>
             </section>
 
-            <!-- ACTIVITY STRIP -->
+            <!-- AROUND THE WINDOW -->
             <section>
-                <h2>The activity strip</h2>
-                <p>The row of buttons across the top of the timeline window.</p>
+                <h2>Around the window</h2>
+                <p>The bar across the top names this timeline, with <strong>⋯</strong> at its right end. The column down the left is the sidebar: it takes you to the rest of the project, and you choose what sits on it. The bar along the bottom says where you are, and holds the two things you reach for most.</p>
                 <table>
                     <tbody>
-                        <tr><th>Button</th><th>What it does</th></tr>
-                        <tr><td>Funnel</td><td>Show or hide the filter panel</td></tr>
-                        <tr><td>Arrows in / out</td><td>Minimise the view to just the timeline</td></tr>
-                        <tr><td>Calendar</td><td>Open the year view for the timeline's calendar</td></tr>
-                        <tr><td>Tag</td><td>Manage tags — rename, recolor, merge, delete</td></tr>
-                        <tr><td>List</td><td>Mass add — type many items at once instead of one form at a time</td></tr>
-                        <tr><td>Books</td><td>Draw another timeline underneath this one for reference, without changing either <em>(R)</em></td></tr>
-                        <tr><td>Ruler</td><td>The timeline itself — the module you are in, past the separator</td></tr>
-                        <tr><td>People</td><td>Open the <strong>Characters</strong> window</td></tr>
-                        <tr><td>Graph</td><td>Open the <strong>Relations</strong> window</td></tr>
-                        <tr><td>Export</td><td>Save this timeline, or just the days you worked on it, to a file</td></tr>
-                        <tr><td>?</td><td>Help, Shortcuts and About</td></tr>
-                        <tr><td>Gear</td><td>Timeline settings — look, layout, calendar overlay, time breaks</td></tr>
+                        <tr><th>Along the bottom</th><th>What it does</th></tr>
+                        <tr><td>New item</td><td>In the middle. Pick a type and the edit window opens at the current year <em>(N)</em></td></tr>
+                        <tr><td>Search</td><td>At the right. Find items by title, description or tag <em>({{ MOD }} + F)</em></td></tr>
                     </tbody>
                 </table>
+                <table>
+                    <tbody>
+                        <tr><th>On the top bar</th><th>What it does</th></tr>
+                        <tr><td>⋯</td><td>Everything else: the <strong>Characters</strong>, <strong>Relations</strong>, <strong>Map</strong> and <strong>Archive</strong> windows; tags, adding many items at once, the year calendar, a reference timeline, export, reading view, and the panels above the timeline <em>(Shift + P)</em>; then the changes that touch every item — hiding years, shifting them all, and which zoom levels show them. The pin at the end of a row puts that command on the sidebar. <strong>Arrange sidebar…</strong>, the last row, sets the order.</td></tr>
+                    </tbody>
+                </table>
+                <table>
+                    <tbody>
+                        <tr><th>Down the left</th><th>What it does</th></tr>
+                        <tr><td>Timeline</td><td>Where you are</td></tr>
+                        <tr><td>Filter</td><td>Show or hide the filter panel <em>(F)</em>. A number on it counts the rules that are hiding items, even while the panel is shut.</td></tr>
+                        <tr><td>What you pin</td><td>Any row from <strong>⋯</strong>, with its name under its icon, in the order you set — a top group under Filter and a bottom group above Help. Right-click the sidebar to arrange it: drag a row to where it should go.</td></tr>
+                        <tr><td>Help</td><td>This page, the keyboard shortcuts, and About</td></tr>
+                        <tr><td>Settings</td><td>Timeline settings — look, layout, overlays, panels</td></tr>
+                    </tbody>
+                </table>
+                <p class="help-tip">A window that is already open has a dot on its button; click the button again to close it. Characters, Relations, Map and Archive start out pinned; what you change holds across every timeline.</p>
             </section>
 
             <!-- ADDING ITEMS -->
             <section>
                 <h2>Adding items</h2>
-                <p>Right-click anywhere on the empty canvas to open the context menu.</p>
+                <p>Right-click anywhere on the empty canvas to open the context menu, or press <strong>New item</strong> at the bottom of the window.</p>
                 <table>
                     <tbody>
                         <tr><th>Type</th><th>Description</th></tr>
@@ -102,19 +103,19 @@ defineEmits<{ close: [] }>()
             <!-- FILTERS -->
             <section>
                 <h2>Filters</h2>
-                <p>Click the <strong>funnel</strong> icon in the activity strip to open the filter panel. Filter by type, tags, characters, stories, or color. Filtered items can be <em>hidden</em> or <em>dimmed</em>. Save combinations as <strong>presets</strong>.</p>
+                <p>Click <strong>Filter</strong> on the sidebar to open the filter panel. Filter by type, tags, characters, stories, or color. Filtered items can be <em>hidden</em> or <em>dimmed</em>. Save combinations as <strong>presets</strong>.</p>
             </section>
 
             <!-- NOTES -->
             <section>
                 <h2>Notes</h2>
-                <p>The <strong>Notes panel</strong> (right side) shows notes anchored to the visible time range. Write in the text box and press <kbd>{{ MOD }}</kbd> + <kbd>Enter</kbd> to save.</p>
+                <p>The <strong>Notes panel</strong>, above the timeline beside the gallery, shows notes anchored to the visible time range. Write in the text box and press <kbd>{{ MOD }}</kbd> + <kbd>Enter</kbd> to save.</p>
             </section>
 
             <!-- CHARACTERS -->
             <section>
                 <h2>Characters</h2>
-                <p>The <strong>Characters</strong> button in the activity strip opens a window with everyone in this timeline down one side and a form for whoever you picked. Drag the edge of the list to widen it; the width is remembered.</p>
+                <p><strong>Characters</strong>, down the left of the timeline window, opens a window with everyone in this timeline down one side and a form for whoever you picked. Drag the edge of the list to widen it; the width is remembered.</p>
                 <table>
                     <tbody>
                         <tr><th>Field</th><th>What it is for</th></tr>
@@ -155,7 +156,7 @@ defineEmits<{ close: [] }>()
             <!-- RELATIONS -->
             <section>
                 <h2>The Relations window</h2>
-                <p>The <strong>Relations</strong> button in the activity strip draws the whole cast as one picture — every character a circle with their portrait in it, every relation a line in the colour of its kind. Seven views of the same web; whoever you have selected, the year you have set and the kinds you have ticked carry across all of them.</p>
+                <p><strong>Relations</strong>, down the left of the timeline window, draws the whole cast as one picture — every character a circle with their portrait in it, every relation a line in the colour of its kind. Seven views of the same web; whoever you have selected, the year you have set and the kinds you have ticked carry across all of them.</p>
                 <table>
                     <tbody>
                         <tr><th>View</th><th>What it shows</th></tr>
@@ -203,19 +204,19 @@ defineEmits<{ close: [] }>()
             <section>
                 <h2>Calendar &amp; dates</h2>
                 <p>Create custom calendars with configurable months, weeks, and days via <strong>Manage Calendars</strong> (calendar icon in the main menu). When a timeline uses a custom calendar, all dates use its month and day names.</p>
-                <p>At <strong>Months LOD</strong> the canvas shows season bands; at <strong>Days LOD</strong> it shows week bands — if those divisions exist in the calendar. Toggle and color these in <strong>Timeline Settings → Calendar Overlay</strong>.</p>
+                <p>At <strong>Months LOD</strong> the canvas shows season bands; at <strong>Days LOD</strong> it shows week bands — if those divisions exist in the calendar. Toggle and color these in <strong>Timeline settings → Overlays → Calendar Bands</strong>.</p>
             </section>
 
             <!-- TIME BREAKS -->
             <section>
                 <h2>Time breaks</h2>
-                <p>Hide large empty gaps with a <strong>hidden range</strong> — the canvas shows a striped break strip instead. Click the strip to temporarily expand it. Colors are set in <strong>Timeline Settings → Time Breaks</strong>.</p>
+                <p>Hide large empty gaps with <strong>⋯ → Hide years…</strong> on the toolbar — the canvas shows a striped break strip instead. Click the strip to temporarily expand it. Colors are set in <strong>Timeline settings → Overlays → Time Breaks</strong>, and the <strong>Archive</strong> lists every hidden stretch under Misc, to put back.</p>
             </section>
 
             <!-- REFERENCE TIMELINES -->
             <section>
                 <h2>Reference timelines</h2>
-                <p>The <strong>books</strong> button in the activity strip draws another timeline underneath this one without changing either, and a year shift lines the two up. The timeline you picked and the shift you gave it come back the next time you open this one; if it can no longer be loaded, it is dropped and the window tells you why.</p>
+                <p><strong>⋯ → Reference timeline…</strong> on the toolbar <em>(R)</em> draws another timeline underneath this one without changing either, and a year shift lines the two up — or opens it read-only in a window of its own. The timeline you picked and the shift you gave it come back the next time you open this one; if it can no longer be loaded, it is dropped and the window tells you why.</p>
                 <p>Reference items take the rows your own timeline is not using, so they sit beside your events instead of under them. Ages cannot move aside, so an age of yours covering one of theirs is drawn with diagonal slits in the reference age's color — across the stretch where the two actually overlap, so the slits show you where the one behind starts and ends.</p>
             </section>
 
@@ -236,7 +237,7 @@ defineEmits<{ close: [] }>()
             <!-- SHARING -->
             <section>
                 <h2>Working with someone else</h2>
-                <p>The <strong>export</strong> button in the activity strip offers two things.</p>
+                <p><strong>⋯ → Export…</strong> on the toolbar offers two things.</p>
                 <table>
                     <tbody>
                         <tr><th>Tab</th><th>What you get</th></tr>
@@ -272,7 +273,7 @@ defineEmits<{ close: [] }>()
             <!-- KEYBOARD -->
             <section>
                 <h2>Keyboard shortcuts</h2>
-                <p>Press <kbd>F2</kbd> (or <strong>?</strong> → <strong>Shortcuts</strong>) for the full list: panning and stepping with the arrow keys, <kbd>N</kbd> for a new item, one key per panel, <kbd>F1</kbd> for this help.</p>
+                <p>Press <kbd>F2</kbd> (or <strong>Help → Keyboard shortcuts</strong>, down the left) for the full list: panning and stepping with the arrow keys, <kbd>N</kbd> for a new item, one key per panel, <kbd>F1</kbd> for this help.</p>
                 <table>
                     <tbody>
                         <tr><td><kbd>{{ MOD }}</kbd> + <kbd>Enter</kbd></td><td>Save note</td></tr>
@@ -300,7 +301,7 @@ defineEmits<{ close: [] }>()
             <section>
                 <h2>If the timeline feels slow</h2>
                 <p>Turn on <strong>Low resource mode</strong> in <strong>App settings → Performance</strong>. It trades some polish for speed on a busy timeline: the view jumps straight to where it is going instead of gliding there, changing detail level is instant, the marker that follows your cursor is off, the minimap is hidden, and the canvas is drawn at 1:1 rather than at your screen's full pixel density. Items are drawn more simply too — their color shows on the box border rather than as a separate stripe, and hovering one makes it grow a little instead of glow.</p>
-                <p>Reopen the timeline window for it to take effect. The <strong>FPS counter</strong> at the bottom of the window will tell you whether it helped.</p>
+                <p>Reopen the timeline window for it to take effect. Turn on <strong>Show frame rate</strong>, in the same section, and the bottom of the window will tell you whether it helped.</p>
             </section>
 
         </div>
@@ -402,23 +403,5 @@ kbd {
     font-size: 0.92em;
     color: var(--app-text-dim, #4a6080);
     font-style: italic;
-}
-
-.bm-close {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    border: none;
-    color: var(--app-text-muted, #64748b);
-    cursor: pointer;
-    padding: 4px;
-    border-radius: 4px;
-    font-size: 1.2em;
-    transition: color 0.15s, background 0.15s;
-    &:hover {
-        color: var(--app-text, #e2e8f0);
-        background: #ffffff12;
-    }
 }
 </style>

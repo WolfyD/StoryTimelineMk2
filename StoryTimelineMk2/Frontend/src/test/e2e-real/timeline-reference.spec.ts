@@ -1,10 +1,20 @@
 import { test, expect, findPageByRole, openTimelinePage } from './fixtures'
 import type { Page } from '@playwright/test'
 
-/** Open the Reference picker (BL-66) on the already-open timeline page. */
+/** Open the Reference picker (BL-66) from the toolbar's ⋯ menu. */
 async function openReferenceModal(tl: Page) {
-  await tl.locator('.strip-btn--reference').click()
+  await tl.locator('.tb-more').click()
+  await tl.locator('.tb-menu [data-cmd="reference"]').click()
   await expect(tl.locator('.bm-panel')).toContainText('Reference timeline', { timeout: 3000 })
+}
+
+/** Whether ⋯ → Reference timeline… carries its tick, i.e. one is drawn underneath. */
+async function referenceTicked(tl: Page) {
+  await tl.locator('.tb-more').click()
+  const ticked = await tl.locator('.tb-menu [data-cmd="reference"]').getAttribute('aria-checked')
+  await tl.keyboard.press('Escape')
+  await expect(tl.locator('.tb-menu')).toHaveCount(0)
+  return ticked === 'true'
 }
 
 test.describe('Reference timeline underlay — real backend', () => {
@@ -25,12 +35,12 @@ test.describe('Reference timeline underlay — real backend', () => {
     await expect(tl.locator('.bm-panel')).toHaveCount(0)
   })
 
-  test('underneath: strip lights up, data panel gets a Reference section, shift moves items into range, view-only modal, Remove clears', async ({ appContext, pageErrors }) => {
+  test('underneath: the menu ticks it, data panel gets a Reference section, shift moves items into range, view-only modal, Remove clears', async ({ appContext, pageErrors }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     await openReferenceModal(tl)
     await tl.locator('.rt-row .rt-under').first().click()
     await expect(tl.locator('.bm-panel')).toHaveCount(0, { timeout: 5000 })
-    await expect(tl.locator('.strip-btn--reference')).toHaveClass(/strip-btn--tool-active/)
+    expect(await referenceTicked(tl)).toBe(true)
 
     // Reading pane: own section; the second timeline's only item sits at year 100, out of range at year 0
     const refHead = tl.locator('.data-ref-head')
@@ -67,7 +77,8 @@ test.describe('Reference timeline underlay — real backend', () => {
     await tl.locator('.rt-remove').click()
     await expect(tl.locator('.rt-active')).toHaveCount(0)
     await tl.keyboard.press('Escape')
-    await expect(tl.locator('.strip-btn--reference')).not.toHaveClass(/strip-btn--tool-active/)
+    await expect(tl.locator('.bm-panel')).toHaveCount(0)
+    expect(await referenceTicked(tl)).toBe(false)
     await expect(tl.locator('.data-ref-head')).toHaveCount(0)
 
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)

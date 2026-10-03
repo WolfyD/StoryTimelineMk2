@@ -245,6 +245,26 @@ public class TimelineRepoTests
     }
 
     [Fact]
+    public void GetTimelineById_FollowsThePresetTheThemeNames_WhenNotLocked()
+    {
+        // D-47: an app theme can name a layout preset; an unlocked timeline takes it over Dark/Light.
+        using var ctx = new DbTestContext();
+        var repo = new TimelineRepo();
+        int id = repo.CreateTimeline("Sakura Timeline");
+        var theme = AppConfig.Instance.ChromeTheme;
+        string? before = theme.LayoutPresetId;
+        try
+        {
+            theme.LayoutPresetId = "ls_sakura";
+            Assert.Equal("ls_sakura", repo.GetTimelineById(id).LayoutSettings.Id);
+
+            theme.LayoutPresetId = "ls_gone";
+            Assert.Equal(theme.IsDark() ? "ls_dark" : "ls_default", repo.GetTimelineById(id).LayoutSettings.Id);
+        }
+        finally { theme.LayoutPresetId = before; }
+    }
+
+    [Fact]
     public void GetTimelineById_UsesStoredLayout_WhenLocked()
     {
         using var ctx = new DbTestContext();
@@ -282,37 +302,6 @@ public class TimelineRepoTests
         using var db = ctx.OpenConnection();
         Assert.Equal("ls_dark", db.QuerySingle<string>("SELECT layout_settings_id FROM timelines WHERE id = @Id", new { Id = id }));
         Assert.Equal(1, db.QuerySingle<int>("SELECT layout_settings_locked FROM timelines WHERE id = @Id", new { Id = id }));
-    }
-
-    // ── SaveTimeline ──────────────────────────────────────────────────────────
-
-    [Fact]
-    public void SaveTimeline_UpdatesExistingRow()
-    {
-        using var ctx = new DbTestContext();
-        int id = InsertTimeline(ctx, "Before");
-
-        var repo = new TimelineRepo();
-        repo.SaveTimeline(new TimelineInfo { Id = id, Title = "After", Author = "A", Description = "D", StartYear = 42 });
-
-        var tl = repo.GetAll().Single(t => t.Id == id);
-        Assert.Equal("After", tl.Title);
-        Assert.Equal("A", tl.Author);
-        Assert.Equal("D", tl.Description);
-        Assert.Equal(42, tl.StartYear);
-    }
-
-    [Fact]
-    public void SaveTimeline_InsertsRow_WhenIdIsNew()
-    {
-        using var ctx = new DbTestContext();
-        var repo = new TimelineRepo();
-
-        repo.SaveTimeline(new TimelineInfo { Id = 777, Title = "Inserted", Author = "", Description = "", StartYear = 0 });
-
-        var tl = repo.GetAll().Single(t => t.Id == 777);
-        Assert.Equal("Inserted", tl.Title);
-        Assert.Equal("cal_default_gregorian", tl.CalendarId); // column defaults still apply
     }
 
     // ── DuplicateTimeline ─────────────────────────────────────────────────────

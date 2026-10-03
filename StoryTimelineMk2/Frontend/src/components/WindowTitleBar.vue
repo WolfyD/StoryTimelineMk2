@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue'
-import { PhArrowLeft, PhX } from '@phosphor-icons/vue'
+import { PhArrowLeft } from '@phosphor-icons/vue'
 import { BackendAPI } from '@/bridge/api'
 
 const props = withDefaults(defineProps<{
     title?: string
     subtitle?: string
     showMaximize?: boolean
-    /** When set, the X calls this instead of closing — lets a page run its own guard (edit item's "Discard changes?"). */
+    /**
+     * When set, the X calls this instead of closing — lets a page run its own guard (edit item's
+     * "Discard changes?"). A browser pop-up has no X of ours (see `isPopup`); its page guards the
+     * window's own X with `beforeunload`, as Archive and Edit item do.
+     */
     closeHandler?: () => void
 }>(), {
     showMaximize: true,
@@ -16,8 +20,9 @@ const props = withDefaults(defineProps<{
 // In a browser the tab already has window chrome, so this collapses to a slim header with the
 // one control a page there actually needs. Same host check as utils/mediaUrl.ts.
 const isDesktop = !!window.chrome?.webview
-// A pop-up closes; a page that replaced the project list goes back to it. WindowClose already
-// tells those two apart (see browserHost.closeWindow), so both affordances call the same thing.
+// A pop-up window already has a title bar with the title and an X, so a bar of ours would only
+// repeat them: it renders nothing there and sets the tab title alone. A page that replaced the
+// project list gets Back, which WindowClose turns into the way back (see browserHost.closeWindow).
 const isPopup  = !isDesktop && !!window.opener
 const showBack = !isDesktop && !isPopup && !/(\/|index\.html)$/.test(location.pathname)
 
@@ -92,7 +97,7 @@ function cancelDrag() {
 </script>
 
 <template>
-    <div class="title-bar" :class="{ 'title-bar--web': !isDesktop }">
+    <div v-if="!isPopup" class="title-bar" :class="{ 'title-bar--web': !isDesktop }">
         <button v-if="showBack" class="tb-back" data-tip="Back to the project list" @click="close">
             <PhArrowLeft :size="15" weight="bold" />
             <span>Back</span>
@@ -141,9 +146,6 @@ function cancelDrag() {
                 <i class="ri-close-line"></i>
             </button>
         </div>
-        <button v-else-if="isPopup" class="tb-btn tb-btn--close tb-btn--web" aria-label="Close" data-tip="Close" @click="close">
-            <PhX :size="15" weight="bold" />
-        </button>
     </div>
 </template>
 
@@ -176,6 +178,8 @@ function cancelDrag() {
         inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
     user-select: none;
+    // The theme's title bar font (D-52); the rest of the page keeps --font-ui.
+    font-family: var(--tb-font, var(--font-ui));
 }
 
 // ── Drag region ────────────────────────────────────────────────────────────────
@@ -328,11 +332,11 @@ function cancelDrag() {
 // ── Browser build ───────────────────────────────────────────────────
 //
 // No pin, no minimize, no maximize — the tab does those. What is left is the way back, which
-// the desktop app gets for free by closing the window.
+// the desktop app gets for free by closing the window. (A pop-up renders no bar at all.)
 
 .title-bar--web .title-bar__drag {
-    // One 36px button instead of three, so the title gets the width back.
-    padding: 0 44px 0 12px;
+    // No control buttons on the right, so the title gets the width back.
+    padding: 0 12px;
 }
 
 .tb-back {
@@ -362,13 +366,6 @@ function cancelDrag() {
     }
 
     &:active { background: rgba(255, 255, 255, 0.03); }
-}
-
-.tb-btn--web {
-    position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
 }
 
 // Thin vertical separator between the pin button and the min/max/close group

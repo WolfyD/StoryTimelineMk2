@@ -9,6 +9,7 @@ import { PhCaretRight, PhMagnifyingGlass, PhMapPin, PhMapTrifold, PhTrash, PhUse
 import { BackendAPI } from '@/bridge/api'
 import { flattenMapTree, placesUnder, pruneMapTree, rowHasChildren, type MapTreeRow } from '@/utils/mapTree'
 import type { TrashEntry } from '@/utils/archiveItems'
+import { plural } from '@/utils/plural'
 import { useMultiPick } from '@/composables/useMultiPick'
 import ArchiveMultiSwitch from '@/components/ArchiveMultiSwitch.vue'
 import ArchivePlaceBar from '@/components/ArchivePlaceBar.vue'
@@ -79,7 +80,6 @@ const info = computed(() => new Map(rows.value.map(r => {
     }]
 })))
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 const meta = (r: MapTreeRow) => [
     !r.loc && plural(r.map.Locations.length, 'place'),
     plural(info.value.get(r.key)!.items.length, 'item'),

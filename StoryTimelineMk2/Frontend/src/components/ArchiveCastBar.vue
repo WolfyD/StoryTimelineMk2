@@ -10,6 +10,7 @@ import { BackendAPI, logError } from '@/bridge/api'
 import { buildGeneratedItem, planGeneratedItems } from '@/utils/characterItems'
 import { blankRelation, groupRelationTypes, relationLabel, RELATION_DEGREES, RELATION_MODIFIERS } from '@/utils/characterRelations'
 import { DEFAULT_SWATCHES, loadSwatches } from '@/utils/timelinePrefs'
+import { plural } from '@/utils/plural'
 import BaseModal from '@/components/BaseModal.vue'
 import type { CharacterItem, RelationshipType } from '@/types/models'
 
@@ -34,7 +35,7 @@ const colour = ref('#6366f1')
 const swatches = ref<string[]>([...DEFAULT_SWATCHES])
 
 const n = computed(() => props.characters.length)
-const applyLabel = computed(() => `Apply to ${n.value} character${n.value === 1 ? '' : 's'}`)
+const applyLabel = computed(() => `Apply to ${plural(n.value, 'character')}`)
 const factions = computed(() => [...new Set(props.cast.map(c => c.Faction?.trim()).filter(Boolean) as string[])].sort())
 /** Nothing of theirs to draw: the items come from the dates. */
 const undated = computed(() => props.characters.filter(c => c.BirthYear === null && c.DeathYear === null).length)

@@ -692,6 +692,9 @@ public class DbStressTests
         var tl1Id = SeedTimeline(ctx, "Idem TL");
         SeedItem(ctx, tl1Id, "Idem Item");
         SeedCalendar(ctx, "Idem Calendar");
+        // The built-in presets are seeded by the first Initialize; how many there are is the seed's
+        // business (two, then six with the film themes), the test's is that a second call adds none.
+        var layoutsSeeded = Count(ctx, "layout_settings");
 
         // Second call should be a no-op for user data and seed data
         DbInitializer.Initialize();
@@ -699,7 +702,7 @@ public class DbStressTests
         Assert.Equal(1, Count(ctx, "timelines"));
         Assert.Equal(1, Count(ctx, "items", $"timeline_id = {tl1Id}"));
         Assert.Equal(2, Count(ctx, "calendars"));             // default + idem
-        Assert.Equal(2, Count(ctx, "layout_settings"));       // ls_default + ls_dark — no duplicates
+        Assert.Equal(layoutsSeeded, Count(ctx, "layout_settings"));   // no duplicates
         Assert.Equal(1, Count(ctx, "lod_profiles", "id = 'lod_default'"));
     }
 

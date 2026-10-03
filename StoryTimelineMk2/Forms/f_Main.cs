@@ -53,7 +53,7 @@ namespace StoryTimelineMk2.Forms
             {
                 var webEnvironment = await WebView2EnvironmentFactory.GetAsync("main");
                 await webView21.EnsureCoreWebView2Async(webEnvironment);
-                webView21.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                ApplyChromeColor();
 
                 _messageRouter = new MessageRouter(webView21.CoreWebView2, this);
                 StatsService.OpenSession();

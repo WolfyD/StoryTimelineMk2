@@ -18,7 +18,7 @@ namespace StoryTimelineMk2.Bridge
         private readonly CoreWebView2 _webView;
         private readonly Form? _parentForm;
         private readonly IBridgeChannel _channel;
-        private readonly DataActions _data;
+        private readonly BridgeDispatcher _dispatcher;
         private static readonly JsonSerializerOptions _jsonOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
 
         // Held so timeline can push year updates to the year-calendar window
@@ -41,15 +41,6 @@ namespace StoryTimelineMk2.Bridge
 
         // The Archive (BL-88): one per app, owned by the timeline window it was opened from.
         private static f_Archive? _archiveWindow;
-
-        /// <summary>
-        /// BL-18 (H1): where data-layer actions run, instead of on the UI thread. One chain for
-        /// every window's router, so messages still run one at a time and in arrival order —
-        /// which is what the shared UI thread used to give the single SQLite file for free.
-        /// ponytail: a continuation chain, not a worker with a queue. If one slow action ever has
-        /// to stop holding up the rest, give the read-only actions a second chain.
-        /// </summary>
-        private static Task _dataPump = Task.CompletedTask;
 
         /// <summary>
         /// Called by f_Timeline when it is closing. Schedules all connected child
@@ -108,7 +99,7 @@ namespace StoryTimelineMk2.Bridge
             _channel = new WebViewChannel(webView, parentForm);
             // These three are the only places a data action reaches back into WinForms, and
             // since BL-18 (H1) it calls from the thread pool — so each one hops back to the UI.
-            _data = new DataActions(_channel)
+            var data = new DataActions(_channel)
             {
                 OnSettingsApplied = s => RunOnUi(() => ApplyWindowSettings(s)),
                 OnChromeThemeApplied = () => RunOnUi(() =>
@@ -120,75 +111,30 @@ namespace StoryTimelineMk2.Bridge
                 OnImportMigrationFailed = ex => RunOnUi(() => f_ErrorReport.ShowReport(
                     "The backup could not be imported. Your current data was not changed.", ex)),
             };
-            _webView.WebMessageReceived += OnWebMessageReceived;
+            // Everything that only needs the data layer lives in StoryTimeline.Data so the browser
+            // host (BL-68) can serve it too, and runs on the dispatcher's pump (BL-18 H1). What is
+            // left needs a window, a file dialog or a shell, so it goes back to the UI thread.
+            _dispatcher = new BridgeDispatcher(data, _channel,
+                host: message => RunOnUi(() => RouteMessage(message)),
+                showError: ShowError);
+            // WebView2 raises this on the UI thread; the string is all the pump needs from it.
+            _webView.WebMessageReceived += (_, e) => _dispatcher.Enqueue(e.WebMessageAsJson);
             BridgeHub.Register(_channel);
             // Held weakly, the channel outlives its window until a GC — and every broadcast in
             // between logs a failed post to it. The item editor only ever hides, so it stays.
             if (parentForm != null) parentForm.FormClosed += (_, _) => BridgeHub.Unregister(_channel);
         }
 
-        public void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
-        {
-            BridgeMessage? message = null;
-            try
-            {
-                string rawJson = e.WebMessageAsJson;
-                message = JsonSerializer.Deserialize<BridgeMessage>(rawJson);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/Parse", ex);
-                _parentForm?.BeginInvoke((MethodInvoker)(() =>
-                    MessageBox.Show($"Failed to parse message from Vue:\n\n{ex}", "Bridge error",
-                        MessageBoxButtons.OK, MessageBoxIcon.Error)));
-                return;
-            }
-
-            if (message == null) return;
-
-            // BL-18 (H1): queued onto the pump rather than run here, so a long save or timeline
-            // load no longer freezes the window it came from. WebView2 raises this event on the
-            // UI thread, so the chain is only ever extended from one thread.
-            BridgeMessage queued = message;
-            _dataPump = _dataPump.ContinueWith(_ => Dispatch(queued), TaskScheduler.Default);
-        }
-
         /// <summary>
-        /// Runs one message to completion and answers it, whatever happens.
+        /// A failure with no reply to carry it — a fire-and-forget message, or one that could not
+        /// be read. The dispatcher has already logged it; the page shows every error reply it
+        /// gets, so only these get the box.
         /// </summary>
-        private void Dispatch(BridgeMessage message)
+        private void ShowError(string text)
         {
-            try
-            {
-                // Everything that only needs the data layer lives in StoryTimeline.Data so the
-                // browser host (BL-68) can serve it too, and it stays on this thread. What is
-                // left needs a window, a file dialog or a shell, so it goes back to the UI one.
-                if (!_data.TryHandle(message)) RunOnUi(() => RouteMessage(message));
-            }
-            catch (Exception ex)
-            {
-                // Centralized safety net: log full stack, surface to the user, and —
-                // crucially — always reply so the frontend Promise resolves instead of
-                // hanging forever (api.ts request() has no timeout).
-                Logger.Error($"Bridge/{message.Action}", ex);
-                if (message.MessageId != null)
-                {
-                    ReplyToVue(message.MessageId, new
-                    {
-                        status = "error",
-                        message = ex.Message,
-                        detail = ex.ToString(),
-                    });
-                }
-                if (_parentForm is { IsDisposed: false, IsHandleCreated: true })
-                {
-                    _parentForm.BeginInvoke((MethodInvoker)(() =>
-                        MessageBox.Show(
-                            $"Action '{message.Action}' failed:\n\n{ex.Message}\n\n" +
-                            $"The full details were written to the error log:\n{Logger.LogPath}",
-                            "Backend error", MessageBoxButtons.OK, MessageBoxIcon.Error)));
-                }
-            }
+            if (_parentForm is { IsDisposed: false, IsHandleCreated: true })
+                _parentForm.BeginInvoke((MethodInvoker)(() =>
+                    MessageBox.Show(text, "Backend error", MessageBoxButtons.OK, MessageBoxIcon.Error)));
         }
 
         /// <summary>
@@ -205,8 +151,17 @@ namespace StoryTimelineMk2.Bridge
                 Logger.Warn("Bridge/Route", "Dropped a host action: its window is already closed.");
                 return;
             }
-            if (ui.InvokeRequired) ui.Invoke(work);
-            else work();
+            try
+            {
+                if (ui.InvokeRequired) ui.Invoke(work);
+                else work();
+            }
+            catch (Exception ex) when ((ex is ObjectDisposedException or InvalidOperationException) && (ui.Disposing || ui.IsDisposed))
+            {
+                // Closed between the check above and the call: Invoke throws for a handle that is
+                // gone, and a close while it waits completes it with ObjectDisposedException.
+                Logger.Warn("Bridge/Route", $"Dropped a host action: its window closed while it ran. {ex.Message}");
+            }
         }
 
         private void RouteMessage(BridgeMessage message)
@@ -215,7 +170,6 @@ namespace StoryTimelineMk2.Bridge
             {
                 case "OpenAddEditItemWindow":   HandleOpenAddEditItemWindow(message); break;
                 case "OpenTimeline":            HandleOpenTimeline(message); break;
-                case "ImportDB":                HandleImportDB(message); break;
 
                 // EditItem actions
                 case "AddImageToItem":          HandleAddImageToItem(message); break;
@@ -281,7 +235,7 @@ namespace StoryTimelineMk2.Bridge
         }
 
         // -----------------------------------------------------------------------
-        // Existing handlers
+        // The timeline and editor windows
         // -----------------------------------------------------------------------
 
         private void HandleOpenTimeline(BridgeMessage message)
@@ -307,14 +261,6 @@ namespace StoryTimelineMk2.Bridge
             TimelineForm.Show();
             if (TimelineForm.Visible && mainForm != null)
                 mainForm.Hide();
-        }
-
-        private void HandleImportDB(BridgeMessage message)
-        {
-            bool ok = DatabaseImportUI.HandleDBImport();
-            ReplyToVue(message.MessageId, ok
-                ? (object)new { status = "ok" }
-                : new { status = "error", message = "Import failed or was cancelled — see log for details." });
         }
 
         private void HandleOpenAddEditItemWindow(BridgeMessage message)
@@ -364,18 +310,14 @@ namespace StoryTimelineMk2.Bridge
             }
             else
             {
-                // Use Show() instead of ShowDialog(): calling ShowDialog from inside a
-                // WebView2 WebMessageReceived handler creates a nested COM message loop
-                // that causes EnsureCoreWebView2Async in the new window to E_ABORT.
+                // Show(), not ShowDialog(): this runs inside the pump's Invoke, and a modal loop
+                // nested in it would hold the pump — and every other window's messages — until
+                // the editor closed.
                 addEditItemWindow.Show(owner);
             }
             addEditItemWindow.TopMost = _parentForm?.TopMost ?? false;
             addEditItemWindow.Activate();
         }
-
-        // -----------------------------------------------------------------------
-        // EditItem handlers
-        // -----------------------------------------------------------------------
 
         // ── Borderless window chrome ───────────────────────────────────────────
 
@@ -531,8 +473,8 @@ namespace StoryTimelineMk2.Bridge
         private void HandleExportSessionChanges(BridgeMessage message)
         {
             int id = message.Payload.GetProperty("timelineId").GetInt32();
-            // Read before the dialog: Payload borrows the parsed document, which is gone by the
-            // time the callback runs.
+            // Read before the dialog: a bad payload has to fail here, inside Dispatch's net, not in
+            // the callback where nothing answers the page.
             var days = SessionChanges.DaysFrom(message.Payload);
             var timeline = new TimelineRepo().GetTimelineById(id);
             string safeName = string.Concat(timeline.Title.Split(Path.GetInvalidFileNameChars()));
@@ -712,7 +654,12 @@ namespace StoryTimelineMk2.Bridge
             _yearCalendarWindow = f_YearCalendar.TakePrewarmed() ?? new f_YearCalendar();
             _yearCalendarWindow.TimelineId = timelineId;
             _yearCalendarWindow.CalendarId = calendarId;
-            _yearCalendarWindow.FormClosed += (_, _) => { _yearCalendarWindow = null; SendToVue("YearCalendarClosed", new { }); };
+            _yearCalendarWindow.FormClosed += (_, _) =>
+            {
+                _yearCalendarWindow = null;
+                // The timeline closing takes this window with it; by then there is no page to tell.
+                if (_parentForm is { IsDisposed: false }) SendToVue("YearCalendarClosed", new { });
+            };
             _yearCalendarWindow.Show(_parentForm);
             _yearCalendarWindow.TopMost = _parentForm?.TopMost ?? false;
             _yearCalendarWindow.Activate();
@@ -724,35 +671,33 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSetCalendarYear(BridgeMessage message)
         {
-            // Fire-and-forget: forward year to the open year-calendar window if any
-            if (_yearCalendarWindow == null || _yearCalendarWindow.IsDisposed) return;
+            // Fire-and-forget: forward the year to the open year-calendar window, if any. A local
+            // copy, because FormClosed nulls the field and can run before the invoked call does.
+            var yearCal = _yearCalendarWindow;
+            if (yearCal == null || yearCal.IsDisposed || !yearCal.IsHandleCreated) return;
             if (!message.Payload.TryGetProperty("year", out var yearProp)) return;
             if (!yearProp.TryGetInt32(out int year)) return;
 
-            _yearCalendarWindow.BeginInvoke((MethodInvoker)(() =>
-                _yearCalendarWindow.SendYearUpdate(year)));
+            yearCal.BeginInvoke((MethodInvoker)(() => yearCal.SendYearUpdate(year)));
         }
 
         /// <summary>
-        /// The window half of the settings actions: fullscreen state and zoom. Runs on the UI
-        /// thread because the message arrives on a WebView2 callback thread.
+        /// The window half of the settings actions: fullscreen state and zoom. Reached through
+        /// <see cref="RunOnUi"/>, so it is already on the UI thread.
         /// </summary>
         private void ApplyWindowSettings(SettingsItem settings)
         {
             if (_parentForm == null) return;
-            _parentForm.BeginInvoke((MethodInvoker)(() =>
-            {
-                if (_parentForm is BorderlessFormBase bf)
-                    bf.IsFullscreenMode = settings.IsFullscreen;
+            if (_parentForm is BorderlessFormBase bf)
+                bf.IsFullscreenMode = settings.IsFullscreen;
 
-                if (_parentForm.WindowState == FormWindowState.Maximized)
-                    _parentForm.WindowState = FormWindowState.Normal;
-                if (settings.IsFullscreen)
-                    _parentForm.WindowState = FormWindowState.Maximized;
+            if (_parentForm.WindowState == FormWindowState.Maximized)
+                _parentForm.WindowState = FormWindowState.Normal;
+            if (settings.IsFullscreen)
+                _parentForm.WindowState = FormWindowState.Maximized;
 
-                double zoom = settings.UseCustomScaling && settings.CustomScale > 0 ? settings.CustomScale : 1.0;
-                (_parentForm as f_Timeline)?.SetZoom(zoom);
-            }));
+            double zoom = settings.UseCustomScaling && settings.CustomScale > 0 ? settings.CustomScale : 1.0;
+            (_parentForm as f_Timeline)?.SetZoom(zoom);
         }
 
         // -----------------------------------------------------------------------
@@ -810,13 +755,6 @@ namespace StoryTimelineMk2.Bridge
             }));
         }
 
-        /// <summary>
-        /// BL-15: picks an image and makes it a character's portrait. Host-side because of the file
-        /// dialog; the picture goes through the same <see cref="MediaRepo"/> pipeline as item images,
-        /// so it gets the same copy-into-the-media-folder and thumbnail treatment.
-        /// ponytail: desktop only. The browser host needs the upload half instead, the way
-        /// AddImagesToItem pairs with AddImageToItem — worth writing once someone runs it there.
-        /// </summary>
         /// <summary>
         /// BL-15: opens the characters window for a timeline, or brings the open one forward. One per
         /// app, like the year calendar — it is a view onto the timeline you are already looking at.
@@ -1068,67 +1006,53 @@ namespace StoryTimelineMk2.Bridge
         }
 
         /// <summary>
-        /// BL-16: the map's picture, imported from a file the user picks. The same shape as
-        /// <see cref="HandleSetCharacterPortrait"/> — dialog, import, point the row at it — and the
-        /// saved map comes back with its drawable views already built, so the canvas can just draw.
+        /// BL-16: the map's picture, imported from a file the user picks. Only the dialog lives
+        /// here; the import is <see cref="DataActions.ImportMapPicture"/>, which the browser build
+        /// reaches through <c>SetMapPictureFromPath</c> after an upload.
         /// </summary>
         private void HandleSetMapPicture(BridgeMessage message)
         {
             string mapId = message.Payload.GetProperty("mapId").GetString()!;
 
-            using var dialog = new OpenFileDialog
-            {
-                Title = "Select Map Image",
-                Filter = "Image files|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.tiff|All files|*.*",
-            };
-            if (dialog.ShowDialog() != DialogResult.OK)
+            string? file = PickImage("Select Map Image");
+            if (file == null)
             {
                 ReplyToVue(message.MessageId, new { status = "cancelled" });
                 return;
             }
 
-            var media = new MediaRepo();
-            var picture = media.ImportAndSaveMedia(dialog.FileName, Path.GetFileNameWithoutExtension(dialog.FileName), "");
-
-            var maps = new MapRepo();
-            var map = maps.GetMap(mapId, ensureViews: false)
-                ?? throw new InvalidOperationException($"There is no map with id '{mapId}'.");
-            map.PictureId = picture.Id;
-            maps.SaveMap(map);
-
-            ReplyToVue(message.MessageId, new { status = "ok", Map = maps.GetMap(mapId) });
+            ReplyToVue(message.MessageId, new { status = "ok", Map = DataActions.ImportMapPicture(mapId, file) });
         }
 
+        /// <summary>
+        /// BL-15: picks an image and makes it a character's portrait. Only the dialog lives here;
+        /// the import is <see cref="DataActions.ImportPortrait"/>, which the browser build reaches
+        /// through <c>SetCharacterPortraitFromPath</c> after an upload.
+        /// </summary>
         private void HandleSetCharacterPortrait(BridgeMessage message)
         {
             string characterId = message.Payload.GetProperty("characterId").GetString()!;
 
-            using var dialog = new OpenFileDialog
-            {
-                Title = "Select Portrait",
-                Filter = "Image files|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.tiff|All files|*.*",
-            };
-            if (dialog.ShowDialog() != DialogResult.OK)
+            string? file = PickImage("Select Portrait");
+            if (file == null)
             {
                 ReplyToVue(message.MessageId, new { status = "cancelled" });
                 return;
             }
 
-            var media = new MediaRepo();
-            var picture = media.ImportAndSaveMedia(dialog.FileName, Path.GetFileNameWithoutExtension(dialog.FileName), "");
-            string? replaced = new CharacterRepo().SetPortrait(characterId, picture.Id);
-            if (replaced != null) media.DeleteMedia(replaced);
-
-            ReplyToVue(message.MessageId, new { status = "ok", Picture = picture });
+            ReplyToVue(message.MessageId, new { status = "ok", Picture = DataActions.ImportPortrait(characterId, file) });
         }
 
-        // -----------------------------------------------------------------------
-        // Hidden range handlers
-        // -----------------------------------------------------------------------
-
-        // -----------------------------------------------------------------------
-        // Timeline action handlers
-        // -----------------------------------------------------------------------
+        /// <returns>The chosen image, or null when the user cancelled.</returns>
+        private static string? PickImage(string title)
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Title = title,
+                Filter = "Image files|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.tiff|All files|*.*",
+            };
+            return dialog.ShowDialog() == DialogResult.OK ? dialog.FileName : null;
+        }
 
         // -----------------------------------------------------------------------
         // App-level settings handlers
@@ -1271,26 +1195,22 @@ namespace StoryTimelineMk2.Bridge
         }
 
         // -----------------------------------------------------------------------
-        // Filter rules
+        // Shell
         // -----------------------------------------------------------------------
 
-        // -----------------------------------------------------------------------
-        // Filter presets
-        // -----------------------------------------------------------------------
-
-        // -----------------------------------------------------------------------
-        // Misc settings
-        // -----------------------------------------------------------------------
-
-        // -----------------------------------------------------------------------
-        // Update checker handlers
-        // -----------------------------------------------------------------------
-
-        /// <summary>No catch: a link that won't open goes to the safety net in Dispatch, which logs
-        /// the stack and tells the user — this used to log one line and leave the click doing nothing.</summary>
+        /// <summary>
+        /// Web links only. The page is ours, but it renders text the user wrote, and a shell-executed
+        /// string could just as well be a file, an .exe or an ms-settings: URI. No catch: a link that
+        /// won't open goes to the safety net in Dispatch, which logs the stack and tells the user —
+        /// this used to log one line and leave the click doing nothing.
+        /// </summary>
         private void HandleOpenExternalUrl(BridgeMessage message)
         {
             var url = message.Payload.GetProperty("url").GetString()!;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                throw new InvalidOperationException($"Only web links can be opened, not \"{url}\".");
+
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url)
             {
                 UseShellExecute = true

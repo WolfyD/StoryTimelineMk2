@@ -46,6 +46,7 @@ namespace StoryTimelineMk2.Database.Migrations
             new(26, "squares to cite on a map", "1.1.1", V26_MapGrid),
             new(27, "stories you can keep notes on", "1.1.1", V27_StoryDetails),
             new(28, "the chapters a story is told in", "1.1.1", V28_StoryChapters),
+            new(29, "four more built-in layout presets", "1.2.0", V29_BuiltinPresets),
         };
 
         public static int LatestVersion => Steps[^1].Version;
@@ -1768,6 +1769,22 @@ namespace StoryTimelineMk2.Database.Migrations
                     PRIMARY KEY (story_id, chapter_id)
                 );
             ");
+        }
+
+        // ── 29: four more built-in layout presets ──────────────────────────────────────────────────
+
+        /// <summary>
+        /// The film themes (video/seeds/themes.py: Parchment, Jade, Sakura, Lagoon) as built-in presets,
+        /// with the data panel coloured, which the films never did. Values come from
+        /// <see cref="BuiltinLayoutPresets"/>, the same source Reset restores from, so a fresh database
+        /// and a reset preset always agree; a later change to a built-in is a new step for existing rows
+        /// plus the edit there. The ids are new to every database (the films use ls_theme_*), so the
+        /// upsert is a plain insert here.
+        /// </summary>
+        private static void V29_BuiltinPresets(MigrationDb db)
+        {
+            foreach (var id in new[] { "ls_parchment", "ls_jade", "ls_sakura", "ls_lagoon" })
+                db.Execute(LayoutSettingsRepo.UpsertSql, BuiltinLayoutPresets.Build(id));
         }
     }
 }

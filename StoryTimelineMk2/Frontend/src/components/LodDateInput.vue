@@ -173,7 +173,7 @@ function onWeekChange(e: Event) {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--color-label, #888);
+  color: var(--app-text-muted);
 }
 
 .lod-date-fields {
@@ -189,26 +189,18 @@ function onWeekChange(e: Event) {
 
   label {
     font-size: 0.7rem;
-    color: var(--color-label, #888);
+    color: var(--app-text-muted);
   }
 
   input[type='number'] {
     width: 80px;
     padding: 4px 6px;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: 4px;
     font-size: 0.9rem;
-    background: var(--color-input-bg, #fff);
-    color: var(--color-text, #222);
   }
 
   select {
     padding: 4px 6px;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: 4px;
     font-size: 0.9rem;
-    background: var(--color-input-bg, #fff);
-    color: var(--color-text, #222);
   }
 }
 </style>

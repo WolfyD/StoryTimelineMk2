@@ -62,7 +62,7 @@ test.describe('Timeline filter panel — real backend', () => {
 
   // ── Panel visibility ─────────────────────────────────────────────────────
 
-  test('filter panel toggle button is present in activity strip', async ({ appContext }) => {
+  test('filter panel toggle button is on the sidebar', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     await expect(tl.locator('.strip-btn--filter')).toBeVisible()
   })

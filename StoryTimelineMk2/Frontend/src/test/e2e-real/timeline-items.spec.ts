@@ -7,21 +7,21 @@ test.describe('Timeline items — real backend', () => {
 
   // ── Info bar ──────────────────────────────────────────────────────────────
 
-  test('info bar displays a non-zero total item count', async ({ appContext }) => {
+  test('status bar displays a non-zero total item count', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     const infoLeft = tl.locator('#timeline-info-left')
-    await expect(infoLeft).toContainText('Items:')
-    // Extract the item count text and verify it contains at least one digit
+    // "N items · M in view", or "S of N items · M in view" while a filter hides some
+    await expect(infoLeft).toContainText(/\d+ items?/)
     const text = await infoLeft.textContent()
-    const match = text?.match(/Items:\s*(\d+)/)
+    const match = text?.match(/(\d+) items?/)
     expect(match).toBeTruthy()
     const count = parseInt(match![1], 10)
     expect(count).toBeGreaterThan(0)
   })
 
-  test('visible item count is present in info bar', async ({ appContext }) => {
+  test('visible item count is present in the status bar', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
-    await expect(tl.locator('#timeline-info-left')).toContainText('Visible:')
+    await expect(tl.locator('#timeline-info-left')).toContainText(/\d+ in view/)
   })
 
   // ── Canvas presence ───────────────────────────────────────────────────────
@@ -136,7 +136,7 @@ test.describe('Timeline items — real backend', () => {
 
     // First jump to year 0 to ensure items from seed DB might be visible
     await tl.locator('#jump-to-year-input').fill('0')
-    await tl.locator('#jump-to-year-button').click()
+    await tl.locator('#jump-to-year-input').press('Enter')
     await tl.waitForTimeout(800)
 
     // Try double-clicking center
@@ -197,9 +197,10 @@ test.describe('Tags manager — real backend', () => {
     await openTimelinePage(mainPage, appContext, pageErrors)
   })
 
-  test('strip button opens the Tags modal and Escape closes it', async ({ appContext }) => {
+  test('⋯ → Tags… opens the Tags modal and Escape closes it', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
-    await tl.locator('.strip-btn--tags').click()
+    await tl.locator('.tb-more').click()
+    await tl.locator('.tb-menu [data-cmd="tags"]').click()
     const panel = tl.locator('.bm-panel')
     await expect(panel.locator('.modal-title')).toHaveText('Tags')
     await expect(panel.locator('.search-input')).toBeVisible()

@@ -516,9 +516,13 @@ now; when remapping arrives the `keys` become defaults and overrides live in app
 | `useModalGuard()` / `isModalOpen()` | mount/unmount counter; `BaseModal`, `TimelineItemViewModal` and `LightboxOverlay` call it, so window shortcuts are off while anything modal is open |
 | `useShortcuts(context, handlers)` | registers one window `keydown` listener for the component's lifetime and returns it (tests). Rules, in order: `Esc` in a text field → blur + `preventDefault` + `stopImmediatePropagation`, done; modal open → nothing; unknown chord → nothing; `e.repeat` only for `repeat: true` entries; text field → only `inInputs`, defaulting to Ctrl/Alt chords and F-keys; handler returning `false` = not handled (no `preventDefault`) |
 
-Handlers are the existing functions (`store.lodZoomIn`, `toggleMiniMode`, `save`…); see the page
-docs for each window's map. `ShortcutsModal.vue` renders the table. The `escape` entry in the
-timeline context is informational only (no handler) — modals and menus own their own `Esc`.
+Handlers are the existing functions (`store.lodZoomIn`, `save`…); see the page docs for each
+window's map. The timeline window passes its `commands` table, the same one its toolbar and
+activity strip run through, so a button and its key cannot drift apart. `keyHint(context, id)`
+gives a command's first chord as one key-cap string for buttons and menu rows (`'Ctrl+Shift+A'`,
+`'⌘⇧A'`, `''` when it has none). `ShortcutsModal.vue` renders the table. The `escape` entry in the
+timeline context closes the search panel and nothing else (it returns `false` otherwise); modals
+and menus own their own `Esc`.
 
 ---
 

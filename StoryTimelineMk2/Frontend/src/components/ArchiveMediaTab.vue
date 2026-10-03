@@ -11,6 +11,7 @@ import { mediaUrl } from '@/utils/mediaUrl'
 import { useLightbox } from '@/composables/useLightbox'
 import { archiveMedia, fileSize, fileType, mediaSection, type MediaSection, type MediaSort, type TrashEntry } from '@/utils/archiveItems'
 import { useMultiPick } from '@/composables/useMultiPick'
+import { plural } from '@/utils/plural'
 import ArchiveMediaBar from '@/components/ArchiveMediaBar.vue'
 import ArchiveMultiSwitch from '@/components/ArchiveMultiSwitch.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
@@ -65,7 +66,6 @@ const sections = computed(() =>
 const folded = ref(new Set<MediaSection>())
 const fold = (id: MediaSection) => folded.value.has(id) ? folded.value.delete(id) : folded.value.add(id)
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 const name = (p: MediaItem) => p.Title || p.FileName || 'Untitled'
 const usage = (p: MediaItem) => p.Uses?.length ? plural(p.Uses.length, 'use') : 'unused'
 const meta = (p: MediaItem) =>

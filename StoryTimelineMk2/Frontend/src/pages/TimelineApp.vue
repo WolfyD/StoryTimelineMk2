@@ -1,54 +1,153 @@
 <script setup lang="ts">
-// imports
-import { useTimelineStore } from '@/stores/timelineStore'
-import { mediaUrl } from '@/utils/mediaUrl';
+// The timeline window. Its controls live in TimelineToolbar (what this window does) and
+// TimelineActivityStrip (the way to the rest of the project); both only name a command. `commands`
+// carries every one out and the keyboard goes through the same table, so a button and its key can
+// never do two different things.
+import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { Splitpanes, Pane } from 'splitpanes'
+import { PhArrowCircleUp, PhCaretLeft, PhCaretRight, PhMagnifyingGlass, PhMinus, PhPlus, PhSpinnerGap, PhX } from '@phosphor-icons/vue'
+import type { TimelineItem } from '@/types/models'
+import { useTimelineStore, withoutMarkers } from '@/stores/timelineStore'
+import { BackendAPI, logError, type BridgeMessage } from '@/bridge/api'
+import { useAppTheme, applyAppTheme } from '@/utils/useAppTheme'
+import { keyHint, useShortcuts } from '@/utils/shortcuts'
+import { plural } from '@/utils/plural'
+import { placeTip } from '@/utils/modal'
+import { lodLevelLabel } from '@/utils/timelinePrefs'
+import { MAX_YEAR } from '@/utils/timelineLayout'
+import { mediaUrl } from '@/utils/mediaUrl'
 import NotificationContainer from '@/components/NotificationContainer.vue'
-import { PhArrowArcRight, PhCaretLeft, PhCaretRight, PhMinusCircle, PhPlusCircle, PhSpinner, PhWarningCircle } from '@phosphor-icons/vue'
-import TimelineActivityStrip from '@/components/TimelineActivityStrip.vue'
+import HoverTip from '@/components/HoverTip.vue'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
-import TimelineActionsMenu from '@/components/TimelineActionsMenu.vue'
+import TimelineActivityStrip from '@/components/TimelineActivityStrip.vue'
+import TimelineToolbar from '@/components/TimelineToolbar.vue'
 import TimelineFilterPanel from '@/components/TimelineFilterPanel.vue'
 import TimelineFilterSetupModal from '@/components/TimelineFilterSetupModal.vue'
-import { Splitpanes, Pane } from 'splitpanes'
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue';
-import type { TimelineItem } from '@/types/models';
-import TimelineCanvas from "@/components/TimelineCanvas.vue";
-import TimelineSettingsModal from "@/components/TimelineSettingsModal.vue";
-import AboutModal from "@/components/AboutModal.vue";
-import TagManagerModal from "@/components/TagManagerModal.vue";
-import MassAddItemsModal from "@/components/MassAddItemsModal.vue";
-import HelpModal from "@/components/HelpModal.vue";
-import ExportTimelineModal from "@/components/ExportTimelineModal.vue";
-import ShortcutsModal from "@/components/ShortcutsModal.vue";
-import ItemTypePickerModal from "@/components/ItemTypePickerModal.vue";
-import ReferenceTimelineModal from "@/components/ReferenceTimelineModal.vue";
-import ConfirmModal from "@/components/ConfirmModal.vue";
-import { useShortcuts, type ShortcutHandler } from '@/utils/shortcuts';
-import TimelineNotesPanel from "@/components/TimelineNotesPanel.vue";
-import TimelineDataPanel from "@/components/TimelineDataPanel.vue";
-import TimelineGalleryPanel from "@/components/TimelineGalleryPanel.vue";
-import TimelineMinimap from "@/components/TimelineMinimap.vue";
-import TimelineItemViewModal from "@/components/TimelineItemViewModal.vue";
-import TimelineSearchPanel from "@/components/TimelineSearchPanel.vue";
-import HoverTip from "@/components/HoverTip.vue";
-import { BackendAPI, logError, type BridgeMessage } from '@/bridge/api';
-import { useAppTheme, applyAppTheme } from '@/utils/useAppTheme';
+import TimelineCanvas from '@/components/TimelineCanvas.vue'
+import TimelineGalleryPanel from '@/components/TimelineGalleryPanel.vue'
+import TimelineNotesPanel from '@/components/TimelineNotesPanel.vue'
+import TimelineDataPanel from '@/components/TimelineDataPanel.vue'
+import TimelineMinimap from '@/components/TimelineMinimap.vue'
+import TimelineSearchPanel from '@/components/TimelineSearchPanel.vue'
+import TimelineItemViewModal from '@/components/TimelineItemViewModal.vue'
+import TimelineSettingsModal from '@/components/TimelineSettingsModal.vue'
+import AboutModal from '@/components/AboutModal.vue'
+import HelpModal from '@/components/HelpModal.vue'
+import ShortcutsModal from '@/components/ShortcutsModal.vue'
+import TagManagerModal from '@/components/TagManagerModal.vue'
+import MassAddItemsModal from '@/components/MassAddItemsModal.vue'
+import ExportTimelineModal from '@/components/ExportTimelineModal.vue'
+import ItemTypePickerModal from '@/components/ItemTypePickerModal.vue'
+import ReferenceTimelineModal from '@/components/ReferenceTimelineModal.vue'
+import HiddenRangesModal from '@/components/HiddenRangesModal.vue'
+import ShiftItemsModal from '@/components/ShiftItemsModal.vue'
+import ItemVisibilityModal from '@/components/ItemVisibilityModal.vue'
+import ArrangeSidebarModal from '@/components/ArrangeSidebarModal.vue'
+import ConfirmModal from '@/components/ConfirmModal.vue'
 
 const store = useTimelineStore()
 useAppTheme()
 
-const loadError = ref<boolean>(false)
-const waitingForId = ref<boolean>(false)
-const timelineCanvasRef = ref();
-const showSettings = ref(false);
-const showAbout = ref(false);
-const showTags = ref(false);
-const showMassAdd = ref(false);
-const showHelp = ref(false);
-const showShortcuts = ref(false);
-const showExport = ref(false);
-const showSearch = ref(false);
-const searchRef = ref<InstanceType<typeof TimelineSearchPanel> | null>(null);
+const waitingForId = ref(false)
+const timelineCanvasRef = ref()
+const toolbarRef = ref<InstanceType<typeof TimelineToolbar> | null>(null)
+const searchRef = ref<InstanceType<typeof TimelineSearchPanel> | null>(null)
+
+// One dialog at a time: each is modal, so a second could only ever be opened from the first.
+type Dialog = 'settings' | 'about' | 'help' | 'shortcuts' | 'tags' | 'massAdd' | 'export' | 'reference'
+    | 'typePicker' | 'hideYears' | 'shiftItems' | 'itemVisibility' | 'sidebar'
+const dialog = ref<Dialog | null>(null)
+const show = (d: Dialog) => () => { dialog.value = d }
+const closeDialog = () => { dialog.value = null }
+
+const showSearch = ref(false)
+const showFilterSetup = ref(false)
+const lastTypeId = ref<number | null>(null)   // the `N` flow remembers the last type per session
+const viewItemId = ref<string | null>(null)
+const refViewItemId = ref<string | null>(null)   // BL-66 underlay: Alt+click / data panel → view only
+const lightboxUrl = ref<string | null>(null)
+const yearCalendarOpen = ref(false)
+const updateBanner = ref<{ version: string; url: string } | null>(null)
+
+// The project's windows that are up, as the host announces them — whoever opened them.
+const openWindows = reactive(new Set<string>())
+// Reading view: the panels big, the timeline a strip. Saved on the timeline's settings row, so a
+// timeline opens the way it was left.
+const isMinimised = computed(() => !!store.settings?.TimelineMinimised)
+
+// ...and what is up or on in this one, so the control that opened it shows it — wherever that
+// control sits, the toolbar, the ⋯ menu or a pin on the sidebar.
+const openTools = computed(() => {
+    const on = new Set(openWindows)
+    if (yearCalendarOpen.value) on.add('yearCalendar')
+    if (showSearch.value) on.add('search')
+    if (store.filterPanelOpen) on.add('filter')
+    if (store.panelsOpen) on.add('panels')
+    if (isMinimised.value) on.add('miniMode')
+    if (store.reference) on.add('reference')
+    const d = dialog.value
+    if (d) on.add(d === 'shortcuts' || d === 'about' ? 'help' : d)
+    return on
+})
+async function toggleReadingView() {
+    const s = store.settings
+    if (!s) return
+    s.TimelineMinimised = !s.TimelineMinimised
+    if (store.currentProject?.Id && !store.readOnly) await BackendAPI.SaveTimelineMinimised(store.currentProject.Id, s.TimelineMinimised)
+}
+
+// ── Commands ─────────────────────────────────────────────────────────────────
+// Anything that edits, or opens what edits, is off in a reference or character window (BL-66).
+const rw = (fn: () => void) => () => store.readOnly ? false : fn()
+const projectId = () => store.currentProject?.Id ?? 0
+
+const commands: Record<string, () => void | false> = {
+    search: openSearch,
+    filter: () => { store.setFilterPanelOpen(!store.filterPanelOpen) },
+    panels: () => { store.setPanelsOpen(!store.panelsOpen) },
+    miniMode: () => { toggleReadingView() },
+    addItem: rw(show('typePicker')),
+    addItemLast: rw(() => { if (lastTypeId.value) onTypePicked(lastTypeId.value); else dialog.value = 'typePicker' }),
+    undoDelete: rw(() => { undoDelete() }),
+    tags: rw(show('tags')),
+    massAdd: rw(show('massAdd')),
+    yearCalendar: rw(() => { toggleYearCalendar() }),
+    reference: rw(show('reference')),
+    // A character window is read-only, but that one life can still be exported.
+    export: () => store.readOnly && !store.characterFocus ? false : show('export')(),
+    hideYears: rw(show('hideYears')),
+    shiftItems: rw(show('shiftItems')),
+    itemVisibility: rw(show('itemVisibility')),
+    settings: rw(show('settings')),
+    help: show('help'),
+    shortcuts: show('shortcuts'),
+    about: show('about'),
+    sidebar: show('sidebar'),
+    actionsMenu: () => { toolbarRef.value?.openMenu() },
+    // `true`: a second click on a lit button closes that window.
+    characters: () => { BackendAPI.OpenCharactersWindow(projectId(), undefined, true) },
+    relations: () => { BackendAPI.OpenRelationsWindow(projectId(), undefined, true) },
+    map: () => { BackendAPI.OpenMapWindow(projectId(), undefined, undefined, store.characterFocusId ?? undefined, true) },
+    archive: rw(() => { BackendAPI.OpenArchiveWindow(projectId(), true) }),
+    customScaling: () => BackendAPI.send('ToggleCustomScaling', { timelineId: store.currentProject?.Id }),
+    fullscreen: () => BackendAPI.send('ToggleFullscreen', { timelineId: store.currentProject?.Id }),
+    // Only the search panel answers to it here; everything else with an Esc handles its own.
+    escape: () => showSearch.value ? void (showSearch.value = false) : false,
+}
+const run = (id: string) => { commands[id]?.() }
+
+useShortcuts('timeline', {
+    ...commands,
+    pan: startPan,
+    panFast: startPan,
+    stepTick: e => timelineCanvasRef.value?.stepTick(e.key === 'ArrowUp'),
+    stepYear: e => timelineCanvasRef.value?.stepTick(e.key === 'ArrowUp', true),
+    zoomIn: () => store.lodZoomIn(),
+    zoomOut: () => store.lodZoomOut(),
+    jumpStart: () => jumpToEdge(false),
+    jumpEnd: () => jumpToEdge(true),
+    focusJump: () => { jumpInputRef.value?.focus(); jumpInputRef.value?.select() },
+})
 
 /** Ctrl+F again while it is open goes back to the box, the way a browser's find bar does. */
 function openSearch() {
@@ -70,41 +169,28 @@ async function exportTimeline(includeIds: boolean, includeMedia: boolean) {
         void logError('TimelineApp: ExportTimeline', e)
         store.loadNotice = { title: 'Timeline export failed', message: e instanceof Error ? e.message : String(e) }
     } finally {
-        showExport.value = false
+        closeDialog()
     }
 }
-const showTypePicker = ref(false);
-const showReference = ref(false);
-const lastTypeId = ref<number | null>(null);   // the `N` flow remembers the last type per session
-const actionsMenuRef = ref<InstanceType<typeof TimelineActionsMenu> | null>(null);
-const showFilterSetup = ref(false);
-const flashedRuleId = ref<string | null>(null);
-let _flashTimer = 0;
+
+const flashedRuleId = ref<string | null>(null)
+let _flashTimer = 0
 function onAlreadyExists(id: string) {
     flashedRuleId.value = id
     clearTimeout(_flashTimer)
     _flashTimer = window.setTimeout(() => { flashedRuleId.value = null }, 900)
 }
-const viewItemId = ref<string | null>(null);
-const refViewItemId = ref<string | null>(null);   // BL-66 underlay: Alt+click / data panel → view only
-const lightboxUrl = ref<string | null>(null);
 
-const isMinimised = ref(false)
-const miniHoverState = ref<{ item: TimelineItem; x: number; y: number } | null>(null)
-const yearCalendarOpen = ref(false)
-// The sidebar's windows that are up, as the host announces them — whoever opened them.
-const openWindows = reactive(new Set<string>())
-// ...and its dialogs, so a button lights while what it opened is up.
-const openTools = computed(() => {
-    const on = new Set(openWindows)
-    const dialogs = { tags: showTags, massAdd: showMassAdd, reference: showReference, export: showExport, settings: showSettings, search: showSearch }
-    for (const [name, shown] of Object.entries(dialogs)) if (shown.value) on.add(name)
-    if (showHelp.value || showShortcuts.value || showAbout.value) on.add('help')
-    return on
-})
+// A line at the foot of the window for what just happened: "Shifted 12 items by +5 years."
+const toast = ref('')
+let _toastTimer = 0
+function flash(text: string) {
+    toast.value = text
+    clearTimeout(_toastTimer)
+    _toastTimer = window.setTimeout(() => { toast.value = '' }, 4000)
+}
 
-const updateBanner = ref<{ version: string; url: string } | null>(null)
-
+// ── Host pushes ──────────────────────────────────────────────────────────────
 function onHostPush(msg: BridgeMessage) {
     if (msg?.action === 'UpdateAvailable') updateBanner.value = { version: msg.payload.version, url: msg.payload.url }
     // Host persisted a Ctrl+wheel / F10 zoom — keep the store in step so a settings Save keeps it
@@ -120,8 +206,13 @@ function onHostPush(msg: BridgeMessage) {
     }
     if (msg?.action === 'WindowOpened') openWindows.add(msg.payload.Window)
     if (msg?.action === 'WindowClosed') openWindows.delete(msg.payload.Window)
+    if (msg?.action === 'YearCalendarClosed') yearCalendarOpen.value = false
+    // The app theme was saved, in this window or another. useAppTheme recolours the chrome; a
+    // timeline that follows the theme also takes the theme's layout preset (D-47).
+    if (msg?.action === 'ChromeThemeChanged' && projectId() > 0)
+        BackendAPI.GetTimelineLayout(projectId()).then(ls => { if (ls) store.setLayoutSettings(ls) })
 }
-async function dismissUpdate() { updateBanner.value = null }
+function dismissUpdate() { updateBanner.value = null }
 async function skipUpdate() {
     if (updateBanner.value) await BackendAPI.SkipVersion(updateBanner.value.version)
     updateBanner.value = null
@@ -132,20 +223,15 @@ function openUpdateUrl() {
 
 async function toggleYearCalendar() {
     const calendarId = store.calendar?.Id ?? ''
-    const timelineId = store.currentProject?.Id ?? 0
-    const res = await BackendAPI.OpenYearCalendarWindow(timelineId, calendarId)
+    const res = await BackendAPI.OpenYearCalendarWindow(projectId(), calendarId)
     yearCalendarOpen.value = res?.status === 'opened'
 }
 
-function onYearCalendarClosePush(msg: BridgeMessage) {
-    if (msg?.action === 'YearCalendarClosed') yearCalendarOpen.value = false
-}
+watch(() => store.filterPanelOpen, (open) => { if (!open) showFilterSetup.value = false })
 
 // Debounced year sender — fires SetCalendarYear when centerAbsoluteTime crosses a year boundary
 let _yearSendTimer = 0
 let _lastSentYear = -Infinity
-watch(() => store.filterPanelOpen, (open) => { if (!open) showFilterSetup.value = false })
-
 watch(() => store.centerAbsoluteTime, (t) => {
     const year = Math.floor(t)
     // The year-calendar slot is the active timeline's; a reference window must not steer it.
@@ -157,20 +243,17 @@ watch(() => store.centerAbsoluteTime, (t) => {
     }, 300)
 })
 
-async function toggleMiniMode() {
-    isMinimised.value = !isMinimised.value
-    if (store.currentProject?.Id && !store.readOnly) {
-        await BackendAPI.SaveTimelineMinimised(store.currentProject.Id, isMinimised.value)
-    }
-}
-
-function onMiniHover(payload: { item: TimelineItem; x: number; y: number } | null) {
+// Reading view's strip has no room for labels: the title follows the pointer instead.
+const miniHoverState = ref<{ item: TimelineItem; x: number; y: number } | null>(null)
+const miniTipEl = ref<HTMLElement | null>(null)
+async function onMiniHover(payload: { item: TimelineItem; x: number; y: number } | null) {
     miniHoverState.value = payload
+    if (!payload) return
+    await nextTick()
+    placeTip(miniTipEl.value, payload.x, payload.y)
 }
 
-const jumpYear = ref(Math.round(store.currentNowYear))
-const jumpInputRef = ref<HTMLInputElement | null>(null)
-
+// ── Items ────────────────────────────────────────────────────────────────────
 function onItemClick(itemId: string) {
     if (store.readOnly) { onViewItem(itemId); return }   // reference window: Shift+click / Edit → view only
     BackendAPI.send('OpenAddEditItemWindow', {
@@ -180,13 +263,13 @@ function onItemClick(itemId: string) {
 }
 
 async function onViewItem(itemId: string) {
-    const storeItem = store.items.find((i: { Id?: string; id?: string; TypeId?: number }) => (i.Id ?? i.id) === itemId);
+    const storeItem = store.items.find((i: { Id?: string; id?: string; TypeId?: number }) => (i.Id ?? i.id) === itemId)
     if (storeItem?.TypeId === 4) {
-        const data = await BackendAPI.GetItemForEdit(store.currentProject!.Id, itemId, 4);
-        const fp = data?.Pictures?.[0]?.FilePath;
-        if (fp) lightboxUrl.value = mediaUrl(fp);
+        const data = await BackendAPI.GetItemForEdit(store.currentProject!.Id, itemId, 4)
+        const fp = data?.Pictures?.[0]?.FilePath
+        if (fp) lightboxUrl.value = mediaUrl(fp)
     } else {
-        viewItemId.value = itemId;
+        viewItemId.value = itemId
     }
 }
 
@@ -240,60 +323,69 @@ function onAddItem(typeId: number, absoluteTime: number, lodIndex: number) {
 
 // `N` (picker) / `Shift+N` (last type): a new item at the NOW line, at the current level of detail.
 function onTypePicked(typeId: number) {
-    showTypePicker.value = false
+    closeDialog()
     lastTypeId.value = typeId
     onAddItem(typeId, store.centerAbsoluteTime, store.currentLodIndex)
 }
 
 async function undoDelete() {
-    const d = store.lastDeleted;
-    if (!d) return;
-    const result = await BackendAPI.SaveItem(d.item, d.tagNames, d.characterAppearances, d.storyRefs, d.chapterRefs);
-    if (result?.status === 'ok') {
-        store.addItem(d.item);
-        store.clearLastDeleted();
+    const d = store.lastDeleted
+    if (!d) return
+    try {
+        const result = await BackendAPI.SaveItem(d.item, d.tagNames, d.characterAppearances, d.storyRefs, d.chapterRefs)
+        if (result?.status !== 'ok') throw new Error(result?.message || `The save came back "${result?.status ?? 'empty'}".`)
+        store.addItem(d.item)
+        store.clearLastDeleted()
+    } catch (e) {
+        void logError('TimelineApp: undoDelete', e)
+        store.loadNotice = { title: `"${d.item.Title}" could not be restored`, message: e instanceof Error ? e.message : String(e) }
     }
 }
 
-// functions
+// ── Where you are ────────────────────────────────────────────────────────────
 async function HandleLoadTimeline() {
-	const urlParams = new URLSearchParams(window.location.search)
-	const id = parseInt(urlParams.get('id') ?? '0', 10)
-	store.readOnly = urlParams.get('readOnly') === '1'   // BL-66 reference window (cold-start path)
-	store.characterFocusId = urlParams.get('characterId')   // BL-15 phase 3 appearances window
+    const urlParams = new URLSearchParams(window.location.search)
+    const id = parseInt(urlParams.get('id') ?? '0', 10)
+    store.readOnly = urlParams.get('readOnly') === '1'   // BL-66 reference window (cold-start path)
+    store.characterFocusId = urlParams.get('characterId')   // BL-15 phase 3 appearances window
 
-	if (id > 0) {
-		await store.loadTimelineData(id)
-	} else {
-		// Pre-warmed: no id in URL — wait for SetTimelineId push from C#
-		waitingForId.value = true
-	}
+    if (id > 0) {
+        await store.loadTimelineData(id)
+    } else {
+        // Pre-warmed: no id in URL — wait for SetTimelineId push from C#
+        waitingForId.value = true
+    }
 }
 
-let scheduled:boolean = false;
-let throttleTimer:number = -1;
-let debounceTimer:number;
+// The year box says where you are and takes a year to go to. It follows the view except while you
+// type in it; leaving it without Enter puts the current year back.
+const jumpYear = ref(store.currentNowYear)
+const jumpInputRef = ref<HTMLInputElement | null>(null)
+watch(() => store.currentNowYear, y => { if (document.activeElement !== jumpInputRef.value) jumpYear.value = y })
 
 function jump() {
     const year = jumpYear.value
     // Number.isFinite: v-model.number yields '' when cleared, and global
     // isFinite('') coerces to 0 → jumped to year 0 on empty input.
     if (!Number.isFinite(year)) return
+    // Past the furthest year an item can be stored at. The box's own min/max carry the number, so
+    // the browser's validity message says what the limit is; landing at the edge would say nothing.
+    if (Math.abs(year) > MAX_YEAR) { jumpInputRef.value?.reportValidity(); return }
     jumpTo(year)
 }
 
 function jumpTo(year: number) {
     if (store.layoutSettings?.TimelineAnimateOnJumpToYear) {
-        timelineCanvasRef.value?.animateJumpToYear(year, store.layoutSettings.TimelineJumpToYearAnimationLength);
+        timelineCanvasRef.value?.animateJumpToYear(year, store.layoutSettings.TimelineJumpToYearAnimationLength)
     } else {
-        timelineCanvasRef.value?.jumpToYear(year);
+        timelineCanvasRef.value?.jumpToYear(year)
     }
 }
 
 // Home / End: the start / end boundary when the timeline has one, otherwise the first / last item.
 function jumpToEdge(end: boolean) {
     const boundary = store.items.find(i => i.TypeId === (end ? 9 : 8))
-    const rest = store.items.filter(i => i.TypeId !== 8 && i.TypeId !== 9)
+    const rest = withoutMarkers(store.items)
     const target = boundary ? boundary.AbsoluteStart
         : !rest.length ? null
         : end ? Math.max(...rest.map(i => i.AbsoluteEnd ?? i.AbsoluteStart))
@@ -301,46 +393,22 @@ function jumpToEdge(end: boolean) {
     if (target != null && Number.isFinite(target)) jumpTo(target)
 }
 
-const navStyle = computed(() => {
-    const ls = store.layoutSettings
-    if (!ls) return {}
-    return {
-        '--nav-bg':     ls.TimelineCanvasBackgroundColor || '#0f172a',
-        '--nav-border': ls.TimelineAxisColor             || '#334155',
-        '--nav-text':   ls.TimelineTickMarkerTextColor    || '#94a3b8',
-    }
-})
-
-function handleResizeEvent(){
-	if(timelineCanvasRef.value){
-		if (!scheduled) {
-			scheduled = true;
-
-			requestAnimationFrame(() => {
-				scheduled = false;
-				if (throttleTimer == -1) {
-					timelineCanvasRef.value.updateStageSize(timelineCanvasRef.value.gridLayer, timelineCanvasRef.value.uiLayer);
-					throttleTimer = window.setTimeout(() => {
-						throttleTimer = -1;
-						return;
-					}, 100);
-				}
-
-				// Debounce: final update after resize ends
-				clearTimeout(debounceTimer);
-				debounceTimer = window.setTimeout(() => {
-					timelineCanvasRef.value.updateStageSize(timelineCanvasRef.value.gridLayer, timelineCanvasRef.value.uiLayer);
-				}, 100);
-			});
-		}
-	}
-}
-
 async function onShiftComplete(delta: number) {
-    const targetYear = store.currentNowYear + delta;
-    await store.loadTimelineData(store.currentProject!.Id);
-    timelineCanvasRef.value?.animateJumpToYear(targetYear, store.layoutSettings?.TimelineJumpToYearAnimationLength ?? 600);
+    const targetYear = store.currentNowYear + delta
+    await store.loadTimelineData(store.currentProject!.Id)
+    timelineCanvasRef.value?.animateJumpToYear(targetYear, store.layoutSettings?.TimelineJumpToYearAnimationLength ?? 600)
 }
+
+// "In view" already skips the markers.
+const countText = computed(() => {
+    const all = withoutMarkers(store.items).length
+    const shown = withoutMarkers(store.filteredItems).length
+    return `${shown === all ? plural(all, 'item') : `${shown} of ${plural(all, 'item')}`} · ${store.visibleItems} in view`
+})
+const lodLabel = computed(() => {
+    const lod = store.lodProfile?.find(l => l.index === store.currentLodIndex)
+    return lod ? lodLevelLabel(lod) : store.currentLodTitle
+})
 
 // ← / → and the on-screen buttons pan at a constant px/s while held (Shift = 3×); keydown
 // auto-repeat keeps `fast` current.
@@ -371,464 +439,324 @@ function oscDown(e: PointerEvent, dir: number) {
     el.setPointerCapture(e.pointerId)
     panBy(dir, e.shiftKey)
 }
-
-// Quick access to the same per-timeline setting Timeline settings → General owns. Clamped, because
-// a number field will hand you 0 or a stray paste just as happily as a speed.
-function onPanSpeedChange(el: HTMLInputElement) {
-    const speed = Math.min(5000, Math.max(50, Math.round(Number(el.value) || 400)))
-    el.value = String(speed)
-    store.savePanSpeed(speed)
-}
 const onWindowBlur = () => stopPan()
-
-// Anything that edits or opens a child window is off in a reference window (BL-66).
-const rw = (fn: ShortcutHandler): ShortcutHandler => e => store.readOnly ? false : fn(e)
-
-useShortcuts('timeline', {
-    pan: startPan,
-    panFast: startPan,
-    stepTick: e => timelineCanvasRef.value?.stepTick(e.key === 'ArrowUp'),
-    stepYear: e => timelineCanvasRef.value?.stepTick(e.key === 'ArrowUp', true),
-    zoomIn: () => store.lodZoomIn(),
-    zoomOut: () => store.lodZoomOut(),
-    jumpStart: () => jumpToEdge(false),
-    jumpEnd: () => jumpToEdge(true),
-    focusJump: () => { jumpInputRef.value?.focus(); jumpInputRef.value?.select() },
-    addItem: rw(() => { showTypePicker.value = true }),
-    addItemLast: rw(() => { if (lastTypeId.value) onTypePicked(lastTypeId.value); else showTypePicker.value = true }),
-    undoDelete: rw(() => { undoDelete() }),
-    filter: () => { store.setFilterPanelOpen(!store.filterPanelOpen) },
-    search: openSearch,
-    // Only the search panel answers to it here; everything else with an Esc handles its own.
-    escape: () => showSearch.value ? void (showSearch.value = false) : false,
-    tags: rw(() => { showTags.value = true }),
-    yearCalendar: rw(() => { toggleYearCalendar() }),
-    miniMode: () => { toggleMiniMode() },
-    massAdd: rw(() => { showMassAdd.value = true }),
-    settings: rw(() => { showSettings.value = true }),
-    actionsMenu: rw(() => actionsMenuRef.value?.openMenu()),
-    reference: rw(() => { showReference.value = true }),
-    help: () => { showHelp.value = true },
-    shortcuts: () => { showShortcuts.value = true },
-    customScaling: () => BackendAPI.send('ToggleCustomScaling', { timelineId: store.currentProject?.Id }),
-    fullscreen: () => BackendAPI.send('ToggleFullscreen', { timelineId: store.currentProject?.Id }),
-})
 
 let _stopListening: (() => void)[] = []
 
 onMounted(async () => {
-	HandleLoadTimeline()
+    HandleLoadTimeline()
 
-	// Listen for SetTimelineId — sent by C# when the window was pre-warmed
-	// (no ?id in URL, so Vue waited for this push to know which timeline to load)
-	const stopSetId = BackendAPI.onHostMessage((msg: BridgeMessage) => {
-		if (msg.action !== 'SetTimelineId') return
-		stopSetId()
-		waitingForId.value = false
-		const id = msg.payload?.id
-		if (id > 0) {
-			store.readOnly = !!msg.payload?.readOnly
-			store.characterFocusId = msg.payload?.characterId ?? null
-			history.replaceState(null, '', '?id=' + id + (store.readOnly ? '&readOnly=1' : '')
-				+ (store.characterFocusId ? '&characterId=' + store.characterFocusId : '')) // pre-warmed URL has no ?id; F5 must still work
-			store.loadTimelineData(id)
-			BackendAPI.GetAppConfig().then(cfg => {
-				if (cfg) store.setPerformantPanning(cfg.performantPanning ?? true)
-				// Pre-warmed at app start: the theme applied on mount may have been changed since
-				if (cfg?.chromeTheme) applyAppTheme(cfg.chromeTheme)
-			})
-		}
-	})
-	_stopListening.push(stopSetId)
+    // Listen for SetTimelineId — sent by C# when the window was pre-warmed
+    // (no ?id in URL, so Vue waited for this push to know which timeline to load)
+    const stopSetId = BackendAPI.onHostMessage((msg: BridgeMessage) => {
+        if (msg.action !== 'SetTimelineId') return
+        stopSetId()
+        waitingForId.value = false
+        const id = msg.payload?.id
+        if (id > 0) {
+            store.readOnly = !!msg.payload?.readOnly
+            store.characterFocusId = msg.payload?.characterId ?? null
+            history.replaceState(null, '', '?id=' + id + (store.readOnly ? '&readOnly=1' : '')
+                + (store.characterFocusId ? '&characterId=' + store.characterFocusId : '')) // pre-warmed URL has no ?id; F5 must still work
+            store.loadTimelineData(id)
+            BackendAPI.GetAppConfig().then(cfg => {
+                if (cfg) store.setPerformantPanning(cfg.performantPanning ?? true)
+                // Pre-warmed at app start: the theme applied on mount may have been changed since
+                if (cfg?.chromeTheme) applyAppTheme(cfg.chromeTheme)
+            })
+        }
+    })
+    _stopListening.push(stopSetId)
 
-	// For the cold-start path (id in URL) the bridge is already ready — call GetAppConfig now
-	const urlId = parseInt(new URLSearchParams(window.location.search).get('id') ?? '0', 10)
-	if (urlId > 0) {
-		const cfg = await BackendAPI.GetAppConfig()
-		if (cfg) store.setPerformantPanning(cfg.performantPanning ?? true)
-	}
+    // For the cold-start path (id in URL) the bridge is already ready — call GetAppConfig now
+    const urlId = parseInt(new URLSearchParams(window.location.search).get('id') ?? '0', 10)
+    if (urlId > 0) {
+        const cfg = await BackendAPI.GetAppConfig()
+        if (cfg) store.setPerformantPanning(cfg.performantPanning ?? true)
+    }
 
-	window.addEventListener('resize', handleResizeEvent)
     window.addEventListener('keyup', stopPan)
     window.addEventListener('blur', onWindowBlur)
-    _stopListening.push(BackendAPI.onHostMessage(onYearCalendarClosePush))
     _stopListening.push(BackendAPI.onHostMessage(onHostPush))
 })
 
 onBeforeUnmount(() => {
-    window.removeEventListener('resize', handleResizeEvent)
     window.removeEventListener('keyup', stopPan)
     window.removeEventListener('blur', onWindowBlur)
     stopPan()
     if (keyPan.raf) cancelAnimationFrame(keyPan.raf)
     for (const stop of _stopListening) stop()
     _stopListening = []
-    clearTimeout(throttleTimer)
-    clearTimeout(debounceTimer)
+    clearTimeout(_toastTimer)
 })
 </script>
 
 <template>
-	<div
-		id="timeline-center"
-		:class="{ 'is-character-window': !!store.characterFocus }"
-		:style="{ '--focus-tint': store.characterFocus?.Color || '#6366f1' }"
-	>
-		<WindowTitleBar :title="(store.title || 'Story Timeline') + (store.characterFocus ? ' — ' + store.characterFocus.Name : store.readOnly ? ' (reference)' : '')" />
-		<div v-if="(store.isLoading || waitingForId) && !loadError" id="status-container">
-			<PhSpinner class="spinner-icon" :size="48" color="#79876b" />
-			<h2>Loading Timeline Data...</h2>
-		</div>
+    <div
+        id="timeline-center"
+        :class="{ 'is-character-window': !!store.characterFocus }"
+        :style="{ '--focus-tint': store.characterFocus?.Color || '#6366f1' }"
+    >
+        <WindowTitleBar :title="(store.title || 'Story Timeline') + (store.characterFocus ? ' — ' + store.characterFocus.Name : store.readOnly ? ' (reference)' : '')" />
 
-		<div v-else-if="loadError" id="status-container">
-			<PhWarningCircle :size="48" color="#ff4d4d" />
-			<h2>Critical Error: No Timeline ID provided by the host window.</h2>
-		</div>
+        <div v-if="store.isLoading || waitingForId" id="status-container" role="status">
+            <PhSpinnerGap class="spin" :size="28" />
+            <span>Loading timeline…</span>
+        </div>
 
-		<div v-else id="timeline-layout">
-            <TimelineActivityStrip
-                :filter-active="store.filterPanelOpen"
-                :mini-mode="isMinimised"
-                :year-calendar-open="yearCalendarOpen"
-                :open-tools="openTools"
-                :read-only="store.readOnly"
-                :allow-export="!!store.characterFocus"
-                :reference-active="!!store.reference"
-                @toggle-filter="store.setFilterPanelOpen(!store.filterPanelOpen)"
-                @toggle-mini="toggleMiniMode"
-                @open-settings="showSettings = true"
-                @open-about="showAbout = true"
-                @open-tags="showTags = true"
-                @open-mass-add="showMassAdd = true"
-                @open-reference="showReference = true"
-                @open-help="showHelp = true"
-                @open-shortcuts="showShortcuts = true"
-                @open-export="showExport = true"
-                @toggle-year-calendar="toggleYearCalendar"
-                @open-characters="BackendAPI.OpenCharactersWindow(store.currentProject?.Id ?? 0, undefined, true)"
-                @open-relations="BackendAPI.OpenRelationsWindow(store.currentProject?.Id ?? 0, undefined, true)"
-                @open-map="BackendAPI.OpenMapWindow(
-                    store.currentProject?.Id ?? 0, undefined, undefined,
-                    store.characterFocusId ?? undefined, true,
-                )"
-                @open-archive="BackendAPI.OpenArchiveWindow(store.currentProject?.Id ?? 0, true)"
-                @toggle-search="showSearch = !showSearch"
-            >
-                <template #actions>
-                    <TimelineActionsMenu ref="actionsMenuRef" @shift-complete="onShiftComplete" />
-                </template>
-            </TimelineActivityStrip>
+        <div v-else id="timeline-layout">
+            <TimelineActivityStrip :open-tools="openTools" @run="run" />
 
             <div id="timeline-workspace">
-    <div v-if="updateBanner" class="update-banner">
-        <span class="update-banner-text">
-            <i class="ri-arrow-up-circle-line"></i>
-            Story Timeline <strong>{{ updateBanner.version }}</strong> is available.
-        </span>
-        <div class="update-banner-actions">
-            <button class="update-banner-btn primary" @click="openUpdateUrl">Download</button>
-            <button class="update-banner-btn" @click="skipUpdate">Skip this version</button>
-            <button class="update-banner-close" @click="dismissUpdate" aria-label="Dismiss" data-tip="Dismiss"><i class="ri-close-line"></i></button>
+                <div v-if="updateBanner" class="update-banner" role="status">
+                    <PhArrowCircleUp class="update-icon" :size="18" weight="fill" />
+                    <span class="update-text">Story Timeline <strong>{{ updateBanner.version }}</strong> is available.</span>
+                    <button class="btn btn--sm btn--primary" type="button" @click="openUpdateUrl">Download</button>
+                    <button class="btn btn--sm btn--ghost" type="button" @click="skipUpdate">Skip this version</button>
+                    <button class="btn btn--sm btn--ghost btn--icon" type="button" aria-label="Dismiss" data-tip="Dismiss" @click="dismissUpdate"><PhX :size="14" /></button>
+                </div>
+
+                <TimelineToolbar ref="toolbarRef" :open-tools="openTools" @run="run" />
+
+                <div v-if="store.filterPanelOpen" class="filter-area">
+                    <TimelineFilterPanel :flashed-rule-id="flashedRuleId" :setup-open="showFilterSetup" @open-setup="showFilterSetup = !showFilterSetup" />
+                    <TimelineFilterSetupModal
+                        v-if="showFilterSetup"
+                        @close="showFilterSetup = false"
+                        @already-exists="onAlreadyExists"
+                    />
+                </div>
+
+                <!-- The panels over the timeline. Toggled with Panels (⋯, Shift+P, or its pin); the canvas pane stays mounted. -->
+                <Splitpanes v-if="!isMinimised" horizontal class="timeline-splitpanes-wrapper">
+                    <Pane v-if="store.panelsOpen" id="timeline-data" :size="30" min-size="15" max-size="70">
+                        <Splitpanes>
+                            <Pane id="timeline-data-images" class="timeline-data-block" :size="27">
+                                <TimelineGalleryPanel :layout-settings="store.layoutSettings ?? null" />
+                            </Pane>
+                            <Pane id="timeline-data-notes" class="timeline-data-block" :size="27">
+                                <TimelineNotesPanel :layout-settings="store.layoutSettings ?? null" />
+                            </Pane>
+                            <Pane id="timeline-data-contents" class="timeline-data-block" :size="46">
+                                <TimelineDataPanel :layout-settings="store.layoutSettings ?? null" />
+                            </Pane>
+                        </Splitpanes>
+                    </Pane>
+
+                    <Pane id="timeline-main" :style="{ backgroundColor: store.layoutSettings?.TimelineCanvasBackgroundColor }">
+                        <TimelineCanvas
+                            ref="timelineCanvasRef"
+                            :timeline-items="store.filteredItems"
+                            :dimmable-items="store.dimmableItems"
+                            :timeline-settings="store.settings ?? null"
+                            :timeline-info="store.currentProject"
+                            :layout-settings="store.layoutSettings ?? null"
+                            :mini-mode="false"
+                            @item-click="onItemClick"
+                            @edit-character="onEditCharacter"
+                            @character-timeline="onCharacterTimeline"
+                            @family-tree="onFamilyTree"
+                            @view-item="onViewItem"
+                            @view-reference-item="refViewItemId = $event"
+                            @add-item="onAddItem"
+                        />
+
+                        <!-- On-screen scroll controls (App settings → Appearance). The wrapper is click-through,
+                             so everything that is not a button still reaches the canvas underneath. -->
+                        <div v-if="store.onScreenControls" class="osc">
+                            <button
+                                class="osc-btn osc-btn--left"
+                                aria-label="Scroll towards earlier years"
+                                data-tip="Hold to scroll towards earlier years (Shift = 3×)"
+                                @pointerdown="oscDown($event, 1)"
+                                @pointerup="stopPan()"
+                                @pointercancel="stopPan()"
+                                @contextmenu.prevent
+                            ><PhCaretLeft :size="26" weight="bold" /></button>
+                            <button
+                                class="osc-btn osc-btn--right"
+                                aria-label="Scroll towards later years"
+                                data-tip="Hold to scroll towards later years (Shift = 3×)"
+                                @pointerdown="oscDown($event, -1)"
+                                @pointerup="stopPan()"
+                                @pointercancel="stopPan()"
+                                @contextmenu.prevent
+                            ><PhCaretRight :size="26" weight="bold" /></button>
+                        </div>
+                    </Pane>
+                </Splitpanes>
+
+                <!-- Reading view: the panels take the room, the timeline is a 100px strip under them. -->
+                <div v-else class="mini-timeline-layout">
+                    <div class="mini-data-area">
+                        <Splitpanes>
+                            <Pane id="timeline-data-images" class="timeline-data-block" :size="12">
+                                <TimelineGalleryPanel :layout-settings="store.layoutSettings ?? null" />
+                            </Pane>
+                            <Pane id="timeline-data-notes" class="timeline-data-block" :size="13">
+                                <TimelineNotesPanel :layout-settings="store.layoutSettings ?? null" />
+                            </Pane>
+                            <Pane id="timeline-data-contents" class="timeline-data-block" :size="75">
+                                <TimelineDataPanel :layout-settings="store.layoutSettings ?? null" />
+                            </Pane>
+                        </Splitpanes>
+                    </div>
+                    <div class="mini-rail" :style="{ backgroundColor: store.layoutSettings?.TimelineCanvasBackgroundColor }">
+                        <TimelineCanvas
+                            ref="timelineCanvasRef"
+                            :timeline-items="store.filteredItems"
+                            :dimmable-items="store.dimmableItems"
+                            :timeline-settings="store.settings ?? null"
+                            :timeline-info="store.currentProject"
+                            :layout-settings="store.layoutSettings ?? null"
+                            :mini-mode="true"
+                            @item-click="onItemClick"
+                            @edit-character="onEditCharacter"
+                            @character-timeline="onCharacterTimeline"
+                            @family-tree="onFamilyTree"
+                            @view-item="onViewItem"
+                            @add-item="onAddItem"
+                            @mini-hover="onMiniHover"
+                        />
+                    </div>
+                </div>
+
+                <!-- What just happened, above the overview: an undo for a deletion, or a line of news. -->
+                <div class="toast-anchor">
+                    <div class="toasts" role="status">
+                        <div v-if="store.lastDeleted" id="undo-delete-bar" class="toast">
+                            <span class="undo-text">Deleted <em>{{ store.lastDeleted.item.Title }}</em></span>
+                            <button class="btn btn--sm undo-btn" type="button" @click="undoDelete">
+                                Undo <span class="kbd">{{ keyHint('timeline', 'undoDelete') }}</span>
+                            </button>
+                            <button class="btn btn--sm btn--ghost btn--icon undo-dismiss" type="button" aria-label="Dismiss" data-tip="Dismiss" @click="store.clearLastDeleted()">
+                                <PhX :size="14" />
+                            </button>
+                        </div>
+                        <div v-if="toast" class="toast">{{ toast }}</div>
+                    </div>
+                </div>
+
+                <!-- Low-resource mode drops the overview, and its room goes to the canvas. -->
+                <div v-if="!store.lowResourceMode" id="timeline-overview">
+                    <TimelineMinimap @jump-to-year="jumpTo" />
+                </div>
+
+                <footer id="timeline-status">
+                    <label class="st-year" :data-tip="`Type a year and press Enter to go there (${keyHint('timeline', 'focusJump')})`">
+                        <span>Year</span>
+                        <input
+                            id="jump-to-year-input"
+                            ref="jumpInputRef"
+                            v-model.number="jumpYear"
+                            type="number"
+                            step="1"
+                            :min="-MAX_YEAR"
+                            :max="MAX_YEAR"
+                            @keydown.enter="jump"
+                            @blur="jumpYear = store.currentNowYear"
+                        >
+                    </label>
+                    <span id="timeline-info-left">{{ countText }}</span>
+                    <span class="st-fill" />
+                    <!-- The everyday actions, where the hand already is for the zoom and the year. New item is centred so it is the same reach from either side. -->
+                    <button
+                        v-if="!store.readOnly" class="btn btn--primary btn--sm st-new" type="button"
+                        :data-tip="`New item (${keyHint('timeline', 'addItem')})`" @click="run('addItem')"
+                    >
+                        <PhPlus :size="14" weight="bold" />
+                        <span>New item</span>
+                    </button>
+                    <button
+                        class="btn btn--ghost btn--sm st-search" :class="{ on: openTools.has('search') }" type="button"
+                        :data-tip="`Find items by title, description or tag (${keyHint('timeline', 'search')})`" @click="run('search')"
+                    >
+                        <PhMagnifyingGlass :size="14" />
+                        <span>Search</span>
+                    </button>
+                    <span v-if="store.showFps" class="st-fps">{{ store.fps }} fps</span>
+                    <div id="timeline-lod-container" class="st-zoom">
+                        <button
+                            class="btn btn--ghost btn--icon btn--sm" type="button" aria-label="Zoom out"
+                            :data-tip="`Zoom out (${keyHint('timeline', 'zoomOut')})`" @click="store.lodZoomOut()"
+                        ><PhMinus :size="14" /></button>
+                        <span class="st-lod" data-tip="Level of detail — what one step on the ruler is">{{ lodLabel }}</span>
+                        <button
+                            class="btn btn--ghost btn--icon btn--sm" type="button" aria-label="Zoom in"
+                            :data-tip="`Zoom in (${keyHint('timeline', 'zoomIn')})`" @click="store.lodZoomIn()"
+                        ><PhPlus :size="14" /></button>
+                    </div>
+                </footer>
+
+                <!-- Dialogs -->
+                <TimelineSettingsModal
+                    v-if="dialog === 'settings'"
+                    :settings="store.settings"
+                    :layout-settings="store.layoutSettings"
+                    @close="closeDialog"
+                />
+                <AboutModal v-if="dialog === 'about'" @close="closeDialog" />
+                <HelpModal v-if="dialog === 'help'" @close="closeDialog" />
+                <ShortcutsModal v-if="dialog === 'shortcuts'" context="timeline" @close="closeDialog" />
+                <TagManagerModal v-if="dialog === 'tags'" @close="closeDialog" />
+                <MassAddItemsModal v-if="dialog === 'massAdd'" @close="closeDialog" />
+                <ExportTimelineModal
+                    v-if="dialog === 'export'"
+                    :title="(store.currentProject?.Title ?? '') + (store.characterFocus ? ' — ' + store.characterFocus.Name : '')"
+                    :session-timeline-id="store.characterFocus ? undefined : store.currentProject?.Id"
+                    @close="closeDialog"
+                    @confirm="exportTimeline"
+                />
+                <ItemTypePickerModal v-if="dialog === 'typePicker'" :last-type-id="lastTypeId" @pick="onTypePicked" @close="closeDialog" />
+                <ReferenceTimelineModal v-if="dialog === 'reference'" :current-id="store.currentProject?.Id" @close="closeDialog" />
+                <HiddenRangesModal v-if="dialog === 'hideYears'" @close="closeDialog" />
+                <ShiftItemsModal
+                    v-if="dialog === 'shiftItems'"
+                    @shifted="(delta, message) => { flash(message); onShiftComplete(delta) }"
+                    @close="closeDialog"
+                />
+                <ItemVisibilityModal v-if="dialog === 'itemVisibility'" @done="flash" @close="closeDialog" />
+                <ArrangeSidebarModal v-if="dialog === 'sidebar'" @close="closeDialog" />
+                <TimelineSearchPanel v-if="showSearch" ref="searchRef" @jump="onSearchJump" @close="showSearch = false" />
+                <ConfirmModal v-if="store.loadNotice" :title="store.loadNotice.title" :message="store.loadNotice.message" confirm-label="I understand" hide-cancel @confirm="store.loadNotice = null" @cancel="store.loadNotice = null" />
+
+                <TimelineItemViewModal
+                    v-if="viewItemId && store.currentProject"
+                    :item-id="viewItemId"
+                    :timeline-id="store.currentProject.Id"
+                    :layout-settings="store.layoutSettings ?? null"
+                    @close="viewItemId = null"
+                />
+                <TimelineItemViewModal
+                    v-if="refViewItemId && store.reference"
+                    :item-id="refViewItemId"
+                    :timeline-id="store.reference.project.Id"
+                    :layout-settings="store.layoutSettings ?? null"
+                    view-only
+                    @close="refViewItemId = null"
+                />
+
+                <Teleport to="body">
+                    <div v-if="lightboxUrl" class="picture-lightbox-backdrop" @click="lightboxUrl = null">
+                        <img :src="lightboxUrl" class="picture-lightbox-img" @click.stop>
+                    </div>
+                    <div v-if="miniHoverState" ref="miniTipEl" class="mini-hover-tooltip">{{ miniHoverState.item.Title }}</div>
+                </Teleport>
+            </div>
         </div>
     </div>
-    <!-- HeaderMode (timeline settings): 0 full, 1 compact (title only), 2 hidden — the window title bar keeps the title -->
-    <div v-if="store.settings?.HeaderMode !== 2" id="timeline-header" :class="{ 'timeline-header--compact': store.settings?.HeaderMode === 1 }" style="user-select: none;">
-        <div id="timeline-header-info-container">
-            <h1>{{ store.title }}</h1>
-            <h2 v-if="store.settings?.HeaderMode !== 1">{{ store.author }}</h2>
-        </div>
-        <div
-            v-if="store.currentProject?.Color"
-            class="timeline-header-color-strip"
-            :style="{ background: store.currentProject.Color }"
-        ></div>
-    </div>
-
-    <TimelineSettingsModal
-        v-if="showSettings"
-        :settings="store.settings"
-        :layout-settings="store.layoutSettings"
-        @close="showSettings = false"
-    />
-
-    <AboutModal v-if="showAbout" @close="showAbout = false" />
-    <TagManagerModal v-if="showTags" @close="showTags = false" />
-    <MassAddItemsModal v-if="showMassAdd" @close="showMassAdd = false" />
-    <HelpModal v-if="showHelp" @close="showHelp = false" />
-    <ShortcutsModal v-if="showShortcuts" context="timeline" @close="showShortcuts = false" />
-    <ExportTimelineModal
-        v-if="showExport"
-        :title="(store.currentProject?.Title ?? '') + (store.characterFocus ? ' — ' + store.characterFocus.Name : '')"
-        :session-timeline-id="store.characterFocus ? undefined : store.currentProject?.Id"
-        @close="showExport = false"
-        @confirm="exportTimeline"
-    />
-    <ItemTypePickerModal v-if="showTypePicker" :last-type-id="lastTypeId" @pick="onTypePicked" @close="showTypePicker = false" />
-    <ReferenceTimelineModal v-if="showReference" :current-id="store.currentProject?.Id" @close="showReference = false" />
-    <TimelineSearchPanel v-if="showSearch" ref="searchRef" @jump="onSearchJump" @close="showSearch = false" />
-    <ConfirmModal v-if="store.loadNotice" :title="store.loadNotice.title" :message="store.loadNotice.message" confirm-label="I understand" hide-cancel @confirm="store.loadNotice = null" @cancel="store.loadNotice = null" />
-
-    <div v-if="store.filterPanelOpen" class="filter-area">
-        <TimelineFilterPanel :flashed-rule-id="flashedRuleId" :setup-open="showFilterSetup" @open-setup="showFilterSetup = !showFilterSetup" />
-        <TimelineFilterSetupModal
-            v-if="showFilterSetup"
-            @close="showFilterSetup = false"
-            @already-exists="onAlreadyExists"
-        />
-    </div>
-
-    <!-- Normal mode: full horizontal splitpanes -->
-    <template v-if="!isMinimised">
-    <Splitpanes horizontal class="timeline-splitpanes-wrapper" @resize="handleResizeEvent();">
-
-        <Pane id="timeline-data" :size="40" min-size="20" max-size="70">
-            <Splitpanes>
-                <Pane id="timeline-data-images" class="timeline-data-block" :size="27">
-                    <TimelineGalleryPanel :layout-settings="store.layoutSettings ?? null" />
-                </Pane>
-                <Pane id="timeline-data-notes" class="timeline-data-block" :size="27">
-                    <TimelineNotesPanel :layout-settings="store.layoutSettings ?? null" />
-                </Pane>
-                <Pane id="timeline-data-contents" class="timeline-data-block" :size="46">
-                    <TimelineDataPanel :layout-settings="store.layoutSettings ?? null" />
-                </Pane>
-            </Splitpanes>
-        </Pane>
-
-		<!-- MAIN PANEL -->
-        <Pane id="timeline-main" size="80" :style="{backgroundColor:store.layoutSettings?.TimelineCanvasBackgroundColor}">
-			<TimelineCanvas
-				ref="timelineCanvasRef"
-				:timeline-items="store.filteredItems"
-				:dimmable-items="store.dimmableItems"
-				:timeline-settings="store.settings ?? null"
-				:timeline-info="store.currentProject"
-				:layout-settings="store.layoutSettings ?? null"
-				:mini-mode="false"
-				@item-click="onItemClick"
-				@edit-character="onEditCharacter"
-				@character-timeline="onCharacterTimeline"
-				@family-tree="onFamilyTree"
-				@view-item="onViewItem"
-				@view-reference-item="refViewItemId = $event"
-				@add-item="onAddItem"
-			></TimelineCanvas>
-
-			<!-- On-screen scroll controls (App settings → Appearance). The wrapper is click-through,
-			     so everything that is not a button still reaches the canvas underneath. -->
-			<div v-if="store.onScreenControls" class="osc">
-				<button
-					class="osc-btn osc-btn--left"
-					aria-label="Scroll towards earlier years"
-					data-tip="Hold to scroll towards earlier years (Shift = 3×)"
-					@pointerdown="oscDown($event, 1)"
-					@pointerup="stopPan()"
-					@pointercancel="stopPan()"
-					@contextmenu.prevent
-				><PhCaretLeft :size="26" weight="bold" /></button>
-				<button
-					class="osc-btn osc-btn--right"
-					aria-label="Scroll towards later years"
-					data-tip="Hold to scroll towards later years (Shift = 3×)"
-					@pointerdown="oscDown($event, -1)"
-					@pointerup="stopPan()"
-					@pointercancel="stopPan()"
-					@contextmenu.prevent
-				><PhCaretRight :size="26" weight="bold" /></button>
-			</div>
-        </Pane>
-
-    </Splitpanes>
-    </template>
-
-    <!-- Mini mode: data panels + 100px canvas rail -->
-    <template v-else>
-    <div class="mini-timeline-layout">
-        <div class="mini-data-area">
-            <Splitpanes>
-                <Pane id="timeline-data-images" class="timeline-data-block" :size="12">
-                    <TimelineGalleryPanel :layout-settings="store.layoutSettings ?? null" />
-                </Pane>
-                <Pane id="timeline-data-notes" class="timeline-data-block" :size="13">
-                    <TimelineNotesPanel :layout-settings="store.layoutSettings ?? null" />
-                </Pane>
-                <Pane id="timeline-data-contents" class="timeline-data-block" :size="75">
-                    <TimelineDataPanel :layout-settings="store.layoutSettings ?? null" />
-                </Pane>
-            </Splitpanes>
-        </div>
-        <div class="mini-rail" :style="{ backgroundColor: store.layoutSettings?.TimelineCanvasBackgroundColor }">
-            <TimelineCanvas
-                ref="timelineCanvasRef"
-                :timeline-items="store.filteredItems"
-                :dimmed-items="store.dimmableItems"
-                :timeline-settings="store.settings ?? null"
-                :timeline-info="store.currentProject"
-                :layout-settings="store.layoutSettings ?? null"
-                :mini-mode="true"
-                @item-click="onItemClick"
-                @edit-character="onEditCharacter"
-                @character-timeline="onCharacterTimeline"
-                @family-tree="onFamilyTree"
-                @view-item="onViewItem"
-                @add-item="onAddItem"
-                @mini-hover="onMiniHover"
-            ></TimelineCanvas>
-        </div>
-    </div>
-    </template>
-
-    <div id="timeline-overview">
-        <TimelineMinimap v-if="!store.lowResourceMode" @jump-to-year="jumpTo" />
-    </div>
-
-    <!-- Item view modal -->
-    <TimelineItemViewModal
-        v-if="viewItemId && store.currentProject"
-        :item-id="viewItemId"
-        :timeline-id="store.currentProject.Id"
-        :layout-settings="store.layoutSettings ?? null"
-        @close="viewItemId = null"
-    />
-    <TimelineItemViewModal
-        v-if="refViewItemId && store.reference"
-        :item-id="refViewItemId"
-        :timeline-id="store.reference.project.Id"
-        :layout-settings="store.layoutSettings ?? null"
-        view-only
-        @close="refViewItemId = null"
-    />
-
-    <!-- Picture lightbox -->
-    <Teleport to="body">
-        <div v-if="lightboxUrl" class="picture-lightbox-backdrop" @click="lightboxUrl = null">
-            <img :src="lightboxUrl" class="picture-lightbox-img" @click.stop />
-        </div>
-    </Teleport>
-
-    <!-- Mini mode item tooltip -->
-    <Teleport to="body">
-        <div
-            v-if="miniHoverState"
-            class="mini-hover-tooltip"
-            :style="{ left: miniHoverState.x + 12 + 'px', top: miniHoverState.y - 28 + 'px' }"
-        >{{ miniHoverState.item.Title }}</div>
-    </Teleport>
-
-	<div id="timeline-nav" :style="navStyle">
-		<div id="undo-delete-bar" v-if="store.lastDeleted">
-			<span class="undo-text">Undo deletion of <em>"{{ store.lastDeleted.item.Title }}"</em></span>
-			<button class="undo-btn" @click="undoDelete">↩ Undo</button>
-			<button class="undo-dismiss" @click="store.clearLastDeleted">✕</button>
-		</div>
-		<div id="timeline-nav-container">
-			<p>Jump to year</p>
-			<input
-                ref="jumpInputRef"
-                id="jump-to-year-input"
-                type="number"
-                step="1"
-                min="-2147483648"
-                max="2147483647"
-                v-model.number="jumpYear"
-                @keydown.enter="jump"
-            />
-			<div id="jump-to-year-button" class="button default" @click="jump"><PhArrowArcRight :size="32" /></div>
-		</div>
-
-		<div id="timeline-lod-container">
-			<div class="button" @click="store.lodZoomOut"><PhMinusCircle :size="32" /></div>
-			<p>LoD level: {{ store.currentLodTitle }}</p>
-			<div class="button" @click="store.lodZoomIn"><PhPlusCircle :size="32" /></div>
-		</div>
-	</div>
-
-    <div id="timeline-info">
-		<div id="timeline-info-left">
-			<p>Current year: {{ store.currentNowYear }}</p>
-			<p>Items: {{ store.filteredItems.length }}<span v-if="store.filteredItems.length !== store.items.length"> / {{ store.items.length }}</span></p>
-			<p>Visible: {{ store.visibleItems }}</p>
-		</div>
-
-		<div id="timeline-info-right">
-			<label id="pan-speed" data-tip="How fast ← / → and the on-screen buttons scroll, in pixels per second (Shift = 3×)">
-				<span>Pan</span>
-				<input
-					type="number"
-					min="50"
-					max="5000"
-					step="50"
-					:value="store.settings?.KeyboardPanSpeed ?? 400"
-					@change="onPanSpeedChange($event.target as HTMLInputElement)"
-				/>
-				<span>px/s</span>
-			</label>
-			<p>FPS: {{ store.fps }}</p>
-		</div>
-	</div>
-</div><!-- end #timeline-workspace -->
-        </div><!-- end #timeline-layout -->
-	</div>
-	<NotificationContainer />
-	<HoverTip />
+    <NotificationContainer />
+    <HoverTip />
 </template>
 
 <style scoped lang="scss">
-.update-banner {
+#timeline-center {
+    position: relative;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 16px;
-    background: color-mix(in srgb, var(--app-accent, #6366f1) 15%, var(--app-surface, #0c1524));
-    border-bottom: 1px solid color-mix(in srgb, var(--app-accent, #6366f1) 35%, transparent);
-    font-size: 13px;
-    color: var(--app-text, #e2e8f0);
-
-    .update-banner-text {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        i { color: var(--app-accent, #6366f1); font-size: 15px; }
-    }
-
-    .update-banner-actions {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-    }
-
-    .update-banner-btn {
-        padding: 3px 10px;
-        border-radius: 4px;
-        border: 1px solid var(--app-border, #2d3a56);
-        background: transparent;
-        color: var(--app-text-muted, #94a3b8);
-        font-size: 12px;
-        cursor: pointer;
-        transition: background 0.15s;
-        &:hover { background: var(--app-surface-high, #1e2b44); color: var(--app-text, #e2e8f0); }
-        &.primary {
-            background: var(--app-accent, #6366f1);
-            border-color: var(--app-accent, #6366f1);
-            color: #fff;
-            &:hover { background: var(--app-accent-hover, #818cf8); }
-        }
-    }
-
-    .update-banner-close {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 22px; height: 22px;
-        border: none;
-        background: transparent;
-        color: var(--app-text-muted, #94a3b8);
-        font-size: 16px;
-        cursor: pointer;
-        border-radius: 3px;
-        &:hover { background: var(--app-surface-high, #1e2b44); color: var(--app-text, #e2e8f0); }
-    }
+    flex-direction: column;
+    width: 100%;
+    height: 100vh;
+    background-color: var(--app-bg);
 }
 
 // BL-17: this window is one life, not the timeline. A title suffix is easy to miss, so the whole
@@ -837,119 +765,62 @@ onBeforeUnmount(() => {
 // ponytail: only the character window. The reference window wants the same in a neutral color —
 // one more class here the day someone asks.
 .is-character-window::after {
-	content: '';
-	position: absolute;
-	inset: 0;
-	z-index: 100;
-	pointer-events: none;
-	border: 2px solid var(--focus-tint, #6366f1);
-	box-shadow: inset 0 0 24px -6px var(--focus-tint, #6366f1);
-}
-
-#timeline-center {
-	display: flex;
-	position: relative;
-	flex-direction: column;
-	align-items: stretch;
-	width: 100%;
-	height: 100vh;
-	background-color: var(--app-bg, #0f172a);
-}
-
-#timeline-layout {
-	flex: 1;
-	min-height: 0;
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 100;
+    pointer-events: none;
+    border: 2px solid var(--focus-tint, #6366f1);
+    box-shadow: inset 0 0 24px -6px var(--focus-tint, #6366f1);
 }
 
 #status-container {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	height: 100%;
-	color: #79876b;
-
-	h2 {
-		margin-top: 1rem;
-		font-family: sans-serif;
-	}
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    font-size: var(--fs-md);
+    color: var(--app-text-muted);
 }
 
-.spinner-icon {
-	animation: spin 1s linear infinite;
+.spin {
+    color: var(--app-accent);
+    animation: spin 1.2s linear infinite;
 }
 
 @keyframes spin {
-	100% {
-		transform: rotate(360deg);
-	}
+    to { transform: rotate(360deg); }
 }
 
-// Row wrapper: strip + workspace side by side
 #timeline-layout {
-    display: flex;
-    flex-direction: row;
-    width: 100%;
-    height: 100%;
     flex: 1;
     min-height: 0;
+    display: flex;
 }
 
 #timeline-workspace {
-	display: flex;
-	flex-direction: column;
     flex: 1;
     min-width: 0;
-	height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
 
-// Splitpanes leaves its panes statically positioned, so the OSC layer needs this to anchor to.
-#timeline-main { position: relative; }
+.update-banner {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 6px 16px;
+    font-size: var(--fs-md);
+    color: var(--app-text);
+    background: color-mix(in srgb, var(--app-accent) 14%, var(--app-surface));
+    border-bottom: 1px solid color-mix(in srgb, var(--app-accent) 35%, transparent);
 
-// On-screen scroll controls: two thumb-sized discs over the canvas edges, dim until you reach for
-// them so they read as furniture rather than chrome.
-.osc {
-	position: absolute;
-	inset: 0;
-	pointer-events: none;
-	z-index: 20;
-
-	.osc-btn {
-		position: absolute;
-		top: 50%;
-		transform: translateY(-50%);
-		pointer-events: auto;
-		touch-action: none;   // a held button must not scroll the page under a finger
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 54px;
-		height: 54px;
-		padding: 0;
-		border-radius: 50%;
-		border: 1px solid color-mix(in srgb, var(--app-accent, #6366f1) 40%, transparent);
-		background: color-mix(in srgb, var(--app-bg, #0f172a) 72%, transparent);
-		backdrop-filter: blur(6px);
-		color: var(--app-text-muted, #94a3b8);
-		cursor: pointer;
-		opacity: 0.32;
-		transition: opacity 0.15s ease, transform 0.1s ease, color 0.15s ease, box-shadow 0.15s ease;
-
-		&--left  { left: 18px; }
-		&--right { right: 18px; }
-
-		&:hover, &:focus-visible {
-			opacity: 1;
-			color: var(--app-text, #e2e8f0);
-		}
-
-		&:active {
-			opacity: 1;
-			transform: translateY(-50%) scale(0.93);
-			color: var(--app-accent-hover, #818cf8);
-			box-shadow: 0 0 0 4px color-mix(in srgb, var(--app-accent, #6366f1) 18%, transparent);
-		}
-	}
+    .update-icon { flex-shrink: 0; color: var(--app-accent-hover); }
+    .update-text { flex: 1; min-width: 0; }
 }
 
 .filter-area {
@@ -958,275 +829,193 @@ onBeforeUnmount(() => {
     z-index: 50;
 }
 
-#timeline-header {
-	position: relative;
-	display: flex;
-	width: 100%;
-	height: auto !important;
-	background: color-mix(in srgb, var(--app-bg, #060c19) 75%, transparent);
-	border-bottom: 1px solid var(--app-border, #2d3a56);
-	color: var(--app-text, #e2e8f0);
-	align-items: center;
-
-	#timeline-header-info-container {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-	}
-
-	h1, h2 {
-		display: flex;
-		justify-content: center;
-		align-items: center;
-		width: 100%;
-		margin: 6px auto;
-	}
-
-	h2 {
-		font-size: medium;
-		font-style: italic;
-		color: var(--app-text-muted, #94a3b8);
-	}
-
-	h2::before {
-		content: "—";
-		margin-right: 6px;
-		font-style: normal;
-		opacity: 0.6;
-	}
-
-	&.timeline-header--compact {
-		#timeline-header-info-container { align-items: flex-start; }
-		h1 { font-size: 1rem; margin: 6px 12px; width: auto; justify-content: flex-start; }
-	}
-}
-
-/* 1. Constrain the parent and establish a flex column */
-#timeline-workspace {
-    overflow: hidden;
-}
-
-/* 2. Force the Splitpanes wrapper to absorb the exact remaining space */
 .timeline-splitpanes-wrapper {
-    flex-grow: 1;
-    min-height: 0; /* Critical: prevents nested flex items from expanding beyond the container */
+    flex: 1;
+    min-height: 0;
 }
 
-/* 3. Lock the static elements so they don't get squished by Flexbox */
-#timeline-header {
-    flex-shrink: 0;
-}
+#timeline-data .timeline-data-block { height: 100%; }
 
-#timeline-info {
-	display: flex;
-    background: var(--app-surface-raised, #141e33);
-    border-top: 1px solid var(--app-border, #2d3a56);
-    color: var(--app-text, #e2e8f0);
-    height: 40px !important;
-    flex-shrink: 0;
-	justify-content: space-between;
-	user-select: none;
-    font-size: 0.8em;
+// Splitpanes leaves its panes statically positioned, so the OSC layer needs this to anchor to.
+#timeline-main { position: relative; }
 
-	#timeline-info-left{
-		display: flex;
-		flex-direction: row;
-		align-items: center;
-		gap: 12px;
-		margin-left: 10px;
-		color: var(--app-text-muted, #94a3b8);
-	}
+// On-screen scroll controls: two thumb-sized discs over the canvas edges, dim until you reach for
+// them so they read as furniture rather than chrome.
+.osc {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 20;
 
-	#timeline-info-right {
-		display: flex;
-		flex-direction: row;
-		align-items: center;
-		gap: 12px;
-		margin-right: 10px;
-		color: var(--app-text-muted, #94a3b8);
+    .osc-btn {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        pointer-events: auto;
+        touch-action: none;   // a held button must not scroll the page under a finger
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 54px;
+        height: 54px;
+        padding: 0;
+        border-radius: 50%;
+        border: 1px solid color-mix(in srgb, var(--app-accent) 40%, transparent);
+        background: color-mix(in srgb, var(--app-bg) 72%, transparent);
+        backdrop-filter: blur(6px);
+        color: var(--app-text-muted);
+        cursor: pointer;
+        opacity: 0.32;
+        transition: opacity 0.15s ease, transform 0.1s ease, color 0.15s ease, box-shadow 0.15s ease;
 
-		#pan-speed {
-			display: flex;
-			align-items: center;
-			gap: 4px;
-			cursor: text;
+        &--left  { left: 18px; }
+        &--right { right: 18px; }
 
-			input {
-				width: 54px;
-				padding: 0 4px;
-				text-align: right;
-				font: inherit;
-				color: inherit;
-				background: color-mix(in srgb, var(--app-bg, #0f172a) 60%, transparent);
-				border: 1px solid var(--app-border, #2d3a56);
-				border-radius: 3px;
+        &:hover, &:focus-visible {
+            opacity: 1;
+            color: var(--app-text);
+        }
 
-				&:focus { outline: 1px solid var(--app-accent, #6366f1); }
-			}
-		}
-	}
-
-}
-
-#timeline-nav {
-	display: flex;
-	flex-direction: row;
-    background: color-mix(in srgb, var(--nav-bg, #0f172a) 85%, #000);
-    border-top: 1px solid var(--nav-border, #334155);
-    color: var(--nav-text, #94a3b8);
-    height: 40px !important;
-    flex-shrink: 0;
-	user-select: none;
-
-    p { color: var(--nav-text, #94a3b8); }
-
-    input {
-        background: color-mix(in srgb, var(--nav-bg, #0f172a) 70%, #000);
-        color: var(--nav-text, #94a3b8);
-        border: 1px solid var(--nav-border, #334155);
-        border-radius: 4px;
-    }
-
-    .button {
-        color: var(--nav-text, #94a3b8);
-        &:hover {
-            background: rgba(128, 128, 128, 0.2);
-            color: var(--nav-text, #94a3b8);
+        &:active {
+            opacity: 1;
+            transform: translateY(-50%) scale(0.93);
+            color: var(--app-accent-hover);
+            box-shadow: 0 0 0 4px color-mix(in srgb, var(--app-accent) 18%, transparent);
         }
     }
 }
 
-#undo-delete-bar {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 0 12px;
-	margin: auto 0;
-	flex-shrink: 0;
-
-	.undo-text {
-		font-size: 0.85em;
-		color: #fde68a;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		max-width: 280px;
-
-		em {
-			font-style: italic;
-			color: #fbbf24;
-		}
-	}
-
-	.undo-btn {
-		background: #d97706;
-		color: #fff;
-		border: none;
-		border-radius: 4px;
-		padding: 3px 10px;
-		font-size: 0.82em;
-		cursor: pointer;
-		white-space: nowrap;
-		transition: background 0.15s;
-
-		&:hover { background: #b45309; }
-	}
-
-	.undo-dismiss {
-		background: transparent;
-		color: #9ca3af;
-		border: none;
-		cursor: pointer;
-		font-size: 0.9em;
-		padding: 2px 4px;
-		line-height: 1;
-
-		&:hover { color: #fff; }
-	}
+// ── Reading view ──────────────────────────────────────────────────────────────
+.mini-timeline-layout {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
 
-#timeline-nav-container {
-	position: relative;
-	display: flex;
-	flex-direction: row;
-	justify-content: center;
-	align-items: center;
-	margin: auto;
-	bottom: 5px;
-	gap: 4px;
+.mini-data-area {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 
-	input {
-		height: 28px;
-		align-self: center;
-		width: 100px;
-		font-size: 1.6em;
-		padding: 0 4px;
-	}
+    .splitpanes { height: 100%; }
 }
 
-#timeline-lod-container {
-	position: relative;
-	display: flex;
-	flex-direction: row;
-	align-items: center;
-	margin: auto 10px ;
-	bottom: 5px;
-	gap: 4px;
-
-	.button {
-		padding: 2px 2px 0;
-	}
-}
-
-#timeline-overview {
-    height: 100px !important;
+.mini-rail {
+    position: relative;
     flex-shrink: 0;
-    border-top: 2px solid #00000033;
-    box-shadow: inset 0 4px 8px #00000018;
+    height: 100px;
+    border-top: 1px solid var(--app-border);
 }
 
-/* 4. Let the inner splitpanes handle the height */
-#timeline-data .timeline-data-block {
-    height: 100%;
+// ── Toasts ────────────────────────────────────────────────────────────────────
+// A zero-height anchor between the work area and the overview: the toasts sit just above whatever
+// comes under it, overview or status bar.
+.toast-anchor {
+    position: relative;
+    height: 0;
+    z-index: 60;
 }
 
-#canvas-container {
-    flex-grow: 1;
+.toasts {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+}
+
+.toast {
     display: flex;
     align-items: center;
-    justify-content: center;
-    color: #555;
+    gap: 10px;
+    min-height: 36px;
+    padding: 4px 14px;
+    font-size: var(--fs-md);
+    white-space: nowrap;
+    color: var(--app-text);
+    background: var(--app-surface-high);
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    pointer-events: auto;
 }
 
-/* Global Splitpanes Styling */
-.splitpanes__splitter {
-    background: transparent;
+#undo-delete-bar {
+    padding-right: 6px;
+
+    .undo-text {
+        max-width: 320px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--app-text-muted);
+
+        em { font-style: normal; font-weight: 600; color: var(--app-text); }
+    }
+}
+
+// ── Overview and status bar ───────────────────────────────────────────────────
+#timeline-overview {
+    flex-shrink: 0;
+    height: 80px;
+    border-top: 1px solid var(--app-border);
+}
+
+#timeline-status {
     position: relative;
-    background: #fefefe33;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 36px;
+    padding: 0 6px 0 12px;
+    font-size: var(--fs-sm);
+    color: var(--app-text-muted);
+    background: var(--app-surface);
+    border-top: 1px solid var(--app-border);
+    user-select: none;
 }
 
-.splitpanes--horizontal > .splitpanes__splitter {
-    height: 8px;
-    cursor: row-resize;
+.st-year {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+
+    input {
+        width: 96px;
+        height: 22px;
+        padding: 0 6px;
+        font-size: var(--fs-sm);
+        font-variant-numeric: tabular-nums;
+    }
 }
 
-.splitpanes--vertical > .splitpanes__splitter {
-    width: 8px;
-    cursor: col-resize;
+.st-fill { flex: 1; }
+.st-fps { font-variant-numeric: tabular-nums; }
+
+// Dead centre of the bar whatever sits at its ends.
+.st-new { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.st-search { color: var(--app-text-muted); }
+// Lit while the search panel is up, in the theme's "tool active" colour.
+.st-search.on { color: var(--app-tool-active-color); background: color-mix(in srgb, var(--app-tool-active-border) 14%, transparent); }
+
+.st-zoom {
+    display: flex;
+    align-items: center;
+    gap: 2px;
 }
 
-#jump-to-year-button {
-	scale: .8;
-}
-
-.timeline-header-color-strip {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 3px;
-    pointer-events: none;
+.st-lod {
+    min-width: 72px;
+    text-align: center;
+    color: var(--app-text);
 }
 
 .picture-lightbox-backdrop {
@@ -1248,46 +1037,21 @@ onBeforeUnmount(() => {
     box-shadow: 0 8px 60px #00000099;
     cursor: default;
 }
-
-// ── Mini mode layout ──────────────────────────────────────────────────────────
-.mini-timeline-layout {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-}
-
-.mini-data-area {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-
-    .splitpanes { height: 100%; }
-}
-
-.mini-rail {
-    height: 100px;
-    flex-shrink: 0;
-    position: relative;
-    border-top: 1px solid var(--app-border, #2d3a56);
-}
 </style>
 
 <style lang="scss">
-// Not scoped: mini tooltip is teleported to body
+// Not scoped: teleported to the body. placeTip puts it by the pointer and on screen.
 .mini-hover-tooltip {
     position: fixed;
     z-index: var(--z-menu);
-    background: #1e293b;
-    color: #f1f5f9;
     padding: 4px 8px;
-    border-radius: 4px;
-    font-size: 12px;
-    pointer-events: none;
+    font-size: var(--fs-sm);
     white-space: nowrap;
+    color: var(--app-text);
+    background: var(--app-surface-high);
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-sm);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
 }
 </style>

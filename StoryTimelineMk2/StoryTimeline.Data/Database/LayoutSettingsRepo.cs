@@ -21,24 +21,48 @@ namespace StoryTimelineMk2.Database
             return count > 0;
         }
 
+        // Underscore matching maps timeline_measure_line_color to a TimelineMeasureLineColor the class
+        // does not have; the property is MeasureLineColor (the frontend's name). Without the alias every
+        // read returned "" and a measure colour the user picked was lost on reload.
+        private const string Select = "SELECT *, timeline_measure_line_color AS MeasureLineColor FROM layout_settings";
+
         public IEnumerable<LayoutSettingsItem> GetAll()
         {
             using var db = new SqliteConnection(_connString);
 
-            return db.Query<LayoutSettingsItem>("SELECT * FROM layout_settings ORDER BY name;");}
+            return db.Query<LayoutSettingsItem>(Select + " ORDER BY name;");
+        }
 
         public LayoutSettingsItem GetById(string id)
         {
             using var db = new SqliteConnection(_connString);
 
-            return db.QueryFirst<LayoutSettingsItem>("SELECT * FROM layout_settings WHERE id = @Id LIMIT 1;", new { Id = id });
+            return db.QueryFirst<LayoutSettingsItem>(Select + " WHERE id = @Id LIMIT 1;", new { Id = id });
+        }
+
+        /// <summary>
+        /// What an unlocked timeline follows (D-47): the preset the app theme names, if that row
+        /// still exists, else Dark or Light by the theme's side.
+        /// </summary>
+        public LayoutSettingsItem ForTheme(ChromeTheme theme)
+        {
+            if (!string.IsNullOrEmpty(theme.LayoutPresetId))
+            {
+                using var db = new SqliteConnection(_connString);
+                var named = db.QueryFirstOrDefault<LayoutSettingsItem>(Select + " WHERE id = @Id LIMIT 1;", new { Id = theme.LayoutPresetId });
+                if (named != null) return named;
+            }
+            return GetById(theme.IsDark() ? BuiltinLayoutPresets.Dark : BuiltinLayoutPresets.Light);
         }
 
         public void SaveLayoutSettings(LayoutSettingsItem settings)
         {
             using var db = new SqliteConnection(_connString);
+            db.Execute(UpsertSql, settings);
+        }
 
-            string sql = @"
+        /// <summary>Insert, or by id overwrite, every column. The migration that seeds the built-ins runs it too.</summary>
+        internal static readonly string UpsertSql = @"
                 INSERT INTO layout_settings (
                     id,
                     name,
@@ -371,9 +395,6 @@ namespace StoryTimelineMk2.Database
                     timeline_break_border_color = excluded.timeline_break_border_color,
 
                     timeline_measure_line_color = excluded.timeline_measure_line_color;";
-
-            db.Execute(sql, settings);
-        }
 
         public void UpdateDisplayFields(string id, string fontFamily, int fontSize, string tickTextColor, string bgColor)
         {

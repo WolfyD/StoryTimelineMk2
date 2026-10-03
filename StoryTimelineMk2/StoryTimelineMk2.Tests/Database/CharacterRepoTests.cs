@@ -477,14 +477,23 @@ public class CharacterRepoTests
     }
 
     /// <summary>
-    /// Deleting is the row only; what the character owned is the caller's job, and GetCharacter is
-    /// how it finds out — the portrait file and the two generated items all live in other repos.
+    /// Deleting takes what the character owned with it, in one transaction: the items <i>Show on
+    /// timeline</i> generated and the portrait. The items come back so the caller can tell the
+    /// windows still drawing them.
     /// </summary>
     [Fact]
-    public void GetCharacter_TellsTheCallerWhatToCleanUp_BeforeDeleting()
+    public void DeleteCharacter_TakesTheGeneratedItemsAndThePortraitWithIt()
     {
         using var ctx = new DbTestContext();
         int tlId = InsertTimeline(ctx);
+        using (var db = ctx.OpenConnection())
+        {
+            db.Execute(@"INSERT INTO items
+                (id, title, description, type_id, year, end_year, absolute_start, absolute_end,
+                 timeline_id, item_index, show_in_notes, importance, min_lod_level)
+                VALUES ('birth-item', 'Birth', '', 7, 1000, 1000, 1000.0, 1000.0, @Tl, 0, 1, 5, 3)", new { Tl = tlId });
+            db.Execute("INSERT INTO pictures (id, file_path, file_name, file_size, file_type) VALUES ('pic-1', 'x.png', 'x.png', 1, 'png')");
+        }
 
         var repo = new CharacterRepo();
         var character = MakeCharacter(tlId);
@@ -492,13 +501,13 @@ public class CharacterRepoTests
         repo.SaveCharacter(character);
         repo.SetPortrait(character.Id, "pic-1");
 
-        var owned = repo.GetCharacter(character.Id)!;
-        Assert.Equal("pic-1", owned.PortraitPictureId);
-        Assert.Equal("birth-item", owned.BirthItemId);
+        Assert.Equal(new[] { "birth-item" }, repo.DeleteCharacter(character.Id));
 
-        repo.DeleteCharacter(character.Id);
         Assert.Null(repo.GetCharacter(character.Id));
-        repo.DeleteCharacter(Guid.NewGuid().ToString());   // a stale id is a no-op, not a throw
+        using var check = ctx.OpenConnection();
+        Assert.Equal(0, check.QuerySingle<int>("SELECT COUNT(*) FROM items WHERE id = 'birth-item'"));
+        Assert.Equal(0, check.QuerySingle<int>("SELECT COUNT(*) FROM pictures WHERE id = 'pic-1'"));
+        Assert.Empty(repo.DeleteCharacter(Guid.NewGuid().ToString()));   // a stale id is a no-op, not a throw
     }
 
     // ── GetNetwork (BFS) ──────────────────────────────────────────────────────

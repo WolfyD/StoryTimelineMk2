@@ -41,7 +41,7 @@ test.describe('Timeline canvas — real backend', () => {
     const lodContainer = tl.locator('#timeline-lod-container')
     await expect(lodContainer).toBeVisible()
 
-    const buttons = lodContainer.locator('.button')
+    const buttons = lodContainer.locator('button')
     await expect(buttons).toHaveCount(2)
 
     await buttons.nth(1).click()

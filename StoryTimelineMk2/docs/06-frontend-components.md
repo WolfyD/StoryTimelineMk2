@@ -24,7 +24,7 @@ Conventions used throughout this document:
 
 - On mount calls `BackendAPI.GetAppConfig()` and shows `cfg.DataRoot`.
 - `browse()` → `BackendAPI.BrowseDataFolder()` (native folder dialog); result stored in `pendingPath` (readonly text input).
-- `copyAndSwitch()` → `BackendAPI.MoveDataFolder(path)`; `justSwitch()` → `BackendAPI.SetDataRoot(path)`. Both emit `refresh` on `status === 'ok'`.
+- `copyAndSwitch(overwrite = false)` → `BackendAPI.MoveDataFolder(path, overwrite)`; `justSwitch()` → `BackendAPI.SetDataRoot(path)`. Both emit `refresh` on `status === 'ok'`. A `status === 'exists'` reply (the folder already holds a database) opens a `ConfirmModal`, "Replace the database in that folder?"; its yes calls `copyAndSwitch(true)`, its no leaves the picked folder and both buttons as they were.
 - `createBackup()` → `BackendAPI.CreateBackup(includeMedia)`; a `cancelled` status is silently ignored (user closed the native dialog).
 - Success feedback auto-clears after 4 s; errors persist. A single `isBusy` flag disables all action buttons.
 
@@ -329,6 +329,22 @@ Conventions used throughout this document:
 
 ---
 
+## HiddenRangesModal.vue
+
+**Purpose** — ⋯ → **Hide years…**: list, add and remove the timeline's hidden year ranges, which fold into a striped break on the ruler.
+
+| Contract | Details |
+|---|---|
+| Props | *(none — reads `useTimelineStore()` directly)* |
+| Emits | `close: []` |
+| Slots / Expose | *(none; wraps `BaseModal`)* |
+
+**Key behaviour** — works on `store.hiddenRanges` itself, not a copy: the Archive can restore a range while the dialog is open, and that push lands in the store. Add is a form, so Enter in any field adds. It validates both years ("Enter both years.") and end > start ("End must be greater than start."), then calls `BackendAPI.SaveHiddenRange(id, start, end, label|null)` and stores the list sorted by `StartYear`. The bin on a row calls `BackendAPI.DeleteHiddenRange`. Failures go through `logError` and show in the dialog's `.error[role=alert]`.
+
+**Used by** — `pages/TimelineApp.vue` (`dialog === 'hideYears'`).
+
+---
+
 ## ImagePickerModal.vue
 
 **Purpose** — Media library picker for attaching images to an item: search, multi-select from existing pictures, or import new files, then link the selection to the item.
@@ -369,6 +385,22 @@ Conventions used throughout this document:
 
 ---
 
+## ItemVisibilityModal.vue
+
+**Purpose** — ⋯ → **Visibility of all items…**: overwrite every item's "visible at zoom levels" mask in one go. It is a dialog of its own, so the level toggles are never one stray click away from rewriting every item.
+
+| Contract | Details |
+|---|---|
+| Props | *(none — reads `useTimelineStore()` directly)* |
+| Emits | `close: []`, `done: [message: string]` — "Updated N items." |
+| Slots / Expose | *(none)* |
+
+**Key behaviour** — a thin wrapper over `LodMaskModal` in run-it-yourself mode (`closeOnApply=false`, `danger`, "Apply to N items"). Apply runs `BackendAPI.SetTimelineItemsLodMask`, then `store.loadTimelineData`, then emits `done` and closes. A failure is logged and shown inside the modal.
+
+**Used by** — `pages/TimelineApp.vue`, which shows the message as a toast.
+
+---
+
 ## LodDateInput.vue
 
 **Purpose** — LOD-aware date entry: renders exactly the fields relevant to the current zoom level (Year always; Season, Month, Day, or Week depending on `lodIndex`) and encodes the sub-year portion into a single `subtick` value.
@@ -397,13 +429,13 @@ Conventions used throughout this document:
 
 | Contract | Details |
 |---|---|
-| Props | `modelValue: number`, `lodProfile: LodLevel[]`, `title?` (`'Visible At Zoom Levels'`), `hint?`, `applyLabel?` (`'Apply'`), `danger?` (red Apply), `closeOnApply?` (`true`), `busy?`, `error?` |
+| Props | `modelValue: number`, `lodProfile: LodLevel[]`, `title?` (`'Visible at zoom levels'`), `hint?`, `applyLabel?` (`'Apply'`), `danger?` (red Apply), `closeOnApply?` (`true`), `busy?`, `error?` |
 | Emits | `update:modelValue: [number]`, `apply: [number]`, `close: []` |
-| Slots / Expose | *(none)* |
+| Slots / Expose | *(none; wraps `BaseModal` at `z-index` 1100, so it can open over the settings modal)* |
 
-**Key behaviour** — edits a local `draft`; **Apply** (`.lod-apply`) emits `update:modelValue` + `apply` and, with `closeOnApply`, closes. With `closeOnApply=false` the parent runs the change on `apply`, feeds back `busy` (buttons disabled, "…") and `error` (`.lod-error` under the list) and closes the modal itself on success. Cancel / Escape / backdrop just close. "All" is the OR of every level in the profile (not 255).
+**Key behaviour** — edits a local `draft`; **Apply** (`.lod-apply[data-primary]`) emits `update:modelValue` + `apply` and, with `closeOnApply`, closes. With `closeOnApply=false` the parent runs the change on `apply`, feeds back `busy` (buttons disabled, "…") and `error` (`.lod-error` under the list) and closes the modal itself on success. Cancel (`[data-cancel]`) / Escape / backdrop just close. "All" is the OR of every level in the profile (not 255).
 
-**Used by** — `TimelineSettingsModal.vue` (New Items Visible At, hand-back mode), `TimelineActionsMenu.vue` (Set Visibility Of All Items, run-it-yourself mode, teleported to body).
+**Used by** — `TimelineSettingsModal.vue` (New items visible at, hand-back mode), `ItemVisibilityModal.vue` (Visibility of all items, run-it-yourself mode).
 
 ---
 
@@ -440,7 +472,7 @@ Conventions used throughout this document:
 - *Finished* builds each draft with the edit window's new-item defaults (`store.settings.DefaultItemColor`, `default_lod_mask` via `loadDefaultLodMask`, `CreationGranularity` = the profile's year level, Importance 5, MinLodLevel 3, ShowInNotes) and calls `BackendAPI.SaveItem` **sequentially** (the backend picks each item's side from what is already saved). Saved drafts leave the queue; the first failure stops the loop, is `console.error`-ed and shown inline with the count saved so far. Any successful save triggers `store.loadTimelineData`; the modal closes only when the queue is empty.
 - Escape / backdrop / Cancel go through `tryClose`, which asks via `ConfirmModal` when unsaved drafts remain.
 
-**Used by** — `pages/TimelineApp.vue` (`showMassAdd`, opened by the activity strip's `open-mass-add`).
+**Used by** — `pages/TimelineApp.vue` (`dialog === 'massAdd'`, opened from ⋯ → Add many items…).
 
 ---
 
@@ -462,17 +494,19 @@ Conventions used throughout this document:
 
 ## ProjectContainer.vue
 
-**Purpose** — The project list on the start screen: one row per timeline (color dot + title, click to open) with an expanding per-row action group (Edit / Export / Duplicate / Delete) behind a 3-dot toggle, plus all four action modals.
+**Purpose** — The list of timelines on the landing page: one row per timeline (color dot + title, click to open) with an expanding per-row action group (Edit / Export / Duplicate / Delete) behind a 3-dot toggle, plus all four action modals.
 
 | Contract | Details |
 |---|---|
-| Props | `timelines: TimelineProject[] \| null` |
-| Emits | `refresh: []` (after delete / duplicate / edit-save) |
+| Props | `timelines: TimelineProject[] \| null`, `itemCounts?: Record<number, number> \| null` (for the hover tip), `lastOpened?: number` (the id that carries the "last opened" mark) |
+| Emits | `refresh: []` (after delete / duplicate / edit-save), `open: [id]` (a row was clicked, or Enter pressed in the search) |
 | Slots / Expose | *(none)* |
 
 **Key behaviour**
 
-- Row click → `BackendAPI.OpenTimeline(id)` (opens the timeline WinForms window). Action buttons use `@click.stop` so they don't open the timeline.
+- Row click → emits `open`; `App.vue` remembers the id (`localStorage.lastOpenedTimeline`) and calls `BackendAPI.OpenTimeline(id)`. Action buttons use `@click.stop` so they don't open the timeline.
+- Past five timelines (`SEARCH_FROM`) a search row sits above the list and stays put while the rows scroll in `#project-list`. It filters on title, author and description, case-insensitively; Enter opens the top match; no match shows one line saying so.
+- Each row's `data-tip` is its item count ("340 items", "No items yet") once `itemCounts` has arrived. The "last opened" mark is hidden when there is only one timeline.
 - One menu open at a time (`openMenuId`); opening a modal closes the menu. The action group animates width (34 px → 175 px) with staggered opacity/translate on the hidden buttons.
 - Owns the modal lifecycle for `ConfirmDeleteModal`, `DuplicateTimelineModal`, `ExportTimelineModal`, `EditTimelineModal` (one `*Target` ref each; only one can be truthy at a time in practice) and performs the corresponding `BackendAPI` calls (`DeleteTimeline`, `DuplicateTimeline`, `ExportTimeline`).
 
@@ -532,7 +566,23 @@ Conventions used throughout this document:
 | Emits | `close: []` |
 | Slots / Expose | *(none; wraps `BaseModal`)* |
 
-**Gotchas** — untitled timelines show as "Untitled"; the color swatch falls back to the border color. Opened by the strip's Reference button or `R` (`TimelineApp`). The underlay is session state — reopening the timeline window starts without one.
+**Gotchas** — untitled timelines show as "Untitled"; the color swatch falls back to the border color. Opened from ⋯ → Reference timeline… or `R` (`TimelineApp`). The underlay is session state — reopening the timeline window starts without one.
+
+---
+
+## ShiftItemsModal.vue
+
+**Purpose** — ⋯ → **Shift all items…**: move every item in the timeline by ±N years.
+
+| Contract | Details |
+|---|---|
+| Props | *(none — reads `useTimelineStore()` directly)* |
+| Emits | `close: []`, `shifted: [delta: number, message: string]` — message is "Shifted N items by +d years." |
+| Slots / Expose | *(none; wraps `BaseModal`)* |
+
+**Key behaviour** — the year field is focused on open; **Shift** (`.shift-apply`) is disabled while empty or 0. It runs `BackendAPI.ShiftTimelineItems`, emits `shifted` and closes. A failure is logged and shown in the dialog, and the dialog stays open.
+
+**Used by** — `pages/TimelineApp.vue`, which shows the message as a toast and runs `onShiftComplete(delta)`: reload, then animate to the same place in the story.
 
 ---
 
@@ -582,47 +632,21 @@ Conventions used throughout this document:
 
 ---
 
-## TimelineActionsMenu.vue
-
-**Purpose** — The "⋮" actions popover anchored to the activity strip: manages **hidden time ranges** (list / add / delete), **Shift All Items** (move every item by ±N years) and **Set Visibility Of All Items** (overwrite every item's LOD mask).
-
-| Contract | Details |
-|---|---|
-| Props | *(none — reads `useTimelineStore()` directly)* |
-| Emits | `shiftComplete: [delta: number]` |
-| Slots | *(none)* |
-| Expose | `openMenu()` — allows the parent to open the popover programmatically |
-
-**Key behaviour**
-
-- **Popover positioning** — plain CSS: `position: absolute; top: 0; left: calc(100% + 4px)` relative to the trigger's wrapper, i.e. it flies out to the *right* of the 48 px activity strip. Fixed width 340 px, z-index 600. No flipping/clamping logic — it assumes room to the right.
-- **Dismissal** — a document-level `mousedown` listener closes the popover when the click target is outside `rootEl`; Escape also closes. Listeners are registered on mount and removed on unmount.
-- **Hidden ranges** — seeds local state from `store.hiddenRanges`; add validates (both years present, end > start) then `BackendAPI.SaveHiddenRange(timelineId, start, end, label|null)`, inserts sorted by `StartYear`, and pushes the new list into the store (`store.setHiddenRanges`) so the canvas re-renders. Delete mirrors this via `BackendAPI.DeleteHiddenRange`.
-- **Shift** — `BackendAPI.ShiftTimelineItems(timelineId, delta)`; success shows "Shifted N items by ±delta years." and emits `shiftComplete` so the parent can reload items.
-- **LOD mask** — a single **Set visibility…** button (`.lod-open`) opens `LodMaskModal` (teleported to body, since the popover is `overflow: hidden`) with `closeOnApply=false`; the modal's red **Apply to N items** runs `BackendAPI.SetTimelineItemsLodMask(timelineId, mask)` then `store.loadTimelineData` directly (no emit — nothing to animate). Success closes the modal and shows "Updated N items." (`.lod-ok`) in the popover; failures are `console.error`-ed and shown inside the modal. While the modal is open, outside-click and Escape leave the popover alone.
-
-**Used by** — `pages/TimelineApp.vue`, slotted into `TimelineActivityStrip`'s `actions` slot.
-
-**Gotchas** — local `hiddenRanges` is a snapshot copied at setup; it stays in sync only because this component is the sole writer while open. The shift button is disabled for `0`/empty via `!shiftDelta` (which also disables for `NaN`).
-
----
-
 ## TimelineActivityStrip.vue
 
-**Purpose** — The 48 px vertical VS Code-style navigation strip on the left edge of the timeline window: actions slot (3-dot menu), filter toggle, year calendar, Tags, Mass add items, Reference timeline, nav icons (Timeline active; Characters and Relations open their windows; Map/Search/Statistics ghosted "coming soon"), help flyout and a settings gear pinned to the bottom.
+**Purpose** — The 76 px strip on the left edge of the timeline window: the way from this timeline to the project's other windows. Every button carries a label under its icon. From the top: **Timeline** (this window, marked with an accent bar), **Characters**, **Relations**, **Map** and **Archive**; a spacer; then **Help** (a flyout with Help, Keyboard shortcuts and About Story Timeline) and **Settings**. Commands for this window live on `TimelineToolbar`, not here.
 
 | Contract | Details |
 |---|---|
-| Props | `filterActive: boolean` (green "tool active" styling on the funnel), `miniMode: boolean`, `yearCalendarOpen: boolean`, `readOnly?: boolean` (BL-66 reference window: hides the actions slot, year calendar, Tags, Mass add, Reference and Settings — filter, mini mode, nav and help stay), `referenceActive?: boolean` (BL-66 underlay on: tool-active styling + filled icon on the Reference button) |
-| Emits | `toggle-filter`, `toggle-mini`, `toggle-year-calendar`, `open-tags`, `open-mass-add`, `open-reference`, `open-export`, `open-characters`, `open-relations`, `open-help`, `open-shortcuts`, `open-about`, `open-settings` (all `[]`) |
-| Slots | `actions` — rendered at the very top (TimelineApp puts `TimelineActionsMenu` here) |
-| Expose | *(none)* |
+| Props | `openTools: ReadonlySet<string>` — what is up, window or dialog (`'characters'`, `'settings'`, `'help'`, …); `readOnly?: boolean` — a reference or character window: Archive and Settings are hidden |
+| Emits | `run: [id: string]` — the command id (`characters`, `relations`, `map`, `archive`, `help`, `shortcuts`, `about`, `settings`) |
+| Slots / Expose | *(none)* |
 
-**Key behaviour** — `navItems` is a static local array; unavailable items get `pointer-events: none`, reduced opacity, and `tabindex="-1"`. Active/tool-active states are shown by a 2 px left border + gradient background (indigo for section, green for filter). Filter icon weight switches to `fill` when active.
+**Key behaviour** — a window button's `id` is both the command and the window's name as the host announces it (`WindowOpened` / `WindowClosed`), so `openTools.has(id)` is all it takes to light it: the tool-active colour, a filled icon and a dot in the corner. The tip then says a second click closes it. The help flyout uses `useMenu` and is teleported to the body, placed beside the button with the bottom edges level so it opens upwards into the window.
 
 **Used by** — `pages/TimelineApp.vue`.
 
-**Gotchas** — `navClick` is the whole of the strip's routing: Characters and Relations emit, the rest are placeholders that do nothing by design.
+**Gotchas** — the strip only names a command; `TimelineApp`'s `commands` table carries it out (the same table the keyboard uses), and that table also blocks the editing commands in a read-only window.
 
 ---
 
@@ -854,7 +878,7 @@ Also: an FPS tracker samples every 20 ms and pushes a 100-sample average to `sto
 - Active filters dim non-matching shapes to 0.22 opacity (`fo()` helper against `store.filteredItems`).
 - A `ResizeObserver` resizes the stage and re-renders; a watcher re-renders on `items`, `filteredItems`, `centerAbsoluteTime`, `viewportWidthPx`, `currentLodIndex`.
 
-**Used by** — `pages/TimelineApp.vue` (`@jump-to-year="onMinimapJump"` → the canvas's exposed jump API).
+**Used by** — `pages/TimelineApp.vue` (`@jump-to-year="jumpTo"` → the canvas's exposed jump API). Not rendered in low-resource mode.
 
 **Gotchas** — `tooltipLabel` is recreated inside every `render()` (safe because `tooltipLayer.destroyChildren()` runs first). Hidden ranges are **not** collapsed here — minimap x-positions are linear absolute time, so it can disagree spatially with the main canvas when hidden ranges exist. Background color comes from `TimelineCanvasBackgroundColor`.
 
@@ -905,6 +929,29 @@ Also: an FPS tracker samples every 20 ms and pushes a 100-sample average to `sto
 **Used by** — `pages/TimelineApp.vue`; tested in `TimelineSettingsModal.test.ts`.
 
 **Gotchas** — `localLayout.Id` is overwritten with `selectedLayoutId` at save time, so edits are always saved onto the currently selected preset. The filtered-items radio takes effect instantly and is *not* rolled back on Cancel. The search highlight manipulates DOM classes outside Vue's render model (safe because those nodes are static).
+
+---
+
+## TimelineToolbar.vue
+
+**Purpose** — The timeline window's one row of commands (`#timeline-header.tb`, 48 px): the title and author on the left, then **Search…**, **Filter**, **Panels** (or **Reading view ×** while reading view is on), **New item** and **⋯**. The ⋯ menu holds the rarer commands. A 2 px hairline in the project's colour runs under the bar.
+
+| Contract | Details |
+|---|---|
+| Props | `openTools: ReadonlySet<string>` (checks the Year calendar row, lights Search), `readingView: boolean` |
+| Emits | `run: [id: string]` — the command id |
+| Slots | *(none)* |
+| Expose | `openMenu()` — `Ctrl+Shift+A` opens the ⋯ menu through it |
+
+**Key behaviour**
+
+- **Title** follows `settings.HeaderMode`: 0 title and author, 1 title only, 2 no title. A read-only window adds a `.tb-mode` badge: the character's name in a character window, "Read only" in a reference window.
+- **Search…** looks like a field and opens `TimelineSearchPanel`. **Filter** shows how many rules are set to include or exclude (`.tb-count`), since those hide items even while the panel is shut.
+- **⋯ menu** (`.popmenu.tb-menu`, built with `useMenu`, teleported, right-aligned under the button). Rows carry `data-cmd`, and each shows its shortcut. Group 1: Tags…, Add many items…, Year calendar (checked while open), Reference timeline… (checked while an underlay is on), Export…, Reading view (checked). Group 2: Hide years…, Shift all items…, Visibility of all items….
+- **Read-only** drops New item, the editing rows and group 2. Export stays in a character window, since that one life can still be exported.
+- Under 860 px the labels go and every control stays, as an icon.
+
+**Used by** — `pages/TimelineApp.vue`.
 
 ---
 
@@ -966,18 +1013,20 @@ Also: an FPS tracker samples every 20 ms and pushes a 100-sample average to `sto
 | EditTimelineModal | ProjectContainer |
 | ExportTimelineModal | ProjectContainer |
 | FontPicker | TimelineSettingsModal |
+| HiddenRangesModal | pages/TimelineApp.vue |
 | ImagePickerModal | pages/EditItem.vue |
+| ItemVisibilityModal | pages/TimelineApp.vue |
 | LodDateInput | pages/EditItem.vue |
-| LodMaskModal | TimelineSettingsModal, TimelineActionsMenu |
+| LodMaskModal | TimelineSettingsModal, ItemVisibilityModal |
 | LodMaskToggles | pages/EditItem.vue |
 | MassAddItemsModal | pages/TimelineApp.vue |
 | MemorableDaysModal | pages/CalendarApp.vue |
 | ProjectContainer | App.vue |
 | RelativeRuleEditor | MemorableDaysModal |
 | SelectCalendarModal | App.vue |
+| ShiftItemsModal | pages/TimelineApp.vue |
 | SplashTitle | App.vue |
 | SwatchEditorModal | TimelineSettingsModal |
-| TimelineActionsMenu | pages/TimelineApp.vue (in TimelineActivityStrip `actions` slot) |
 | TimelineActivityStrip | pages/TimelineApp.vue |
 | TimelineCanvas | pages/TimelineApp.vue |
 | TimelineDataPanel | pages/TimelineApp.vue |
@@ -988,5 +1037,6 @@ Also: an FPS tracker samples every 20 ms and pushes a 100-sample average to `sto
 | TimelineMinimap | pages/TimelineApp.vue |
 | TimelineNotesPanel | pages/TimelineApp.vue |
 | TimelineSettingsModal | pages/TimelineApp.vue |
+| TimelineToolbar | pages/TimelineApp.vue |
 | WeekDayPicker | RelativeRuleEditor, MemorableDaysModal |
 | WindowTitleBar | pages/TimelineApp.vue, pages/EditItem.vue, pages/CalendarApp.vue, pages/CharactersApp.vue, pages/RelationsApp.vue |

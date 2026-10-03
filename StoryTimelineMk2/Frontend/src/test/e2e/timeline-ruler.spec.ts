@@ -32,8 +32,8 @@ import {
  * WinForms app against the real database, which proves the seeded calendar survives the bridge.
  *
  * DOM contract (TimelineApp.vue):
- *   - #jump-to-year-input + #jump-to-year-button move the view to a year
- *   - #timeline-lod-container holds [coarser, finer] buttons and a <p> reading "LoD level: <key>"
+ *   - #jump-to-year-input moves the view to a year on Enter
+ *   - #timeline-lod-container holds [coarser, finer] buttons around a .st-lod naming the rung ("Months")
  *   - renderGrid names every tick label `grid-label`, which is how they are told apart from item
  *     titles, break-strip captions and the calendar overlay on the same stage
  */

@@ -65,7 +65,7 @@ function formatPath(p: string) {
 </script>
 
 <template>
-    <BaseModal title="Import Session Changes" width="min(780px, 94vw)" @close="emit('close')">
+    <BaseModal title="Import changes" width="min(780px, 94vw)" @close="emit('close')">
         <div class="modal-body">
             <p class="source-path" :data-tip="preview.sourcePath">{{ formatPath(preview.sourcePath) }}</p>
 
@@ -164,8 +164,8 @@ function formatPath(p: string) {
         </div>
 
         <template #footer>
-            <button class="btn btn-cancel" data-cancel :disabled="isWorking" @click="emit('close')">Cancel</button>
-            <button class="btn btn-primary" data-primary :disabled="isWorking || !applyCount" @click="confirm">
+            <button class="btn btn--ghost" type="button" data-cancel :disabled="isWorking" @click="emit('close')">Cancel</button>
+            <button class="btn btn--primary" type="button" data-primary :disabled="isWorking || !applyCount" @click="confirm">
                 {{ isWorking ? 'Applying…' : `Apply ${applyCount} change${applyCount === 1 ? '' : 's'}` }}
             </button>
         </template>
@@ -278,18 +278,4 @@ function formatPath(p: string) {
 }
 .cell-label { flex: 0 0 66px; color: var(--app-text-dim, #4a6080); }
 .cell-value { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.btn {
-    font-size: 13px; font-weight: 500; padding: 6px 16px;
-    border-radius: 5px; cursor: pointer; border: none; transition: background 0.15s, opacity 0.15s;
-    &:disabled { opacity: 0.4; cursor: not-allowed; }
-}
-.btn-cancel {
-    background: transparent; color: var(--app-text-muted, #94a3b8); border: 1px solid var(--app-border, #2d3a56);
-    &:hover:not(:disabled) { background: #ffffff0e; color: var(--app-text, #e2e8f0); }
-}
-.btn-primary {
-    background: var(--app-save-accent, #446b40); color: #e8f5e5;
-    &:hover:not(:disabled) { background: var(--app-save-accent-hover, #52804c); }
-}
 </style>

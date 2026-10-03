@@ -7,7 +7,8 @@ namespace StoryTimelineMk2
     /// Minimal append-only file logger. Project rule: all errors must be logged
     /// with full stack trace and shown to the user — Debug.WriteLine vanishes in
     /// Release builds, so error paths route through here instead.
-    /// Log file: %LOCALAPPDATA%\StoryTimelineMk2_Data\logs\app.log
+    /// Log file: %LOCALAPPDATA%\StoryTimelineMk2_Data\logs\app.log, or logs\ under an isolated
+    /// data root (<see cref="AppConfig.IsolatedRoot"/>) so a test run never writes the user's log.
     /// </summary>
     public static class Logger
     {
@@ -25,9 +26,9 @@ namespace StoryTimelineMk2
             {
                 if (_logPath == null)
                 {
-                    var dir = Path.Combine(
+                    var dir = Path.Combine(AppConfig.IsolatedRoot ?? Path.Combine(
                         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "StoryTimelineMk2_Data", "logs");
+                        "StoryTimelineMk2_Data"), "logs");
                     Directory.CreateDirectory(dir);
                     _logPath = Path.Combine(dir, "app.log");
                 }

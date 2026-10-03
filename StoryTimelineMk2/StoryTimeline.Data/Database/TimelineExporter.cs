@@ -64,10 +64,8 @@ namespace StoryTimelineMk2.Database
             {
                 itemWhere += @" AND (type_id >= 8
                                  OR id IN (SELECT birth_item_id FROM characters WHERE id = @cid)
-                                 OR id IN (SELECT death_item_id FROM characters WHERE id = @cid)";
-                itemWhere += TableExists(db, "item_character_appearances")
-                    ? " OR id IN (SELECT item_id FROM item_character_appearances WHERE character_id = @cid))"
-                    : ")";
+                                 OR id IN (SELECT death_item_id FROM characters WHERE id = @cid)
+                                 OR id IN (SELECT item_id FROM item_character_appearances WHERE character_id = @cid))";
             }
             var itemRows     = QueryRows(db, $"SELECT * FROM items WHERE {itemWhere}", new { id = timelineId, cid = characterId });
             var itemUuids    = itemRows.Select(r => Val(r, "id")).Where(x => x != null).Cast<string>().ToList();
@@ -92,22 +90,18 @@ namespace StoryTimelineMk2.Database
             var itemStoryRows   = new List<Dictionary<string, object?>>();
             if (itemUuids.Any())
             {
-                bool hasSr = TableExists(db, "item_story_refs");
-                if (hasSr)
-                {
-                    itemStoryRows = QueryRows(db, $"SELECT * FROM item_story_refs WHERE item_id IN ({UL(itemUuids)})");
-                    var storyUuids = itemStoryRows.Select(r => Val(r, "story_id")).Where(x => x != null).Cast<string>().Distinct().ToList();
-                    var directStory = itemRows.Select(r => Val(r, "story_id")).Where(x => x != null).Cast<string>();
-                    storyUuids = storyUuids.Union(directStory).ToList();
-                    if (storyUuids.Any())
-                        storyRows = QueryRows(db, $"SELECT * FROM stories WHERE id IN ({UL(storyUuids)})");
-                }
+                itemStoryRows = QueryRows(db, $"SELECT * FROM item_story_refs WHERE item_id IN ({UL(itemUuids)})");
+                var storyUuids = itemStoryRows.Select(r => Val(r, "story_id")).Where(x => x != null).Cast<string>().Distinct().ToList();
+                var directStory = itemRows.Select(r => Val(r, "story_id")).Where(x => x != null).Cast<string>();
+                storyUuids = storyUuids.Union(directStory).ToList();
+                if (storyUuids.Any())
+                    storyRows = QueryRows(db, $"SELECT * FROM stories WHERE id IN ({UL(storyUuids)})");
             }
 
             // BL-88: who each exported story is about, among the exported characters.
             var storyCharRows = new List<Dictionary<string, object?>>();
             var storyUuidsOut = storyRows.Select(r => Val(r, "id")).OfType<string>().ToList();
-            if (storyUuidsOut.Any() && charUuids.Any() && TableExists(db, "story_characters"))
+            if (storyUuidsOut.Any() && charUuids.Any())
                 storyCharRows = QueryRows(db, $"SELECT * FROM story_characters WHERE story_id IN ({UL(storyUuidsOut)}) AND character_id IN ({UL(charUuids)})");
 
             // Pictures
@@ -123,29 +117,25 @@ namespace StoryTimelineMk2.Database
 
             // item_character_appearances
             var icaRows  = new List<Dictionary<string, object?>>();
-            if (itemUuids.Any() && TableExists(db, "item_character_appearances"))
+            if (itemUuids.Any())
                 icaRows = QueryRows(db, $"SELECT * FROM item_character_appearances WHERE item_id IN ({UL(itemUuids)})");
 
             // item_characters (legacy junction)
             var icRows = new List<Dictionary<string, object?>>();
-            if (itemUuids.Any() && TableExists(db, "item_characters"))
+            if (itemUuids.Any())
                 icRows = QueryRows(db, $"SELECT * FROM item_characters WHERE item_id IN ({UL(itemUuids)})");
 
             // character_relationships
             var charRelRows = new List<Dictionary<string, object?>>();
-            if (charUuids.Any() && TableExists(db, "character_relationships"))
+            if (charUuids.Any())
                 charRelRows = QueryRows(db, $"SELECT * FROM character_relationships WHERE character_1_id IN ({UL(charUuids)}) OR character_2_id IN ({UL(charUuids)})");
 
             // Settings
             var settingsRow = QueryRows(db, "SELECT * FROM settings WHERE timeline_id = @id", new { id = timelineId }).FirstOrDefault();
 
             // Hidden ranges / filter rules
-            var hiddenRows  = TableExists(db, "timeline_hidden_ranges")
-                ? QueryRows(db, "SELECT * FROM timeline_hidden_ranges WHERE timeline_id = @id", new { id = timelineId })
-                : new();
-            var filterRows  = TableExists(db, "timeline_filter_rules")
-                ? QueryRows(db, "SELECT * FROM timeline_filter_rules WHERE timeline_id = @id", new { id = timelineId })
-                : new();
+            var hiddenRows  = QueryRows(db, "SELECT * FROM timeline_hidden_ranges WHERE timeline_id = @id", new { id = timelineId });
+            var filterRows  = QueryRows(db, "SELECT * FROM timeline_filter_rules WHERE timeline_id = @id", new { id = timelineId });
 
             // Calendar + LOD
             Dictionary<string, object?>? calRow = null;
@@ -329,11 +319,8 @@ namespace StoryTimelineMk2.Database
             BulkInsert(db, tx, "item_characters",             GetRows(root, "itemCharacters"),           "OR IGNORE");
             BulkInsert(db, tx, "item_story_refs",             GetRows(root, "itemStoryRefs"),            "OR IGNORE");
             BulkInsert(db, tx, "character_relationships",     GetRows(root, "characterRelationships"),   "OR IGNORE");
-
-            if (TableExistsTx(db, tx, "timeline_hidden_ranges"))
-                BulkInsert(db, tx, "timeline_hidden_ranges", GetRows(root, "hiddenRanges"), "OR IGNORE");
-            if (TableExistsTx(db, tx, "timeline_filter_rules"))
-                BulkInsert(db, tx, "timeline_filter_rules",  GetRows(root, "filterRules"),  "OR IGNORE");
+            BulkInsert(db, tx, "timeline_hidden_ranges",      GetRows(root, "hiddenRanges"),             "OR IGNORE");
+            BulkInsert(db, tx, "timeline_filter_rules",       GetRows(root, "filterRules"),              "OR IGNORE");
         }
 
         // ── ImportAsNew ──────────────────────────────────────────────────────────
@@ -511,23 +498,21 @@ namespace StoryTimelineMk2.Database
             }
 
             // Hidden ranges (no id — auto-increment)
-            if (TableExistsTx(db, tx, "timeline_hidden_ranges"))
-                foreach (var row in GetRows(root, "hiddenRanges"))
-                {
-                    var r = Strip(row, "id");
-                    r["timeline_id"] = newTlId;
-                    db.Execute($"INSERT OR IGNORE INTO timeline_hidden_ranges ({ColList(r)}) VALUES ({ParamList(r)})", ToDP(r), transaction: tx);
-                }
+            foreach (var row in GetRows(root, "hiddenRanges"))
+            {
+                var r = Strip(row, "id");
+                r["timeline_id"] = newTlId;
+                db.Execute($"INSERT OR IGNORE INTO timeline_hidden_ranges ({ColList(r)}) VALUES ({ParamList(r)})", ToDP(r), transaction: tx);
+            }
 
             // Filter rules (new UUID)
-            if (TableExistsTx(db, tx, "timeline_filter_rules"))
-                foreach (var row in GetRows(root, "filterRules"))
-                {
-                    var r = new Dictionary<string, object?>(row);
-                    r["id"]          = Guid.NewGuid().ToString();
-                    r["timeline_id"] = newTlId;
-                    BulkInsert(db, tx, "timeline_filter_rules", new() { r }, "OR IGNORE");
-                }
+            foreach (var row in GetRows(root, "filterRules"))
+            {
+                var r = new Dictionary<string, object?>(row);
+                r["id"]          = Guid.NewGuid().ToString();
+                r["timeline_id"] = newTlId;
+                BulkInsert(db, tx, "timeline_filter_rules", new() { r }, "OR IGNORE");
+            }
         }
 
         // ── Helpers ──────────────────────────────────────────────────────────────
@@ -537,13 +522,6 @@ namespace StoryTimelineMk2.Database
                  .Cast<IDictionary<string, object>>()
                  .Select(d => d.ToDictionary(kv => kv.Key, kv => (object?)kv.Value))
                  .ToList();
-
-        private static bool TableExists(SqliteConnection db, string name)
-            => db.QuerySingle<int>("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=@name", new { name }) > 0;
-
-        private static bool TableExistsTx(SqliteConnection db, SqliteTransaction tx, string name)
-            => db.QuerySingle<int>("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=@name",
-                new { name }, transaction: tx) > 0;
 
         private static string? Val(Dictionary<string, object?> row, string key)
             => row.TryGetValue(key, out var v) ? v?.ToString() : null;
@@ -603,7 +581,6 @@ namespace StoryTimelineMk2.Database
         {
             var valid = rows.Where(r => r is { Count: > 0 }).ToList();
             if (!valid.Any()) return;
-            var cols  = valid[0].Keys.ToList();
             string sql = $"INSERT {conflict} INTO {table} ({ColList(valid[0])}) VALUES ({ParamList(valid[0])})";
             foreach (var row in valid)
                 db.Execute(sql, ToDP(row), transaction: tx);

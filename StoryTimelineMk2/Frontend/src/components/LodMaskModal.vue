@@ -17,7 +17,7 @@ const props = withDefaults(defineProps<{
     closeOnApply?: boolean
     busy?: boolean
     error?: string
-}>(), { title: 'Visible At Zoom Levels', applyLabel: 'Apply', closeOnApply: true })
+}>(), { title: 'Visible at zoom levels', applyLabel: 'Apply', closeOnApply: true })
 const emit = defineEmits<{ (e: 'update:modelValue', v: number): void; (e: 'apply', v: number): void; (e: 'close'): void }>()
 
 const draft = ref(props.modelValue)
@@ -49,8 +49,8 @@ function apply() {
             <p v-if="error" class="lod-error">{{ error }}</p>
         </div>
         <template #footer>
-            <button class="btn btn-secondary" type="button" data-cancel :disabled="busy" @click="emit('close')">Cancel</button>
-            <button class="btn lod-apply" :class="danger ? 'btn-danger' : 'btn-primary'" type="button" data-primary :disabled="busy" @click="apply">
+            <button class="btn btn--ghost" type="button" data-cancel :disabled="busy" @click="emit('close')">Cancel</button>
+            <button class="btn lod-apply" :class="danger ? 'btn--danger' : 'btn--primary'" type="button" data-primary :disabled="busy" @click="apply">
                 {{ busy ? '…' : applyLabel }}
             </button>
         </template>
@@ -107,20 +107,5 @@ function apply() {
     margin: 10px 0 0;
     font-size: 0.8rem;
     color: #f87171;
-}
-
-.btn {
-    padding: 6px 16px;
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 0.9rem;
-    font-weight: 500;
-    transition: background 0.15s;
-    &:disabled { opacity: 0.55; cursor: not-allowed; }
-
-    &.btn-primary { background: var(--app-accent, #4a90d9); color: #fff; &:hover:not(:disabled) { background: var(--app-accent-hover, #3578c5); } }
-    &.btn-secondary { background: var(--app-surface-high, #334155); color: var(--app-text-muted, #cbd5e1); &:hover:not(:disabled) { background: color-mix(in srgb, var(--app-surface-high, #334155) 80%, var(--app-text, #fff)); } }
-    &.btn-danger { background: #7f1d1d; color: #fecaca; &:hover:not(:disabled) { background: #991b1b; } }
 }
 </style>

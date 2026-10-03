@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { injectBridgeMock } from './bridge-mock'
+import { jumpToYear, rulerIsDrawn, settledRuler } from '../ruler-probe'
 
 /**
  * Tests for the timeline canvas page (localhost:5173/timeline.html).
@@ -17,8 +18,8 @@ import { injectBridgeMock } from './bridge-mock'
  *     inside the Pane with id="timeline-main"
  *   - TimelineNotesPanel is inside Pane id="timeline-data-notes"
  *       - .tab-bar contains two .tab-btn elements: "Notes" and "Distance"
- *   - #timeline-nav-container holds the jump-to-year input (#jump-to-year-input)
- *   - #timeline-lod-container holds the LOD ± buttons (PhMinusCircle / PhPlusCircle)
+ *   - footer#timeline-status holds the year box (#jump-to-year-input) and
+ *     #timeline-lod-container: Zoom out / Zoom in buttons around .st-lod
  */
 
 test.describe('Timeline canvas page', () => {
@@ -79,18 +80,32 @@ test.describe('Timeline canvas page', () => {
     await expect(input).toHaveValue('1500')
   })
 
+  // Year 9999932800100000 at the years rung froze the window: past 2^53 the ruler's year-by-year
+  // walk could not advance. The view stops at the furthest year an item can be dated instead, and
+  // the box refuses anything beyond it with the browser's own message.
+  test('the view stops at the furthest year, and the box refuses one beyond it', async ({ page }) => {
+    await rulerIsDrawn(page)
+    await jumpToYear(page, 2147483647)
+    const atEdge = await settledRuler(page)
+    expect(atEdge.some(l => l.includes('2147483'))).toBe(true)
+
+    await jumpToYear(page, 9999932800100000)
+    await expect(page.locator('#jump-to-year-input:invalid')).toHaveCount(1)
+    expect(await settledRuler(page)).toEqual(atEdge)
+  })
+
   test('LOD zoom buttons (+ and -) are visible', async ({ page }) => {
     const lodContainer = page.locator('#timeline-lod-container')
     await expect(lodContainer).toBeVisible()
 
-    // The container has two clickable .button divs wrapping PhMinusCircle and PhPlusCircle
-    const buttons = lodContainer.locator('.button')
+    const buttons = lodContainer.locator('button')
     await expect(buttons).toHaveCount(2)
+    await expect(buttons.first()).toHaveAttribute('aria-label', 'Zoom out')
+    await expect(buttons.last()).toHaveAttribute('aria-label', 'Zoom in')
   })
 
-  test('LOD label text is visible', async ({ page }) => {
-    // The LOD level label shows "LoD level: <currentLodTitle>"
-    await expect(page.locator('#timeline-lod-container p')).toContainText('LoD level:')
+  test('LOD label names the current level', async ({ page }) => {
+    await expect(page.locator('#timeline-lod-container .st-lod')).not.toBeEmpty()
   })
 })
 
@@ -99,9 +114,7 @@ test.describe('Timeline canvas page — missing id', () => {
     await injectBridgeMock(page)
     await page.goto('/timeline.html')
 
-    // No ?id in URL → waitingForId = true → spinner + loading h2
-    await expect(
-      page.locator('h2').filter({ hasText: 'Loading Timeline Data' }),
-    ).toBeVisible({ timeout: 5000 })
+    // No ?id in URL → waitingForId = true → the loading status
+    await expect(page.locator('#status-container')).toContainText('Loading timeline', { timeout: 5000 })
   })
 })

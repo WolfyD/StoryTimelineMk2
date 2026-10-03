@@ -10,8 +10,8 @@ namespace StoryTimelineMk2
         [JsonPropertyName("tbBgTo")]          public string TbBgTo          { get; set; } = "#0a1424";
         [JsonPropertyName("tbBorderColor")]   public string TbBorderColor   { get; set; } = "rgba(79, 70, 229, 0.18)";
         [JsonPropertyName("tbText")]          public string TbText          { get; set; } = "#8ea5c0";
-        [JsonPropertyName("tbSub")]           public string TbSub           { get; set; } = "#3d5166";
-        [JsonPropertyName("tbBtnColor")]      public string TbBtnColor      { get; set; } = "#3d5166";
+        [JsonPropertyName("tbSub")]           public string TbSub           { get; set; } = "#71849e";
+        [JsonPropertyName("tbBtnColor")]      public string TbBtnColor      { get; set; } = "#71849e";
         [JsonPropertyName("tbBtnHoverColor")] public string TbBtnHoverColor { get; set; } = "#8ca5bc";
         [JsonPropertyName("tbBtnHoverBg")]    public string TbBtnHoverBg    { get; set; } = "rgba(255, 255, 255, 0.07)";
         [JsonPropertyName("tbOrb1")]          public string TbOrb1          { get; set; } = "#4338ca";
@@ -25,7 +25,7 @@ namespace StoryTimelineMk2
         [JsonPropertyName("appBorder")]        public string AppBorder        { get; set; } = "#2d3a56";
         [JsonPropertyName("appText")]          public string AppText          { get; set; } = "#e2e8f0";
         [JsonPropertyName("appTextMuted")]     public string AppTextMuted     { get; set; } = "#94a3b8";
-        [JsonPropertyName("appTextDim")]       public string AppTextDim       { get; set; } = "#4a6080";
+        [JsonPropertyName("appTextDim")]       public string AppTextDim       { get; set; } = "#8090a8";
         [JsonPropertyName("appAccent")]          public string AppAccent          { get; set; } = "#6366f1";
         [JsonPropertyName("appAccentHover")]     public string AppAccentHover     { get; set; } = "#818cf8";
         [JsonPropertyName("appSaveAccent")]      public string AppSaveAccent      { get; set; } = "#446b40";
@@ -42,12 +42,46 @@ namespace StoryTimelineMk2
         [JsonPropertyName("appRadiusSm")] public string AppRadiusSm { get; set; } = "4px";
         [JsonPropertyName("appRadiusLg")] public string AppRadiusLg { get; set; } = "12px";
 
+        // ── Pairing ──────────────────────────────────────────────────────────
+        /// <summary>
+        /// The layout preset a timeline follows while it is not locked to one of its own (D-47).
+        /// Null, or an id whose row is gone, falls back to Dark or Light by <see cref="IsDark"/>.
+        /// </summary>
+        [JsonPropertyName("layoutPresetId")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? LayoutPresetId { get; set; }
+
+        // ── Fonts (D-52) ─────────────────────────────────────────────────────
+        // Two CSS font stacks: the whole UI's and the title bar's. Absent means the stylesheet's own.
+        [JsonPropertyName("appFont")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? AppFont { get; set; }
+
+        [JsonPropertyName("tbFont")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? TbFont { get; set; }
+
         public bool IsDark()
         {
             var bg = AppBg.TrimStart('#');
             if (bg.Length >= 2 && int.TryParse(bg[..2], System.Globalization.NumberStyles.HexNumber, null, out int r))
                 return r < 128;
             return true;
+        }
+
+        /// <summary>
+        /// The first presets' hint text and title-bar buttons read at 2.3–2.8 : 1 against their own
+        /// background, so the help the app offered was the hardest text on screen to read. A saved
+        /// theme that still carries one of those exact values gets the readable one; a colour the
+        /// user picked is left alone.
+        /// </summary>
+        public void RetireUnreadableGreys()
+        {
+            static string Swap(string c, string old, string now) =>
+                string.Equals(c, old, StringComparison.OrdinalIgnoreCase) ? now : c;
+            TbSub      = Swap(TbSub,      "#3d5166", "#71849e");
+            TbBtnColor = Swap(Swap(TbBtnColor, "#3d5166", "#71849e"), "#9585c4", "#7565ad");
+            AppTextDim = Swap(Swap(AppTextDim, "#4a6080", "#8090a8"), "#8b7ab8", "#6b5c9c");
         }
 
         public static ChromeTheme DarkDefault() => new ChromeTheme();
@@ -59,7 +93,7 @@ namespace StoryTimelineMk2
             TbBorderColor   = "rgba(120, 100, 190, 0.22)",
             TbText          = "#2d2060",
             TbSub           = "#7a6aac",
-            TbBtnColor      = "#9585c4",
+            TbBtnColor      = "#7565ad",
             TbBtnHoverColor = "#2d2060",
             TbBtnHoverBg    = "rgba(99, 102, 241, 0.1)",
             TbOrb1          = "#4338ca",
@@ -71,7 +105,7 @@ namespace StoryTimelineMk2
             AppBorder       = "#c8baec",
             AppText         = "#1e1640",
             AppTextMuted    = "#5b4d8a",
-            AppTextDim      = "#8b7ab8",
+            AppTextDim      = "#6b5c9c",
             AppAccent       = "#6366f1",
             AppAccentHover  = "#4f46e5",
             AppSaveAccent      = "#3a7a36",
@@ -88,6 +122,14 @@ namespace StoryTimelineMk2
         };
     }
 
+    /// <summary>A theme the user made and named; its values are a whole <see cref="ChromeTheme"/>.</summary>
+    public sealed class SavedAppTheme
+    {
+        [JsonPropertyName("id")]    public string Id { get; set; } = "";
+        [JsonPropertyName("name")]  public string Name { get; set; } = "";
+        [JsonPropertyName("theme")] public ChromeTheme Theme { get; set; } = new();
+    }
+
     public class AppConfig
     {
         /// <summary>
@@ -96,7 +138,15 @@ namespace StoryTimelineMk2
         /// </summary>
         public static Action<string, Exception>? OnLoadError;
 
-        private static readonly string _configDir = Path.Combine(
+        /// <summary>
+        /// A data root set by environment: the E2E launcher, the video rig, a sandbox. It keeps its
+        /// settings and its log with it. A config.json shared with the real app let an isolated run
+        /// write its defaults over the user's settings — the update check alone saves on startup.
+        /// </summary>
+        public static readonly string? IsolatedRoot =
+            Environment.GetEnvironmentVariable("STORYTIMELINE_DATA_ROOT") is { Length: > 0 } root ? root : null;
+
+        private static readonly string _configDir = IsolatedRoot ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "StoryTimelineMk2");
 
@@ -104,7 +154,6 @@ namespace StoryTimelineMk2
 
         private static AppConfig? _instance;
         private static readonly object _lock = new();
-        private static bool _dataRootFromEnv = false;
 
         [JsonPropertyName("dataRoot")]
         public string DataRoot { get; set; } = DefaultDataRoot;
@@ -146,6 +195,18 @@ namespace StoryTimelineMk2
         [JsonPropertyName("mapCastBounds")]
         public int[]? MapCastBounds { get; set; } = null;
 
+        /// <summary>The themes the user made and named (D-49). The built-ins live in the frontend.</summary>
+        [JsonPropertyName("themes")]
+        public List<SavedAppTheme> Themes { get; set; } = new();
+
+        /// <summary>
+        /// Which theme <see cref="ChromeTheme"/> was saved from: a built-in's id or one of
+        /// <see cref="Themes"/>. Null when nothing is known, as in a config from before D-49.
+        /// </summary>
+        [JsonPropertyName("activeThemeId")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ActiveThemeId { get; set; }
+
         public static string DefaultDataRoot => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "StoryTimelineMk2_Data");
@@ -163,22 +224,14 @@ namespace StoryTimelineMk2
 
         private static AppConfig Load()
         {
-            // Env var always wins — lets the test launcher point at an isolated DB
-            // without touching the user's real config.json.
-            string? envRoot = Environment.GetEnvironmentVariable("STORYTIMELINE_DATA_ROOT");
-            if (!string.IsNullOrEmpty(envRoot))
-            {
-                _dataRootFromEnv = true;
-                return new AppConfig { DataRoot = envRoot };
-            }
-
+            var cfg = new AppConfig();
             try
             {
                 if (File.Exists(_configPath))
                 {
-                    var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(_configPath));
-                    if (cfg != null && !string.IsNullOrWhiteSpace(cfg.DataRoot))
-                        return cfg;
+                    var read = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(_configPath));
+                    if (read != null && !string.IsNullOrWhiteSpace(read.DataRoot))
+                        cfg = read;
                 }
             }
             catch (Exception ex)
@@ -192,27 +245,17 @@ namespace StoryTimelineMk2
                     $"If your timelines appear to be missing, your data is still at its previous " +
                     $"location; fix or delete this file and restart:\n{_configPath}\n\nError: {ex.Message}", ex);
             }
-            return new AppConfig();
+            // An isolated root wins over whatever its own config.json says.
+            if (IsolatedRoot != null) cfg.DataRoot = IsolatedRoot;
+            cfg.ChromeTheme.RetireUnreadableGreys();
+            return cfg;
         }
 
         public void Save()
         {
-            // Never persist a DataRoot that came from the env var — it would corrupt
-            // the user's real config.json and point the app at the test folder after
-            // the E2E session ends.
-            string savedDataRoot = DataRoot;
-            if (_dataRootFromEnv)
-                DataRoot = DefaultDataRoot;
-            try
-            {
-                Directory.CreateDirectory(_configDir);
-                File.WriteAllText(_configPath, JsonSerializer.Serialize(this,
-                    new JsonSerializerOptions { WriteIndented = true }));
-            }
-            finally
-            {
-                DataRoot = savedDataRoot;
-            }
+            Directory.CreateDirectory(_configDir);
+            File.WriteAllText(_configPath, JsonSerializer.Serialize(this,
+                new JsonSerializerOptions { WriteIndented = true }));
         }
 
         public string GetDbPath() => Path.Combine(DataRoot, "timeline.sqlite");

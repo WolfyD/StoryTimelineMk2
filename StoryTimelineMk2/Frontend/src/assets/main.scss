@@ -1,13 +1,32 @@
 @import 'remixicon/fonts/remixicon.css';
 
 :root {
+    // Dark until the theme says otherwise (applyAppTheme sets the real one): native controls,
+    // scrollbars and pickers follow this, so it is what keeps white boxes out of a dark window.
+    color-scheme: dark;
+    // Checkboxes, radios, sliders and progress bars take the theme's accent.
+    accent-color: var(--app-accent);
+
+    // ── Type ────────────────────────────────────────────────────────────────
+    // Sans for the app, serif for the writer's own words where they are shown large
+    // (project names, the timeline's title). One size scale for both.
+    --font-ui:    system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-story: 'Gelasio', Georgia, 'Times New Roman', serif;
+    // The title bar's own; an app theme may set it (Parchment's Georgia), else it follows the UI font.
+    --tb-font:    var(--font-ui);
+    --fs-xs: 11px;   // key hints, badges
+    --fs-sm: 12px;   // secondary text, hints
+    --fs-md: 13px;   // lists, fields, buttons
+    --fs-lg: 15px;   // dialog titles, section heads
+    --fs-xl: 20px;   // page titles
+
     // ── Title bar ───────────────────────────────────────────────────────────
     --tb-bg-from:        #060c19;
     --tb-bg-to:          #0a1424;
     --tb-border-color:   rgba(79, 70, 229, 0.18);
     --tb-text:           #8ea5c0;
-    --tb-sub:            #3d5166;
-    --tb-btn-color:      #3d5166;
+    --tb-sub:            #71849e;
+    --tb-btn-color:      #71849e;
     --tb-btn-hover-color:#8ca5bc;
     --tb-btn-hover-bg:   rgba(255, 255, 255, 0.07);
     --tb-orb-1:          #4338ca;
@@ -21,16 +40,22 @@
     --app-border:         #2d3a56;
     --app-text:           #e2e8f0;
     --app-text-muted:     #94a3b8;
-    --app-text-dim:       #4a6080;
+    --app-text-dim:       #8090a8;
     --app-accent:         #6366f1;
     --app-accent-hover:   #818cf8;
     --app-save-accent:    #446b40;
     --app-save-accent-hover: #52804c;
     --app-danger:         #ef4444;
     --app-danger-hover:   #f87171;
+    --app-tool-active-color:  #86efac;   // a toggle that is on, a window that is open
+    --app-tool-active-border: #4ade80;
     --app-radius:         8px;
     --app-radius-sm:      4px;
     --app-radius-lg:      12px;
+
+    // Derived from the theme rather than added to it, so a custom theme gets them for free.
+    --app-field-bg: var(--app-surface);
+    --app-hover-bg: color-mix(in srgb, var(--app-text) 8%, transparent);
 
     // ── Stacking order (BL-18) ──────────────────────────────────────────────
     // The app-wide ladder, named, so a new overlay picks a rung instead of bidding
@@ -52,9 +77,132 @@ html, body, #app {
 	width: 100%;
 	height: 100%;
 	overflow: hidden;
-	font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+	font-family: var(--font-ui);
 	background-color: var(--app-bg);
 	color: var(--app-text);
+}
+
+// While App Theme is open it sets this class, and every theme change fades the page instead of
+// cutting (migraine rule, D-50). Off the class, the first paint stays instant.
+html.theme-fade, html.theme-fade body, html.theme-fade #app, html.theme-fade #app > * {
+	transition: background-color 250ms ease, color 250ms ease;
+}
+
+// Form controls start from the theme instead of the browser's white defaults. `:where` keeps this at
+// zero specificity, so any component that styles its own fields still wins.
+:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), select, textarea) {
+	font: inherit;
+	color: var(--app-text);
+	background-color: var(--app-field-bg);
+	border: 1px solid var(--app-border);
+	border-radius: var(--app-radius-sm);
+	padding: 3px 6px;
+}
+:where(input, textarea)::placeholder { color: var(--app-text-dim); }
+:where(button) { font: inherit; }
+:where(button, input, select, textarea, summary):focus-visible {
+	outline: 2px solid var(--app-accent);
+	outline-offset: 1px;
+}
+
+// ── Buttons ─────────────────────────────────────────────────────────────────
+// One look for every dialog, toolbar and form: `.btn`, plus at most one variant.
+//   --primary  the action the dialog exists for (Save, Create, Import). The theme's "Save accent".
+//   --ghost    quiet; toolbars, Cancel next to a primary
+//   --danger   destroys something
+//   --icon     square, for a lone icon (keep a data-tip on it)
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 30px;
+	padding: 0 12px;
+	font: inherit;
+	font-size: var(--fs-md);
+	font-weight: 500;
+	line-height: 1;
+	white-space: nowrap;
+	color: var(--app-text);
+	background: var(--app-surface-high);
+	border: 1px solid var(--app-border);
+	border-radius: 6px;
+	cursor: pointer;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+
+	&:hover:not(:disabled) { background: color-mix(in srgb, var(--app-surface-high) 82%, var(--app-text)); }
+	&:disabled { opacity: 0.45; cursor: default; }
+
+	&--primary {
+		color: #fff;
+		background: var(--app-save-accent);
+		border-color: var(--app-save-accent);
+		&:hover:not(:disabled) { background: var(--app-save-accent-hover); border-color: var(--app-save-accent-hover); }
+	}
+	&--ghost {
+		color: var(--app-text-muted);
+		background: transparent;
+		border-color: transparent;
+		&:hover:not(:disabled) { color: var(--app-text); background: var(--app-hover-bg); }
+	}
+	&--danger {
+		color: var(--app-danger);
+		background: transparent;
+		border-color: color-mix(in srgb, var(--app-danger) 45%, transparent);
+		&:hover:not(:disabled) { color: #fff; background: var(--app-danger); border-color: var(--app-danger); }
+	}
+	&--icon { width: 30px; padding: 0; }
+	&--sm { height: 26px; padding: 0 10px; font-size: var(--fs-sm); }
+	&--sm.btn--icon { width: 26px; padding: 0; }
+}
+
+// A key hint inside a button or menu row: "Save  Ctrl+S".
+.kbd {
+	font-size: var(--fs-xs);
+	font-weight: 400;
+	color: var(--app-text-dim);
+	letter-spacing: 0.02em;
+}
+
+// ── Menus ───────────────────────────────────────────────────────────────────
+// A dropdown teleported to the body (useMenu places it). Each row: an icon or tick, the label, a key hint.
+.popmenu {
+	position: fixed;
+	z-index: var(--z-menu);
+	min-width: 220px;
+	padding: 4px;
+	background: var(--app-surface-raised);
+	border: 1px solid var(--app-border);
+	border-radius: var(--app-radius);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.popmenu-item {
+	display: grid;
+	grid-template-columns: 16px 1fr auto;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	height: 30px;
+	padding: 0 10px 0 8px;
+	font: inherit;
+	font-size: var(--fs-md);
+	text-align: left;
+	white-space: nowrap;
+	color: var(--app-text);
+	background: none;
+	border: 0;
+	border-radius: var(--app-radius-sm);
+	cursor: pointer;
+
+	&:hover, &:focus-visible { outline: none; background: var(--app-hover-bg); }
+	> svg { color: var(--app-text-muted); }
+	&[aria-checked='true'] > svg { color: var(--app-tool-active-color); }
+	&--danger, &--danger > svg { color: var(--app-danger-hover); }
+}
+.popmenu-sep {
+	height: 1px;
+	margin: 4px 8px;
+	background: var(--app-border);
 }
 
 // Controls are clicked and grabbed, never read off: a quick double-click or a drag that starts on one
@@ -67,21 +215,24 @@ button, summary, label, select, [role='button'], [role='tab'], [role='slider'] {
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--app-border, #2d3a56); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--app-text-dim, #4a6080); }
+::-webkit-scrollbar-thumb:hover { background: var(--app-text-dim); }
 
+// A divider you can grab: a hairline at rest, the accent under the pointer.
 .splitpanes__splitter {
-	background: transparent;
 	position: relative;
-	background: #fefefe33;
+	background: var(--app-border);
+	transition: background-color 0.12s ease;
+
+	&:hover { background: var(--app-accent); }
 }
 
 .splitpanes--horizontal > .splitpanes__splitter {
-	height: 8px;
+	height: 5px;
 	cursor: row-resize;
 }
 
 .splitpanes--vertical > .splitpanes__splitter {
-	width: 8px;
+	width: 5px;
 	cursor: col-resize;
 }
 
@@ -99,26 +250,6 @@ button, summary, label, select, [role='button'], [role='tab'], [role='slider'] {
 	&:hover,
 	&:active {
 		background: var(--app-accent, #6366f1);
-	}
-}
-
-.button {
-	position: inherit;
-	display: block;
-	border-radius: 8px;
-	padding: 0 8px;
-
-	transition-duration: .3s;
-
-	cursor: pointer;
-
-	&.default {
-		background: #fefefe22;
-	}
-
-	&:hover {
-		background: rgba(128, 128, 128, 0.2);
-		transition-duration: .3s;
 	}
 }
 

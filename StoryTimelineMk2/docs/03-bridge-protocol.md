@@ -6,8 +6,9 @@ message channel. There is no HTTP server and no RPC library — just three small
 | Side | File | Role |
 |------|------|------|
 | Frontend | `Frontend/src/bridge/api.ts` | `BackendAPI` object: `send()` (fire-and-forget), `request()` (request-response), plus one typed wrapper method per action. Also installs the single global `message` listener. |
-| Backend | `Bridge/BridgeMessage.cs` | DTO for incoming messages: `action` (string), `payload` (`JsonElement`), `messageId` (`int?`). |
-| Backend | `Bridge/MessageRouter.cs` | Subscribes to `CoreWebView2.WebMessageReceived`, deserializes into `BridgeMessage`, dispatches on the `action` string in `RouteMessage()`, and answers via `ReplyToVue()` / `SendToVue()`. |
+| Backend | `StoryTimeline.Data/Bridge/BridgeMessage.cs` | DTO for incoming messages: `action` (string), `payload` (`JsonElement`; a missing or `null` payload arrives as `{}`), `messageId` (`int?`). |
+| Backend | `StoryTimeline.Data/Bridge/BridgeDispatcher.cs` | Shared by both hosts. Parses each message, runs it on the one process-wide pump (one message at a time, in arrival order), hands it to `DataActions.TryHandle` and otherwise to the host's fallback, and answers every failure: an error reply when the message carried a `messageId`, the host's `ShowError` otherwise. |
+| Backend | `Bridge/MessageRouter.cs` | Subscribes to `CoreWebView2.WebMessageReceived` and feeds the dispatcher. Its `RouteMessage()` is the desktop fallback — the actions that need a window, a file dialog or the shell — and it answers via `ReplyToVue()` / `SendToVue()`. `StoryTimeline.Server/BridgeSession.cs` is the same over a WebSocket, with "not available in the browser build" as its fallback. |
 
 Each WinForms window (`f_Main`, `f_Timeline`, `f_AddEditItem`, `f_Calendar`) hosts its own
 WebView2 and constructs its own `MessageRouter`, so every window is an independent bridge
@@ -114,9 +115,8 @@ lowercase while serialized domain models keep their C# PascalCase names.
 
 | Action | Dir | Frontend method | Payload | Backend handler | Response | Notes |
 |--------|-----|-----------------|---------|-----------------|----------|-------|
-| `GetAllTimelines` | req | `GetAllTimelines()` (also called by `ImportDatabase()`) | `{ args: [] }` (payload ignored) | `HandleGetAllTimelines` | `{ status: "ok", data: TimelineInfo[] }` | |
-| `ImportDB` | req | `ImportDatabase()` | `{ args: [] }` (ignored) | `HandleImportDB` | `{ status: "ok" }` | Runs `DatabaseImporter.HandleDBImport()` (native file dialog). Always replies `ok`. Frontend then re-fetches `GetAllTimelines`. |
-| `CreateProject` | req | `CreateNewProject(title, author?, calendarId?)` | `{ title, author, calendarId }` | `HandleCreateProject` | `number` — new timeline id, or `-1` if title empty | Response is a bare number, not an object. |
+| `GetAllTimelines` | req | `GetAllTimelines()` | `{ args: [] }` (payload ignored) | `HandleGetAllTimelines` | `{ status: "ok", data: TimelineInfo[] }` | |
+| `CreateProject` | req | `CreateNewProject(title, author?, calendarId?)` | `{ title, author, calendarId }` | `HandleCreateProject` | `number` — new timeline id, or `-1` if the title is empty or already taken | Response is a bare number, not an object; the page shows `-1` as "that name is taken". Check and insert are one transaction. |
 | `OpenTimeline` | f&f | `OpenTimeline(id)` / `send('OpenTimeline', { id, readOnly: true })` | `{ id, readOnly? }` | `HandleOpenTimeline` | none | Opens `f_Timeline` window, hides `f_Main`. `readOnly: true` (BL-66, from `ReferenceTimelineModal`) opens a second, read-only timeline window next to the active one — the page gets `&readOnly=1` or `readOnly` in the `SetTimelineId` push. |
 | `GetTimelineData` | req | `LoadTimelineData(id)` | `{ id }` | `HandleGetTimelineData` | `FullTimelineProject` (`Project`, `Items`, `Notes`, `HiddenRanges`, `ItemTags`, `ItemCharacters`, `Characters`, `ItemStoryRefs`, `ItemsWithPictures`) or `null` if `id` isn't an int | The big "load everything" call for the timeline canvas. |
 | `GetTimelineItems` | req | — (no frontend caller) | `{ timelineId }` | `HandleGetTimelineItems` | `TimelineItem[]` | Routed and handled, but unused by current frontend code. |
@@ -179,7 +179,6 @@ A handler that throws replies with an error, which rejects the promise (`api.ts`
 | `GetCalendarList` | req | `GetCalendarList()` | `{}` | `HandleGetCalendarList` | `{ Id, Name, UsageCount }[]` | `UsageCount` = timelines using the calendar. |
 | `GetCalendarById` | req | `GetCalendarById(id)` | `{ id }` | `HandleGetCalendarById` | `Calendar` | An unknown id throws; the router's safety net logs `Bridge/GetCalendarById` with the stack and the promise rejects. |
 | `SaveCalendar` | req | `SaveCalendar(calendar)` | the **calendar object itself** (not wrapped) — deserialized into `CalendarItem` | `HandleSaveCalendar` | `{ status: "ok" }` \| `{ status: "error", message }` | Saves calendar + its LOD profile (`SaveCalendarWithLod`). |
-| `CreateCalendar` | req | `CreateCalendar(cloneFrom = 'cal_default_gregorian')` | `{ cloneFrom }` | `HandleCreateCalendar` | `{ status: "ok", calendarId }` \| `{ status: "error", message }` | Clones the source calendar *and* its LOD profile with new GUIDs; name is `"New Calendar"`. |
 | `DeleteCalendar` | req | `DeleteCalendar(id)` | `{ id }` | `HandleDeleteCalendar` | `{ status: "ok", reassigned }` \| `{ status: "error", message }` | Timelines that used it switch to the default Gregorian calendar (`reassigned` = how many); the default calendar itself cannot be deleted. Only offered from `CalendarManagerModal`. |
 | `ExportCalendar` | req | `ExportCalendar({ id } \| { calendar })` | `{ id }` (stored calendar) or `{ calendar }` (a `SaveCalendar`-shaped object — the editor's unsaved state) | `HandleExportCalendar` | `{ status: "ok", path }` \| `{ status: "cancelled" }` \| `{ status: "error", message }` | Native `SaveFileDialog`; writes `CalendarExporter.ToJson` (calendar names + `yearDefinition` object + `lodProfile { name, profile[] }`, nested JSON inlined). |
 | `ImportCalendar` | req | `ImportCalendar()` | `{}` | `HandleImportCalendar` | `{ status: "ok", calendarId, name, nameCollision }` \| `{ status: "cancelled" }` \| `{ status: "error", message }` | Native `OpenFileDialog`; `CalendarExporter.Import` validates the file (format tag, name, year definition, LOD profile with a YEARS level) and saves a **new** calendar + LOD profile (new ids, name kept). `nameCollision` = another calendar already had that name (case-insensitive). |
@@ -235,7 +234,6 @@ Both throw on failure; the router's safety net logs it and replies with the erro
 
 | Action | Dir | Frontend method | Payload | Backend handler | Response | Notes |
 |--------|-----|-----------------|---------|-----------------|----------|-------|
-| `GetHiddenRanges` | req | `GetHiddenRanges(timelineId)` | `{ timelineId }` | `HandleGetHiddenRanges` | `HiddenRange[]` | |
 | `SaveHiddenRange` | req | `SaveHiddenRange(timelineId, startYear, endYear, label = null, id = 0)` | `{ timelineId, startYear, endYear, label, id }` | `HandleSaveHiddenRange` | `{ status: "ok", range: HiddenRange }` | `id = 0` inserts; nonzero updates. Reply includes the saved id. Broadcasts `HiddenRangesChanged` (§3). |
 | `DeleteHiddenRange` | req | `DeleteHiddenRange(id)` | `{ id }` (int) | `HandleDeleteHiddenRange` | `{ status: "ok" }` | Broadcasts `HiddenRangesChanged`. The Archive's MISC → Hidden ranges restores with it. |
 
@@ -258,6 +256,10 @@ Both throw on failure, as does `ShiftTimelineItems`; the router's safety net log
 | `GetAllPictures` | req | `GetAllPictures()` | `{}` | `HandleGetAllPictures` | `MediaItem[]` | |
 | `LinkImageToItem` | req | `LinkImageToItem(pictureId, itemId)` | `{ pictureId, itemId }` | `HandleLinkImageToItem` | `{ status: "ok" }` \| `{ status: "error", message }` | Links an existing picture. |
 | `RemoveImageFromItem` | req | `RemoveImageFromItem(pictureId, itemId)` | `{ pictureId, itemId }` | `HandleRemoveImageFromItem` | `{ status: "ok" }` \| `{ status: "error", message }` | Unlinks and prunes the media row if orphaned (`UnlinkAndPruneImage`). |
+| `SetCharacterPortrait` | req | `SetCharacterPortrait(characterId)` | `{ characterId }` | `MessageRouter.HandleSetCharacterPortrait` (desktop) / `browserHost.ts` (browser) | `{ status: "ok", Picture: MediaItem }` \| `{ status: "cancelled" }` | Desktop opens the native dialog; the browser host picks and uploads the file, then sends `SetCharacterPortraitFromPath`. Both end in `DataActions.ImportPortrait`, which also deletes the portrait it replaced. |
+| `SetCharacterPortraitFromPath` | req | — (browser host only) | `{ characterId, path }` | `HandleSetCharacterPortraitFromPath` | `{ status: "ok", Picture: MediaItem }` | The upload half of `SetCharacterPortrait`; `path` is the uploaded copy on the server. |
+| `SetMapPicture` | req | `SetMapPicture(mapId)` | `{ mapId }` | `MessageRouter.HandleSetMapPicture` (desktop) / `browserHost.ts` (browser) | `{ status: "ok", Map: MapItem }` \| `{ status: "cancelled" }` | Same pairing as the portrait: dialog on the desktop, pick-and-upload in the browser, both ending in `DataActions.ImportMapPicture`. The map comes back with its views built. |
+| `SetMapPictureFromPath` | req | — (browser host only) | `{ mapId, path }` | `HandleSetMapPictureFromPath` | `{ status: "ok", Map: MapItem }` | The upload half of `SetMapPicture`. Looks the map up before importing, so a bad id leaves no orphan picture. |
 
 ### 4.10 App config / data folder
 
@@ -266,7 +268,7 @@ Both throw on failure, as does `ShiftTimelineItems`; the router's safety net log
 | `GetAppConfig` | req | `GetAppConfig()` | `{}` | `HandleGetAppConfig` | `{ DataRoot, DbPath, MediaFolder }` (PascalCase) | |
 | `BrowseDataFolder` | req | `BrowseDataFolder()` | `{}` | `HandleBrowseDataFolder` | `{ path: string \| null }` | Native `FolderBrowserDialog`; `path: null` on cancel. |
 | `SetDataRoot` | req | `SetDataRoot(path)` | `{ path }` | `HandleSetDataRoot` | `{ status: "ok", path }` \| `{ status: "error", message }` | Points config at the folder and re-runs `DbInitializer.Initialize()` — does **not** copy data. |
-| `MoveDataFolder` | req | `MoveDataFolder(path)` | `{ path }` | `HandleMoveDataFolder` | `{ status: "ok", path }` \| `{ status: "error", message }` | Copies `timeline.sqlite` + `Media/` to the new folder first, then switches. |
+| `MoveDataFolder` | req | `MoveDataFolder(path, overwrite?)` | `{ path, overwrite? }` | `HandleMoveDataFolder` | `{ status: "ok", path }` \| `{ status: "exists" }` \| `{ status: "error", message }` | Copies `timeline.sqlite` + `Media/` to the new folder first, then switches. Refuses a folder that is the current data root or inside it. A folder that already holds a `timeline.sqlite` answers `exists` and copies nothing; the settings window asks, and sends the request again with `overwrite: true` on a yes, which replaces that database (and its `-wal`/`-shm`) and merges `Media/` over what is there. |
 | `OpenDataFolder` | f&f | `OpenDataFolder()` | `{}` | `HandleOpenDataFolder` | none | Launches Explorer at `DataRoot`. |
 | `CreateBackup` | req | `CreateBackup(includeMedia)` | `{ includeMedia }` | `HandleCreateBackup` | `{ status: "ok", path }` \| `{ status: "cancelled" }` \| `{ status: "error", message }` | Native folder picker → copies DB (+ optionally media) into `StoryTimeline_Backup_<timestamp>/`, then opens Explorer there. |
 
@@ -279,18 +281,20 @@ Both throw on failure, as does `ShiftTimelineItems`; the router's safety net log
 
 ## 5. Known Protocol Quirks
 
-- **`request()` never rejects and never times out.** The promise only resolves when a reply
-  with a matching `messageId` arrives. If a handler throws before replying (several handlers
-  have no try/catch — e.g. `DeleteTimeline`, `SaveTimelineInfo`, `DeleteItem`,
-  `SearchTags`, `GetBookChapters`, `ExportTimeline`, `AddImageToItem`'s pre-dialog code),
-  the exception is caught by `OnWebMessageReceived`'s outer try, shown to the user as a
-  misleading `"Failed to parse message from Vue: ..."` MessageBox, no reply is sent, and the
-  awaiting promise + its `pendingRequests` entry leak forever.
+- **Every request is answered.** Handlers do not catch; a throw is caught once, in
+  `BridgeDispatcher`, logged with its stack as `Bridge/<action>` and replied as
+  `{ status: "error", message, detail }`. The page rejects the promise and shows `message` in
+  the dialog that asked (`api.ts` falls back to the action name it remembered when a reply has
+  none). A message the dispatcher cannot read at all is answered the same way when its
+  `messageId` is still legible, and otherwise handed to the host's `ShowError` — a "Backend
+  error" box on the desktop, the console in the browser build. A fire-and-forget failure has no
+  reply to carry it, so it goes to `ShowError` too. As a last resort `request()` rejects after
+  30 s.
 - **Bridge-offline fallback resolves `null`.** Outside WebView2 (plain browser / tests),
   every `request()` resolves `null as T` immediately — callers get `null` where the type says
   otherwise.
-- **Unknown actions are silently dropped** on both sides. Backend: the `default` branch just
-  `Console.WriteLine`s and sends no reply (a `request()` for a typo'd action hangs forever).
+- **Unknown actions get an error reply.** The desktop's `RouteMessage()` `default` replies
+  `Unknown action: X`; the server replies `'X' is not available in the browser build yet.`
   Frontend: an unrecognized push action is only `console.log`ged; a message with neither a
   pending `messageId` nor an `action` is ignored entirely.
 - **Payload casing is asymmetric.**
@@ -309,10 +313,10 @@ Both throw on failure, as does `ShiftTimelineItems`; the router's safety net log
 - **`GetTimelineStories` ignores its `timelineId`** and returns all stories globally.
 - **`messageId` counters are per-window.** Each WebView2 page has its own counter starting at
   1; correlation only works because each window pairs with its own `MessageRouter`.
-- **Native dialogs block the reply.** `ImportDB`, `ExportTimeline`, `AddImageToItem`,
-  `BrowseDataFolder`, `CreateBackup` open modal Win32 dialogs inside the message handler, so
-  the awaiting promise stays pending until the user closes the dialog.
-- **Vestigial `{ args: [] }` payloads.** `ImportDB` and `GetAllTimelines` send
-  `{ args: [] }`; the backend never reads it.
+- **Native dialogs block the reply.** `ExportTimeline`, `AddImageToItem`, `BrowseDataFolder`,
+  `CreateBackup` open modal Win32 dialogs inside the message handler, so the awaiting promise
+  stays pending until the user closes the dialog.
+- **Vestigial `{ args: [] }` payload.** `GetAllTimelines` sends `{ args: [] }`; the backend
+  never reads it.
 - **`GetTimelineItems` is dead on the frontend** — routed and handled in C#, but no current
   frontend code sends it.

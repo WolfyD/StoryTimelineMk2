@@ -1,7 +1,7 @@
 // What every modal in the app needs and kept re-implementing: a backdrop that closes on a click
 // but not on a drag, Esc to leave, Enter to confirm, and staying out of the way of the modal on
 // top of it. One place, so a new modal cannot forget half of it.
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { nextTick, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useModalGuard } from './shortcuts'
 
 /** Enter belongs to the field when the field does something with it. Ctrl+Enter confirms anyway. */
@@ -39,6 +39,63 @@ export function keepOnScreen(el: HTMLElement | null | undefined, at: { x: number
     const { width, height } = el.getBoundingClientRect()
     at.x = Math.max(edge, Math.min(at.x, window.innerWidth - width - edge))
     at.y = Math.max(edge, Math.min(at.y, window.innerHeight - height - edge))
+}
+
+/**
+ * A dropdown teleported to the body: put by its trigger and pulled on screen, closed by a press
+ * outside, Esc or Tab, its rows (`[role^="menuitem"]`) walked with the arrows. The window's shortcuts
+ * listen on `window`, so every key the menu answers stops here — an arrow that moved the highlight
+ * must not pan the timeline as well. Any other key closes it and goes on to the window.
+ *
+ * @param place where the menu goes, from the trigger's box and the menu as drawn
+ */
+export function useMenu(place: (trigger: DOMRect, menu: HTMLElement) => { x: number; y: number }) {
+    const open = ref(false)
+    const at = reactive({ x: 0, y: 0 })
+    const trigger = ref<HTMLElement | null>(null)
+    const menu = ref<HTMLElement | null>(null)
+    const rows = () => [...(menu.value?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])]
+
+    function onOutside(e: PointerEvent) {
+        const t = e.target as Node
+        if (!menu.value?.contains(t) && !trigger.value?.contains(t)) hide()
+    }
+    async function show() {
+        if (!trigger.value) return
+        open.value = true
+        window.addEventListener('pointerdown', onOutside, true)
+        await nextTick()
+        if (!menu.value) return
+        Object.assign(at, place(trigger.value.getBoundingClientRect(), menu.value))
+        keepOnScreen(menu.value, at)
+        rows()[0]?.focus()
+    }
+    function hide(refocus = false) {
+        open.value = false
+        window.removeEventListener('pointerdown', onOutside, true)
+        if (refocus) trigger.value?.focus()
+    }
+    function onKeydown(e: KeyboardEvent) {
+        const list = rows()
+        const i = list.indexOf(document.activeElement as HTMLElement)
+        const go = (n: number) => list[(n + list.length) % list.length]?.focus()
+        switch (e.key) {
+            case 'ArrowDown': go(i + 1); break
+            case 'ArrowUp':   go((i < 0 ? 0 : i) - 1); break
+            case 'Home':      go(0); break
+            case 'End':       go(-1); break
+            case 'ArrowLeft': case 'ArrowRight': break
+            case 'Escape': case 'Tab': hide(true); break
+            case 'Enter': case ' ': return   // the focused row's own click
+            default:
+                if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) hide()
+                return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+    }
+    onBeforeUnmount(() => window.removeEventListener('pointerdown', onOutside, true))
+    return { open, at, trigger, menu, show, hide, toggle: () => open.value ? hide() : void show(), onKeydown }
 }
 
 /** How far down from its tip the pointer's arrow reaches, which a tip put under it has to clear. */

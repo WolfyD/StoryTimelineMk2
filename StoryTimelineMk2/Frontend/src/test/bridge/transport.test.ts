@@ -144,6 +144,18 @@ describe('bridge transport without WebView2', () => {
 		expect(err.payload?.reported).toBe(true)
 	})
 
+	// A reply carries no action name, and a backend catch that sent the detail without a message
+	// used to reach the user as "'undefined' failed". The name kept with the request fills in.
+	it('names the action when an error reply has no message', async () => {
+		const { BackendAPI, socket } = await loadBrowserBridge()
+		socket.open()
+
+		const pending = BackendAPI.request('RenameTag', { id: 1 })
+		socket.deliver({ messageId: socket.lastSent.messageId, payload: { status: 'error', detail: 'C# stack' } })
+
+		await expect(pending).rejects.toThrow("'RenameTag' failed")
+	})
+
 	it('sends fire-and-forget messages too', async () => {
 		const { BackendAPI, socket } = await loadBrowserBridge()
 		socket.open()

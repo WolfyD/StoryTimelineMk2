@@ -88,7 +88,8 @@ full-width types left at 0). See `docs/02-database.md` → `items.placement`.
 ### Step 3 — timeline header mode (1.0.3)
 
 `V3_HeaderMode` adds `settings.header_mode` (0 full, 1 compact, 2 hidden) for the "Title Header"
-option in the timeline settings modal.
+option in the timeline settings modal. Since the toolbar redesign the same values read "Toolbar
+Title": 0 title and author, 1 title only, 2 hidden.
 
 ### Step 4 — centered item boxes (1.0.3)
 
@@ -158,6 +159,6 @@ edit window: the writer's private bookkeeping, never rendered.
 
 A backup stamped by a newer app version — or one that fails `quick_check` — fails in step 2 with a
 `MigrationException` whose `Info.DbPath` is rewritten to the file the user picked (the scratch copy is
-deleted). `MessageRouter.HandleExecuteImportDB` shows it in the `f_ErrorReport` dialog ("The backup
-could not be imported. Your current data was not changed.") and replies `{ status: "error", reported: true }`
-so `App.vue` skips its own `alert()`; the menu-driven `HandleDBImport` path shows the same dialog.
+deleted). `DataActions.HandleExecuteImportDB` hands it to the host's `OnImportMigrationFailed` hook —
+on the desktop the `f_ErrorReport` dialog ("The backup could not be imported. Your current data was not
+changed.") — and replies `{ status: "error", reported: true }` so `App.vue` does not report it a second time.

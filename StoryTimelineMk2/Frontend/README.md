@@ -213,65 +213,60 @@ Tests live in `src/test/e2e-real/`. The suite covers:
 
 | Test | What it checks |
 | --- | --- |
-| Info bar item/visible counts | `Items:` and `Visible:` text present |
-| FPS counter | `FPS:` shown in right info bar |
+| Status bar counts | `#timeline-info-left` reads "N items · M in view" |
+| Frame rate hidden | `.st-fps` absent until switched on in App settings |
 | All data panes rendered | Images, Notes, Contents panes visible |
 | Minimap | `#timeline-overview` present |
-| LOD label | `LoD level:` text in LOD container |
-| LOD zoom in/out | Both buttons clickable; app stable after click |
-| LOD level changes | Round-trip zoom changes the label text |
-| Jump-to-year (positive) | Accepts `1000`, no crash |
-| Jump-to-year (negative) | Accepts `-500`, no crash |
-| Jump button | Triggers navigation without crash |
-| Current-year readout | `Current year:` updates after jump |
+| Zoom label | `.st-lod` in `#timeline-lod-container` is not empty |
+| Zoom in / out buttons | Both clickable; app stable after click |
+| Zoom level changes | Round-trip zoom changes the label text |
+| Year box (positive) | Accepts `1000` + Enter, no crash |
+| Year box (negative) | Accepts `-500` + Enter, no crash |
+| G shortcut | Puts the caret in `#jump-to-year-input` |
+| Year box follows the view | After jumping to `1234` and leaving the box, it reads 1234 (±1) |
 | Header title | `h1` not empty |
-| Settings / filter / actions buttons | All visible in header |
+| Settings, filter and ⋯ buttons | `.strip-btn--settings`, `.strip-btn--filter` and `.tb-more` visible |
 | Undo bar absent | Bar hidden when nothing has been deleted |
 
-**`timeline-filter.spec.ts`** — Filter panel and setup modal
+**`timeline-filter.spec.ts`** — Filter bar and setup panel
 
 | Test | What it checks |
 | --- | --- |
-| Toggle button presence | `.header-icon-btn[title="Toggle filter panel"]` visible |
+| Toggle button presence | `.strip-btn--filter` on the sidebar |
 | Toggle opens / closes panel | `.filter-panel` visibility cycles |
 | Gear + floppy buttons | Both icon buttons visible in open panel |
-| Setup modal opens with title | `.fsetup-modal` with "Filter Setup" heading |
-| Setup modal close button | Modal dismissed by X button |
+| Setup panel opens with title | `.fsetup-panel` with "Add filters" in its top bar |
+| Setup panel close button | `.fsetup-close` dismisses it |
 | "Add new rules" blocks | Item Type, Keyword blocks present |
-| Empty-state message | Shown when no rules defined |
-| Add keyword rule | Rule appears in active-rules list |
-| Add type rule | Rule appears in list |
-| Delete rule | Rule removed from list |
+| Empty-state message | `.fp-empty` in the filter bar when no rules are defined |
+| Add keyword rule | Chip reads `Keyword: "…"` |
+| Add type rule | One chip appears |
+| Delete rule | Its chip goes |
 | Chip appears after rule | `.filter-chip` with correct label shown in panel |
-| Chip-remove button | Chip removed; rule deleted |
+| Chip X | Deactivates an active chip; with the setup panel open it deletes the rule |
 | Chip state cycling | neutral → positive → negative → neutral |
-| Clear active filters | Resets all chips to neutral; button hidden |
+| Clear active filters | Resets all chips to neutral |
 | AND/OR toggle | Appears with 2+ positive chips; click changes label |
 | Floppy opens preset dropdown | `.preset-dropdown` and `.preset-name-input` visible |
 | Save and delete preset | Preset row appears; delete removes it |
 
-**`timeline-actions.spec.ts`** — Actions menu (hidden ranges & shift)
+**`timeline-actions.spec.ts`** — The toolbar's ⋯ menu and its dialogs
 
 | Test | What it checks |
 | --- | --- |
-| Trigger button visible | `.actions-trigger` in header area |
-| Popover opens on click | `.actions-popover` visible |
-| Close button dismisses | X button closes popover |
-| Escape key closes | ESC dismisses popover |
-| Click-outside closes | Clicking header title closes popover |
-| Popover sections present | Hidden Ranges and Shift All Items sections |
-| Range form inputs | 2× number + 1× text input + Add button |
-| Shift form | `.shift-input` + Shift button |
-| Range validation (empty) | Error shown when both inputs empty |
-| Range validation (end ≤ start) | Error contains "greater" |
-| Error cleared on success | After fixing inputs the error disappears |
-| Add range → row appears | `.range-row` with label visible |
-| Range shows start/end years | `.range-years` content correct |
-| Delete range | Row removed |
-| Empty-ranges message | Shown when no ranges defined |
-| Shift disabled when empty | Button disabled with no delta |
-| Shift enabled with value | Button enabled after filling shift input |
-| Shift shows success message | `.shift-ok` with "Shifted" text appears |
+| Every command listed | `.tb-more` opens `.tb-menu` with Tags, Add many items, Year calendar, Reference timeline, Export, Reading view, Hide years, Shift all items and Visibility of all items |
+| Escape closes the menu | `.tb-menu` gone |
+| Click outside closes the menu | Clicking the header title closes it |
+| Hide years dialog | Titled "Hide years"; 2× number + 1× text field + Hide button |
+| No years | Alert says both years are needed |
+| End before start | Alert contains "greater" |
+| Error cleared on success | After fixing the end year the alert goes |
+| Add range → row appears | `.range-row` shows the years and label; its bin removes it |
+| Enter adds | Enter in a year field adds the range |
+| Nothing hidden | `.empty` message once every range is gone |
+| Shift disabled when empty | `.shift-apply` disabled until there is a number; Cancel closes |
+| Shift and shift back | Toast "Shifted N items by +2 years", then "-2" puts them back |
+| Visibility of all items | Zoom-level rows listed; Cancel changes nothing; Apply toasts "Updated N items" |
 
 **`timeline-notes.spec.ts`** — Notes panel CRUD
 
@@ -306,31 +301,37 @@ Tests live in `src/test/e2e-real/`. The suite covers:
 
 | Test | What it checks |
 | --- | --- |
-| Settings button visible | `.header-icon-btn[title="Settings"]` in header |
-| Modal opens | `.modal-panel` appears |
+| Settings button visible | `.strip-btn--settings` in the activity strip |
+| Modal opens | `.bm-panel` appears |
 | Modal title | "Settings" in header |
 | Close button | X dismisses modal |
 | Escape key | Closes modal |
+| Backdrop click closes | `.bm-backdrop` click dismisses it |
 | Search bar | `.search-input` visible |
 | Scrollable body with sections | `.modal-body` and `.section-title` present |
-| Search highlights | Typing "font" highlights matching labels |
+| Search highlights | Typing "font" or "color" highlights matching labels |
 | Clearing search removes highlights | No `.search-hl` elements after clear |
 | Select elements present | Layout preset dropdown (at least one) |
 | Color inputs present | At least one `input[type="color"]` |
-| Checkboxes present | At least one `input[type="checkbox"]` |
-| Backdrop click closes | `.modal-backdrop` click dismissed |
+| Toggles present | At least one `button.toggle` |
+| Number inputs present | At least one `input[type="number"]` |
+| Four tabs | General, Canvas, Overlays, Panels; each swaps the body |
+| Search spans tabs | "Gallery" marks the Panels-tab heading while General stays active |
+| Opacity slider | `.s-slider` runs 0–255 |
+| Exact slider value | Right-click types a value; Escape in that box cancels |
+| Unsaved guard | X, Escape and Cancel on a touched setting ask "Discard changes?"; Keep editing keeps it |
 
 **`timeline-canvas-interaction.spec.ts`** — Canvas drag, zoom, and minimap
 
 | Test | What it checks |
 | --- | --- |
-| Drag right pans to earlier years | Mouse drag changes `Current year:` readout |
-| Drag left pans to later years | Two opposite drags produce different year values |
+| Drag right pans to earlier years | Mouse drag changes the year box |
+| Drag left pans to later years | The year box reads later after a left drag |
 | Multi-direction drag no crash | Workspace and header survive rapid drag sequence |
-| Scroll down zooms out | `LoD level:` label present after downward scroll |
-| Scroll up zooms in | LOD changes after zoom-out + zoom-in sequence |
-| Zoom round-trip restores LOD | Same wheel delta up + down → same LOD label |
-| Zoom out reduces visible count | `Visible:` count decreases after zooming out far |
+| Scroll down zooms out | `.st-lod` still names a level after a downward scroll |
+| Scroll up zooms in | `.st-lod` still names a level after zoom-out + zoom-in |
+| Zoom round-trip restores LOD | Same wheel delta up + down → same `.st-lod` label |
+| Zoom out reduces visible count | "M in view" does not grow after zooming out far |
 | Minimap present | `#timeline-overview` visible |
 | Minimap click pans canvas | Click on minimap edge causes year readout to shift |
 | Minimap drag scrolls view | Dragging the minimap viewport updates year position |
@@ -340,14 +341,16 @@ Tests live in `src/test/e2e-real/`. The suite covers:
 
 | Test | What it checks |
 | --- | --- |
-| Non-zero item count | `Items: N` where N > 0 in info bar |
-| Visible count shown | `Visible:` present in info bar |
+| Non-zero item count | "N items" in the status bar, N > 0 |
+| Visible count shown | "M in view" in the status bar |
 | Canvas elements exist | At least one `<canvas>` inside `#timeline-main` |
 | Undo bar absent | `#undo-delete-bar` not shown initially |
 | Canvas item click (best-effort) | If item hit: view modal opens, close works |
 | View modal backdrop close | `.view-modal-backdrop` click closes modal |
 | View modal content | `.vm-type-badge` and `.vm-title` visible when modal opens |
 | Double-click may open edit window | If edit page appears: Cancel/Save buttons verified |
+| Edit window order and guard | Save precedes Cancel; Escape on a dirty form asks "Discard changes?" |
+| Tags manager | ⋯ → Tags… opens the Tags modal; Escape closes it |
 
 #### How test isolation works
 

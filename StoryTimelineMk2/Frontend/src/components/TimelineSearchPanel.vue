@@ -1,7 +1,7 @@
 <script lang="ts">
 import { reactive } from 'vue'
 // Where the panel was dragged to, kept for the next time it opens. x < 0: not placed yet.
-const at = reactive({ x: -1, y: 64 })
+const at = reactive({ x: -1, y: -1 })
 </script>
 
 <script setup lang="ts">
@@ -91,8 +91,12 @@ function focus() {
 defineExpose({ focus })
 
 onMounted(() => {
-    // First time: the top right corner, clear of the ruler's buttons.
-    if (at.x < 0) at.x = window.innerWidth - (panel.value?.offsetWidth ?? 320) - 24
+    // First time: the top right corner, just under the toolbar (whichever height its title mode
+    // gives it) and clear of the ruler's buttons.
+    if (at.x < 0) {
+        at.x = window.innerWidth - (panel.value?.offsetWidth ?? 320) - 24
+        at.y = (document.getElementById('timeline-header')?.getBoundingClientRect().bottom ?? 84) + 8
+    }
     fit()
     focus()
     window.addEventListener('resize', fit)

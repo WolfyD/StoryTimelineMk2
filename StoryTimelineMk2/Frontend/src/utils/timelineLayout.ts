@@ -162,6 +162,16 @@ export const FormatRegistry: FormatRegistryType = buildFormatRegistry(DEFAULT_CA
 // At tickDistance=100px and step=1 this equals 30px, and scales proportionally with zoom.
 export const BREAK_TICKS = 0.3;
 
+/**
+ * The furthest year the view can go, either way: the year an item is stored at is a 32-bit integer.
+ *
+ * It is also what keeps the ruler finite. The rungs walk year by year, and past about 9e15 adding one
+ * to a double gives the same double back, so a view parked there never finished drawing. Every move
+ * of the view — pan, jump, restore — goes through `clampYear`, so the walk never starts out there.
+ */
+export const MAX_YEAR = 2147483647;
+export const clampYear = (t: number): number => Math.max(-MAX_YEAR, Math.min(MAX_YEAR, t));
+
 // Maps absolute time → visual time, accounting for compressed hidden ranges.
 // Ranges must be sorted ascending by StartYear before calling.
 export function absoluteToVisual(t: number, ranges: HiddenRange[], step: number): number {

@@ -1,32 +1,46 @@
 <template>
 	<div id="project-container">
-		<template v-for="tl in timelines" :key="tl.Id">
-			<div @click="OpenTimeline(tl.Id)" v-if="tl" class="project-timeline-row-container">
-				<span class="timeline-color-dot" :style="{ background: tl.Color ?? '#55555566' }"></span>
-				<div class="project-timeline-row">{{ tl.Title }}</div>
+		<label v-if="all.length > SEARCH_FROM" id="project-search">
+			<PhMagnifyingGlass :size="20" />
+			<input
+				v-model="query"
+				type="search"
+				placeholder="Search timelines…"
+				aria-label="Search timelines"
+				@keydown.enter="openTop"
+			/>
+		</label>
+		<div id="project-list">
+			<template v-for="tl in shown" :key="tl.Id">
+				<div @click="emit('open', tl.Id)" v-if="tl" class="project-timeline-row-container" :data-tip="countTip(tl.Id)">
+					<span class="timeline-color-dot" :style="{ background: tl.Color ?? '#55555566' }"></span>
+					<div class="project-timeline-row">{{ tl.Title }}</div>
+					<span v-if="tl.Id === lastOpened && all.length > 1" class="last-opened-mark">last opened</span>
 
-				<div class="row-action-buttons" @click.stop :class="{ 'visible': openMenuId === tl.Id }">
-					<div class="row-action-button ellipsis-button" @click.stop="toggleButtonsVisible(tl.Id)">
-						<PhDotsThreeCircle class="button-icon toggle-icon" :size="26" />
-					</div>
+					<div class="row-action-buttons" @click.stop :class="{ 'visible': openMenuId === tl.Id }">
+						<div class="row-action-button ellipsis-button" @click.stop="toggleButtonsVisible(tl.Id)">
+							<PhDotsThreeCircle class="button-icon toggle-icon" :size="26" />
+						</div>
 
-					<div class="hidden-buttons-group" v-show="openMenuId === tl.Id">
-						<div class="row-action-button" data-tip="Edit" @click.stop="openEdit(tl)">
-							<PhPencilSimple class="button-icon" :size="24" />
-						</div>
-						<div class="row-action-button" data-tip="Export" @click.stop="openExport(tl)">
-							<PhDatabase class="button-icon" :size="24" />
-						</div>
-						<div class="row-action-button" data-tip="Duplicate" @click.stop="openDuplicate(tl)">
-							<PhCopySimple class="button-icon" :size="24" />
-						</div>
-						<div class="row-action-button" data-tip="Delete" @click.stop="openDelete(tl)">
-							<PhTrashSimple class="button-icon button-icon--danger" :size="24" />
+						<div class="hidden-buttons-group" v-show="openMenuId === tl.Id">
+							<div class="row-action-button" data-tip="Edit" @click.stop="openEdit(tl)">
+								<PhPencilSimple class="button-icon" :size="24" />
+							</div>
+							<div class="row-action-button" data-tip="Export" @click.stop="openExport(tl)">
+								<PhDatabase class="button-icon" :size="24" />
+							</div>
+							<div class="row-action-button" data-tip="Duplicate" @click.stop="openDuplicate(tl)">
+								<PhCopySimple class="button-icon" :size="24" />
+							</div>
+							<div class="row-action-button" data-tip="Delete" @click.stop="openDelete(tl)">
+								<PhTrashSimple class="button-icon button-icon--danger" :size="24" />
+							</div>
 						</div>
 					</div>
 				</div>
-			</div>
-		</template>
+			</template>
+			<div v-if="query && !shown.length" class="no-match">No timeline matches “{{ query.trim() }}”.</div>
+		</div>
 	</div>
 
 	<!-- Modals -->
@@ -39,6 +53,7 @@
 	<DuplicateTimelineModal
 		v-if="duplicateTarget"
 		:original-title="duplicateTarget.Title"
+		:taken="titles"
 		@close="duplicateTarget = null"
 		@confirm="confirmDuplicate"
 	/>
@@ -51,6 +66,7 @@
 	<EditTimelineModal
 		v-if="editTarget"
 		:timeline="editTarget"
+		:taken="titles"
 		@close="editTarget = null"
 		@saved="onEdited"
 	/>
@@ -58,25 +74,68 @@
 
 <script setup lang="ts">
 import type { TimelineProject } from '@/types/models'
-import { BackendAPI } from '@/bridge/api'
-import { ref } from 'vue'
-import { PhPencilSimple, PhDatabase, PhCopySimple, PhTrashSimple, PhDotsThreeCircle } from '@phosphor-icons/vue'
+import { BackendAPI, logError } from '@/bridge/api'
+import { computed, ref } from 'vue'
+import { PhPencilSimple, PhDatabase, PhCopySimple, PhTrashSimple, PhDotsThreeCircle, PhMagnifyingGlass } from '@phosphor-icons/vue'
+import { useTimelineStore } from '@/stores/timelineStore'
+import { plural } from '@/utils/plural'
 import ConfirmDeleteModal from './ConfirmDeleteModal.vue'
 import DuplicateTimelineModal from './DuplicateTimelineModal.vue'
 import ExportTimelineModal from './ExportTimelineModal.vue'
 import EditTimelineModal from './EditTimelineModal.vue'
 
-const props = defineProps<{ timelines: TimelineProject[] | null }>()
-const emit = defineEmits<{ refresh: [] }>()
+const props = defineProps<{
+	timelines: TimelineProject[] | null
+	/** Items per timeline id; a timeline with none is absent. Null until the list has loaded. */
+	itemCounts?: Record<number, number> | null
+	/** The timeline the writer was in last — its row carries a small mark. */
+	lastOpened?: number
+}>()
+const emit = defineEmits<{ refresh: []; open: [id: number] }>()
+const store = useTimelineStore()
+
+const all = computed(() => props.timelines ?? [])
+
+// A name already in the list is refused in the dialog: the database would refuse it with a raw
+// SQLite message, or not at all on create.
+const titles = computed(() => all.value.map(t => t.Title))
+
+// ── Search ──────────────────────────────────────────────────
+// A short list is read at a glance; the box only earns its row past this many timelines.
+const SEARCH_FROM = 5
+const query = ref('')
+const shown = computed(() => {
+	const q = query.value.trim().toLocaleLowerCase()
+	if (!q) return all.value
+	return all.value.filter(t => [t.Title, t.Author, t.Description].some(s => s?.toLocaleLowerCase().includes(q)))
+})
+
+/** Enter in the search box opens the top match — type a few letters, Enter, and you are in. */
+function openTop() {
+	const top = shown.value[0]
+	if (query.value.trim() && top) emit('open', top.Id)
+}
+
+/** The row's tooltip: how much is in the timeline. Nothing until the counts have arrived. */
+function countTip(id: number) {
+	if (!props.itemCounts) return undefined
+	const n = props.itemCounts[id] ?? 0
+	return n ? plural(n, 'item') : 'No items yet'
+}
+
+/** A failed row action goes to the page's notice, logged — never a stuck dialog. */
+async function run(what: string, action: () => Promise<unknown>) {
+	try {
+		await action()
+	} catch (e) {
+		store.loadNotice = { title: `The timeline could not be ${what}`, message: await logError(`ProjectContainer: ${what}`, e) }
+	}
+}
 
 const openMenuId = ref<number | null>(null)
 
 function toggleButtonsVisible(id: number) {
 	openMenuId.value = openMenuId.value === id ? null : id
-}
-
-function OpenTimeline(id: number) {
-	BackendAPI.OpenTimeline(id)
 }
 
 // ── Modal targets ───────────────────────────────────────────
@@ -92,23 +151,26 @@ function openEdit(tl: TimelineProject)      { openMenuId.value = null; editTarge
 
 // ── Action handlers ─────────────────────────────────────────
 async function confirmDelete() {
-	if (!deleteTarget.value) return
-	await BackendAPI.DeleteTimeline(deleteTarget.value.Id)
+	const tl = deleteTarget.value
+	if (!tl) return
 	deleteTarget.value = null
+	await run('deleted', () => BackendAPI.DeleteTimeline(tl.Id))
 	emit('refresh')
 }
 
 async function confirmDuplicate(newTitle: string) {
-	if (!duplicateTarget.value) return
-	await BackendAPI.DuplicateTimeline(duplicateTarget.value.Id, newTitle)
+	const tl = duplicateTarget.value
+	if (!tl) return
 	duplicateTarget.value = null
+	await run('duplicated', () => BackendAPI.DuplicateTimeline(tl.Id, newTitle))
 	emit('refresh')
 }
 
 async function confirmExport(includeIds: boolean, includeMedia: boolean) {
-	if (!exportTarget.value) return
-	await BackendAPI.ExportTimeline(exportTarget.value.Id, includeIds, includeMedia)
+	const tl = exportTarget.value
+	if (!tl) return
 	exportTarget.value = null
+	await run('exported', () => BackendAPI.ExportTimeline(tl.Id, includeIds, includeMedia))
 }
 
 async function onEdited() {
@@ -131,6 +193,8 @@ async function onEdited() {
 	position: relative;
 	height: calc(100% - 260px);
 	min-height: 200px;
+	/* Clips the rows to the rounded corners; the list inside does the scrolling. */
+	overflow: hidden;
 	width: 80vw;
 	border: 1px solid #444;
 	border-radius: 10px;
@@ -143,6 +207,58 @@ async function onEdited() {
 
 #project-container:hover {
 	box-shadow: 0 0 300px #2217bb22;
+}
+
+/* The rows scroll inside the box; they used to run out of it and under the bottom menu. The search
+   row sits above this, so it stays put while they scroll. */
+#project-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+#project-search {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 15px;
+	border-bottom: 1px solid #444;
+	color: #79876b;
+	transition: border-color 0.2s ease;
+
+	/* The field has no box of its own, so the row's rule is what shows it has the keyboard. */
+	&:focus-within {
+		border-bottom-color: #79876b;
+	}
+
+	input {
+		flex: 1;
+		min-width: 0;
+		padding: 0;
+		border: none;
+		outline: none;
+		background: transparent;
+		color: var(--app-text);
+		font: inherit;
+		font-size: 0.8em;
+		user-select: text;
+		-webkit-user-select: text;
+	}
+}
+
+.no-match {
+	padding: 15px;
+	font-size: 0.8em;
+	font-style: italic;
+	color: var(--app-text-dim);
+}
+
+.last-opened-mark {
+	flex-shrink: 0;
+	font-size: 0.55em;
+	font-style: italic;
+	white-space: nowrap;
+	color: var(--app-text-dim);
 }
 
 .project-timeline-row-container {
@@ -161,16 +277,6 @@ async function onEdited() {
 	height: 10px;
 	border-radius: 50%;
 	opacity: 0.85;
-}
-
-.project-timeline-row-container:nth-child(1) {
-	border-top-left-radius: 10px;
-	border-top-right-radius: 10px;
-}
-
-.project-timeline-row-container:last-child {
-	border-bottom-left-radius: 10px;
-	border-bottom-right-radius: 10px;
 }
 
 .project-timeline-row-container:hover {

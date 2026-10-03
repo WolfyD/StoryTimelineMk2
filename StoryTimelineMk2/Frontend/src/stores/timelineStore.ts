@@ -1,11 +1,12 @@
 import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
-import { type TimelineProject, type TimelineItem, type FullTimelineProject, type TimelineSettings, type LodLevel, type Calendar, type LayoutSettings, type HiddenRange, type TimelineNote, type CharacterItem, type ItemTagLink, type ItemCharacterLink, type ItemStoryRefLink, type FilterRule, type FilterPreset, type FilterState } from '@/types/models';
+import { type TimelineProject, type TimelineProjectContainer, type TimelineItem, type FullTimelineProject, type TimelineSettings, type LodLevel, type Calendar, type LayoutSettings, type HiddenRange, type TimelineNote, type CharacterItem, type ItemTagLink, type ItemCharacterLink, type ItemStoryRefLink, type FilterRule, type FilterPreset, type FilterState } from '@/types/models';
 import { BackendAPI, logError } from '@/bridge/api';
-import { buildFormatRegistry, tickDistanceOf, type CalendarFormatConfig, type FormatRegistryType } from '@/utils/timelineLayout';
+import { buildFormatRegistry, tickDistanceOf, MAX_YEAR, type CalendarFormatConfig, type FormatRegistryType } from '@/utils/timelineLayout';
 import { parseCalendarConfig } from '@/utils/calendarDef';
 import { applyFilters, buildItemDataMap } from '@/utils/filterMatcher';
 import { relationOtherId } from '@/utils/characterRelations';
+import { parseRailPins, type RailPins } from '@/utils/railPins';
 
 interface LastDeletedState {
     item: TimelineItem;
@@ -15,12 +16,16 @@ interface LastDeletedState {
     chapterRefs: string[];
 }
 
+/** Without the two boundary markers: they are the timeline's ends, not items anyone added. */
+export const withoutMarkers = (list: TimelineItem[]) => list.filter(i => i.TypeId !== 8 && i.TypeId !== 9);
 
 export const useTimelineStore = defineStore('timeline', () => {
 	// ==========================================
 	// 1. State (The raw data)
 	// ==========================================
 	const projects = ref<TimelineProject[]>([]);
+	/** Items per timeline for the project list; null until the backend has said. */
+	const projectItemCounts = ref<Record<number, number> | null>(null);
 	const items = ref<TimelineItem[]>([]);
 	const currentNowYear = ref<number>(0); // The center of the screen
 	const zoomLevel = ref<number>(1.0);
@@ -65,6 +70,10 @@ export const useTimelineStore = defineStore('timeline', () => {
 	// App-wide, not per timeline: both live in the misc-settings table under timeline 0.
 	const onScreenControls = ref<boolean>(false);
 	const lowResourceMode = ref<boolean>(false);
+	const showFps = ref<boolean>(false);
+	// The gallery, notes and contents band above the canvas. Per timeline: a picture-heavy story
+	// wants it, a bare chronology does not.
+	const panelsOpen = ref<boolean>(true);
 	// BL-15 phase 3: an appearances window. The id is set from the URL before the load, the
 	// character itself comes out of the load — session-only, never written back.
 	const characterFocusId = ref<string | null>(null);
@@ -171,8 +180,9 @@ export const useTimelineStore = defineStore('timeline', () => {
 	}
 
 	async function loadTimelines() {
-		const response = await BackendAPI.request<{ data?: TimelineProject[] }>("GetAllTimelines", { args: [] });
+		const response = await BackendAPI.request<TimelineProjectContainer | null>("GetAllTimelines", { args: [] });
 		projects.value = response?.data ?? [];
+		projectItemCounts.value = response?.itemCounts ?? null;
 	}
 
 	let _loadSeq = 0;
@@ -182,7 +192,7 @@ export const useTimelineStore = defineStore('timeline', () => {
 		if (!response?.Project) throw new Error((response as any)?.message ?? `Timeline ${id} returned no data`);
 		reference.value = {
 			project: response.Project,
-			items: (response.Items ?? []).filter(i => i.TypeId !== 8 && i.TypeId !== 9),   // boundaries are the active timeline's business
+			items: withoutMarkers(response.Items ?? []),   // boundaries are the active timeline's business
 			shift,
 		};
 		referenceError.value = null;
@@ -193,6 +203,72 @@ export const useTimelineStore = defineStore('timeline', () => {
 	const REFERENCE_KEY = 'reference_timeline';
 	const YEAR_OFFSET_KEY = 'year_offset';
 	const YEAR_OFFSET_ON_KEY = 'year_offset_on';
+	const PANELS_KEY = 'panels_open';
+	const VIEW_KEY = 'last_view';   // "centre,lod"
+	const RAIL_PINS_KEY = 'rail_pins';   // app-wide (timeline 0): what the user pinned to the sidebar, and where
+	const railPins = ref<RailPins>(parseRailPins(null));   // the defaults until the saved row is read
+
+	// A timeline opens where it was left. Not written from a reference or character window: those
+	// look at someone else's timeline, or at one life in it.
+	let _viewTimer: ReturnType<typeof setTimeout> | null = null;
+	let _savedView = '';
+	watch([centerAbsoluteTime, currentLodIndex], () => {
+		const tlId = currentProject.value?.Id;
+		if (!tlId || isLoading.value || readOnly.value || characterFocusId.value) return;
+		if (_viewTimer) clearTimeout(_viewTimer);
+		_viewTimer = setTimeout(() => {
+			const view = `${centerAbsoluteTime.value},${currentLodIndex.value}`;
+			if (view === _savedView) return;
+			_savedView = view;
+			void BackendAPI.SetMiscSetting(VIEW_KEY, view, tlId);
+		}, 1000);
+	});
+
+	/**
+	 * Where a window opens: where this timeline was left, else its first look. A character window
+	 * always takes the first look: the saved view is the whole timeline's.
+	 */
+	function openView(saved: string | null | undefined) {
+		const [c, l] = (saved && !characterFocus.value ? saved.split(',') : []).map(Number);
+		// A centre past MAX_YEAR was saved by a window that then froze drawing it (the ruler's
+		// year-by-year walk stops advancing out there). Such a view is dropped whole, zoom included.
+		const first = Number.isFinite(c) && Math.abs(c!) <= MAX_YEAR ? null : firstLook();
+		const lod = (first ? first.lod : lodProfile.value.find(x => x.index === l))
+			?? lodProfile.value.find(x => x.formatKey.toLowerCase().includes('year'));
+		if (lod) {
+			currentLodIndex.value = lod.index;
+			currentLodTitle.value = lod.formatKey;
+		}
+		centerAbsoluteTime.value = first ? first.centre : c!;
+		_savedView = saved ?? '';
+	}
+
+	// ponytail: eight is a guess at "a screenful". Tune it here if a first look feels empty or crowded.
+	const SCREENFUL = 8;
+
+	/**
+	 * A timeline nobody has moved around in yet: its middle event, at the closest zoom (a year or
+	 * wider) that has a screenful of events around it. Ages and periods are left out — the first item
+	 * used to be an age, and the window opened on its bar and nothing else.
+	 */
+	function firstLook(): { centre: number; lod?: LodLevel } {
+		const all = withoutMarkers(items.value);
+		const events = all.filter(i => i.TypeId !== 2 && i.TypeId !== 3);
+		const pool = events.length ? events : all;
+		const starts = pool.map(i => i.AbsoluteStart).sort((a, b) => a - b);
+		// 0 lets the canvas fall back to the timeline's start year, as it did before any of this.
+		const centre = starts.length ? starts[starts.length >> 1]! : 0;
+		const want = Math.min(SCREENFUL, pool.length);
+		const width = viewportWidthPx.value || window.innerWidth;   // the canvas may not be measured yet
+		const base = layoutSettings.value?.TimelineTickDistance || 100;
+		const wide = lodProfile.value.filter(lv => lv.stepFraction >= 1).sort((a, b) => a.stepFraction - b.stepFraction);
+		const lod = !want ? undefined : wide.find(lv => {
+			const half = width / tickDistanceOf(lodProfile.value, lv.index, base) * lv.stepFraction / 2;
+			return pool.filter(i => Math.abs(i.AbsoluteStart - centre) <= half
+				&& ((i.LodVisibilityMask ?? 255) & (1 << lv.index))).length >= want;
+		}) ?? wide.at(-1);
+		return { centre, lod };
+	}
 
 	// BL-41: same deal as the reference watcher below — the modal edits the state and this writes it,
 	// so there is no Save button to coordinate and no second copy of the value to keep in step. Both
@@ -305,7 +381,7 @@ export const useTimelineStore = defineStore('timeline', () => {
 
 			// Load filter rules and misc settings for this timeline
 			const tlId = response.Project.Id;
-			const [rulesResult, andModeResult, panelOpenResult, displayModeResult, oscResult, lowResResult, refResult, eraResult, eraOnResult] = await Promise.all([
+			const [rulesResult, andModeResult, panelOpenResult, displayModeResult, oscResult, lowResResult, refResult, eraResult, eraOnResult, panelsResult, fpsResult, viewResult, pinsResult] = await Promise.all([
 				BackendAPI.GetFilterRules(tlId),
 				BackendAPI.GetMiscSetting('filter_and_mode', tlId),
 				BackendAPI.GetMiscSetting('filter_panel_open', tlId),
@@ -315,6 +391,10 @@ export const useTimelineStore = defineStore('timeline', () => {
 				BackendAPI.GetMiscSetting(REFERENCE_KEY, tlId),
 				BackendAPI.GetMiscSetting(YEAR_OFFSET_KEY, tlId),
 				BackendAPI.GetMiscSetting(YEAR_OFFSET_ON_KEY, tlId),
+				BackendAPI.GetMiscSetting(PANELS_KEY, tlId),
+				BackendAPI.GetMiscSetting('show_fps', 0),
+				BackendAPI.GetMiscSetting(VIEW_KEY, tlId),
+				BackendAPI.GetMiscSetting(RAIL_PINS_KEY, 0),
 			]);
 			if (seq !== _loadSeq) return;
 			filterRules.value = rulesResult?.rules ?? [];
@@ -323,6 +403,9 @@ export const useTimelineStore = defineStore('timeline', () => {
 			filterDisplayMode.value = displayModeResult?.value === 'dimmed' ? 'dimmed' : 'hidden';
 			onScreenControls.value = oscResult?.value === '1';
 			lowResourceMode.value = lowResResult?.value === '1';
+			panelsOpen.value = panelsResult?.value !== '0';
+			showFps.value = fpsResult?.value === '1';
+			railPins.value = parseRailPins(pinsResult?.value);
 			// Free text in a misc_settings row: anything but a whole number means no second numbering.
 			const savedOffset = Number(eraResult?.value);
 			yearOffset.value = Number.isInteger(savedOffset) ? savedOffset : 0;
@@ -330,15 +413,12 @@ export const useTimelineStore = defineStore('timeline', () => {
 			// by definition back then, so honour it rather than quietly dropping the second row.
 			yearOffsetOn.value = eraOnResult?.value ? eraOnResult.value === '1' : yearOffset.value !== 0;
 			void restoreReference(refResult?.value, seq);   // a second full fetch — never block the timeline on it
-			const lProf = response.Project.Calendar.LodProfile;
-			const _lp = lProf.Profile;
+			const _lp = response.Project.Calendar.LodProfile.Profile;
 			if(_lp){
 				lodProfile.value = JSON.parse(_lp.toString());
-				const yearLevel = lodProfile.value.find(l => l.formatKey.toLowerCase().includes('year'))
-				if (yearLevel) {
-					currentLodIndex.value = yearLevel.index
-					currentLodTitle.value = yearLevel.formatKey
-				}
+				// A reload (after a shift, closing Tags…) keeps the zoom you are at. It used to drop you
+				// back to the year level every time.
+				if (isLoading.value || !lodProfile.value.some(l => l.index === currentLodIndex.value)) openView(viewResult?.value);
 			}
 		} catch (error) {
 			// The window has nothing to show without this, so it cannot be a console line: it used to end
@@ -350,10 +430,6 @@ export const useTimelineStore = defineStore('timeline', () => {
 			isLoading.value = false;
 		}
 	}
-
-		function setProjects(newProjects: TimelineProject[]) {
-				projects.value = newProjects;
-		}
 
 	function addItem(item: TimelineItem) {
 		items.value.push(item);
@@ -542,27 +618,20 @@ export const useTimelineStore = defineStore('timeline', () => {
 		await BackendAPI.SetMiscSetting('low_resource_mode', value ? '1' : '0', 0);
 	}
 
-	// The speed box next to the FPS counter edits the same per-timeline setting the settings modal
-	// owns, and SaveSettings wants the whole row back — everything but the speed is what is loaded.
-	async function savePanSpeed(speed: number) {
-		const s = settings.value;
-		if (!s || !currentProject.value) return;
-		s.KeyboardPanSpeed = speed;
-		await BackendAPI.SaveSettings({
-			timelineId: currentProject.value.Id,
-			pixelsPerSubtick: s.PixelsPerSubtick,
-			showGuides: s.ShowGuides,
-			displayRadius: s.DisplayRadius,
-			isFullscreen: s.IsFullscreen,
-			useCustomScaling: s.UseCustomScaling,
-			customScale: s.CustomScale,
-			layoutPresetId: layoutSettings.value?.Id ?? '',
-			panSpeedMultiplier: s.PanSpeedMultiplier,
-			panDeadzone: s.PanDeadzone,
-			keyboardPanSpeed: speed,
-			defaultItemColor: s.DefaultItemColor,
-			headerMode: s.HeaderMode,
-		});
+	async function setShowFps(value: boolean) {
+		showFps.value = value;
+		await BackendAPI.SetMiscSetting('show_fps', value ? '1' : '0', 0);
+	}
+
+	async function setPanelsOpen(open: boolean) {
+		panelsOpen.value = open;
+		if (!readOnly.value) await BackendAPI.SetMiscSetting(PANELS_KEY, open ? '1' : '0', currentProject.value?.Id ?? 0);
+	}
+
+	/** The sidebar's pins, saved app-wide — a reference window may change them too, they are not its timeline's. */
+	async function setRailPins(pins: RailPins) {
+		railPins.value = pins;
+		await BackendAPI.SetMiscSetting(RAIL_PINS_KEY, JSON.stringify(pins), 0);
 	}
 
 	async function setFilterRuleState(id: string, state: FilterState) {
@@ -712,21 +781,21 @@ export const useTimelineStore = defineStore('timeline', () => {
 	return {
 		// variables
 		items, currentNowYear, centerAbsoluteTime, viewportWidthPx, zoomLevel, settings, layoutSettings, fps, visibleItems, lodProfile, currentLodIndex, tickDistance,
-		pastItems, futureItems, filteredItems, dimmableItems, projects, isLoading, title, author, currentProject, calendar, currentLodTitle, hiddenRanges,
+		pastItems, futureItems, filteredItems, dimmableItems, projects, projectItemCounts, isLoading, title, author, currentProject, calendar, currentLodTitle, hiddenRanges,
 		notes, lastDeleted, distanceFrom, distanceTo, notesDistanceTab, showMeasureInTimeline, activeFormatRegistry, calendarConfig,
 		allTimelineTags, allTimelineCharacters, allTimelineStories, allTimelineColors,
 		itemTagMap, itemCharacterMap, itemStoryMap, itemPictureSet,
 		filterRules, filterAndMode, filterDisplayMode, filterPanelOpen, filterPresets,
-		pulseItemId, performantPanning, onScreenControls, lowResourceMode, readOnly, reference, referenceError,
+		pulseItemId, performantPanning, onScreenControls, lowResourceMode, showFps, panelsOpen, railPins, readOnly, reference, referenceError,
 		yearOffsetOn, yearOffset,
 		characterFocusId, characterFocus, focusKinItemIds, loadNotice,
 
 		// functions
-		loadItems, addItem, upsertItem, removeItem, syncStories, syncTag, syncNote, setNowYear, setVisibleItems, setCenterAbsoluteTime, setViewportWidth, setProjects, loadTimelines, loadTimelineData, loadReference, clearReference, setFpsDisplay, lodZoomIn, lodZoomOut,
+		loadItems, addItem, upsertItem, removeItem, syncStories, syncTag, syncNote, setNowYear, setVisibleItems, setCenterAbsoluteTime, setViewportWidth, loadTimelines, loadTimelineData, loadReference, clearReference, setFpsDisplay, lodZoomIn, lodZoomOut,
 		setDistanceFrom, setDistanceTo, setNotesDistanceTab, setShowMeasureInTimeline, setHiddenRanges, setLayoutSettings,
 		pulseItem,
 		addNote, updateNote, removeNote,
-		setLastDeleted, clearLastDeleted, setPerformantPanning, setOnScreenControls, setLowResourceMode, savePanSpeed,
+		setLastDeleted, clearLastDeleted, setPerformantPanning, setOnScreenControls, setLowResourceMode, setShowFps, setPanelsOpen, setRailPins,
 		setFilterRuleState, upsertFilterRule, deleteFilterRule, clearAllFilters,
 		setFilterAndMode, setFilterDisplayMode, setFilterPanelOpen,
 		loadFilterPresets, saveFilterPreset, loadFilterPreset, deleteFilterPreset,

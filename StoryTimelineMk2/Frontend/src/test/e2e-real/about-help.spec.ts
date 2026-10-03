@@ -2,7 +2,7 @@ import { test, expect, findPageByRole, openTimelinePage } from './fixtures'
 import type { Page } from '@playwright/test'
 
 /**
- * The Help / About corner of the activity strip: the flyout that replaced the lone About button,
+ * The Help button at the foot of the activity strip: the flyout that replaced the lone About button,
  * the licence list the AGPL switch called for, and the handbook behind F1.
  */
 async function openFlyout(tl: Page) {
@@ -15,18 +15,18 @@ test.describe('Help and About — real backend', () => {
     await openTimelinePage(mainPage, appContext, pageErrors)
   })
 
-  test('the strip corner opens a flyout with Help, Shortcuts and About', async ({ appContext, pageErrors }) => {
+  test('the strip\'s Help button opens a flyout with Help, Shortcuts and About', async ({ appContext, pageErrors }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     await openFlyout(tl)
 
     const items = tl.locator('.help-flyout .flyout-item')
     await expect(items).toHaveCount(3)
-    for (const [i, label] of ['Help', 'Shortcuts', 'About'].entries()) {
+    for (const [i, label] of ['Help', 'Keyboard shortcuts', 'About'].entries()) {
       await expect(items.nth(i)).toContainText(label)
     }
 
-    // The backdrop behind it is what closes it again, without opening anything.
-    await tl.locator('.help-backdrop').click({ position: { x: 5, y: 5 } })
+    // A click anywhere else closes it again, without opening anything.
+    await tl.locator('#timeline-info-left').click()
     await expect(tl.locator('.help-flyout')).toHaveCount(0)
     await expect(tl.locator('.bm-panel')).toHaveCount(0)
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)

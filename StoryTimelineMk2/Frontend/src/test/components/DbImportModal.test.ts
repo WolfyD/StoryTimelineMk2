@@ -17,7 +17,7 @@ function makePreview(overrides: Partial<ImportPreview> = {}): ImportPreview {
 describe('DbImportModal', () => {
   it('renders modal title', () => {
     const wrapper = mount(DbImportModal, { props: { preview: makePreview() } })
-    expect(wrapper.find('.bm-title').text()).toBe('Import Database')
+    expect(wrapper.find('.bm-title').text()).toBe('Import database')
   })
 
   it('displays shortened source path', () => {
@@ -79,9 +79,24 @@ describe('DbImportModal', () => {
     expect(wrapper.find('.conflict-header').text()).toContain('2 timelines will be replaced')
   })
 
+  // Adding timelines destroys nothing; only an import that overwrites gets the red button.
+  it('is a plain Import without conflicts', () => {
+    const wrapper = mount(DbImportModal, { props: { preview: makePreview() } })
+    const btn = wrapper.find('[data-primary]')
+    expect(btn.classes()).toContain('btn--primary')
+    expect(btn.text()).toBe('Import')
+  })
+
+  it('is a red Replace & import when it overwrites timelines', () => {
+    const wrapper = mount(DbImportModal, { props: { preview: makePreview({ conflictingTimelines: ['A'] }) } })
+    const btn = wrapper.find('[data-primary]')
+    expect(btn.classes()).toContain('btn--danger')
+    expect(btn.text()).toBe('Replace & import')
+  })
+
   it('emits close when Cancel is clicked', async () => {
     const wrapper = mount(DbImportModal, { props: { preview: makePreview() } })
-    await wrapper.find('.btn-cancel').trigger('click')
+    await wrapper.find('[data-cancel]').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
@@ -102,7 +117,7 @@ describe('DbImportModal', () => {
   it('emits confirm with sourcePath when Import is clicked', async () => {
     const preview = makePreview({ sourcePath: 'C:/data/export.sqlite' })
     const wrapper = mount(DbImportModal, { props: { preview } })
-    await wrapper.find('.btn-danger').trigger('click')
+    await wrapper.find('[data-primary]').trigger('click')
     const confirmed = wrapper.emitted('confirm')
     expect(confirmed).toHaveLength(1)
     expect(confirmed![0]).toEqual(['C:/data/export.sqlite'])
@@ -110,15 +125,15 @@ describe('DbImportModal', () => {
 
   it('disables buttons and changes label while working', async () => {
     const wrapper = mount(DbImportModal, { props: { preview: makePreview() } })
-    await wrapper.find('.btn-danger').trigger('click')
-    expect(wrapper.find('.btn-danger').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('.btn-cancel').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('.btn-danger').text()).toBe('Importing…')
+    await wrapper.find('[data-primary]').trigger('click')
+    expect(wrapper.find('[data-primary]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-cancel]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-primary]').text()).toBe('Importing…')
   })
 
   it('does not emit a second confirm when Import is clicked while working', async () => {
     const wrapper = mount(DbImportModal, { props: { preview: makePreview() } })
-    const btn = wrapper.find('.btn-danger')
+    const btn = wrapper.find('[data-primary]')
     await btn.trigger('click')
     await btn.trigger('click')
     expect(wrapper.emitted('confirm')).toHaveLength(1)

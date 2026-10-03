@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useTimelineStore } from '@/stores/timelineStore'
 import type { LayoutSettings } from '@/types/models'
@@ -22,9 +22,12 @@ vi.mock('@/bridge/api', () => ({
     SaveItem: vi.fn().mockResolvedValue({ status: 'ok', itemId: 'item-id' }),
     GetItemForEdit: vi.fn().mockResolvedValue(null),
     LoadTimelineData: vi.fn().mockResolvedValue(null),
+    GetTimelineLayout: vi.fn().mockResolvedValue(null),
     GetAppConfig: vi.fn().mockResolvedValue({ themeInitialized: true }),
     GetAllTimelines: vi.fn().mockResolvedValue({ data: [] }),
     OpenYearCalendarWindow: vi.fn().mockResolvedValue({ status: 'opened' }),
+    OpenArchiveWindow: vi.fn(),
+    SaveTimelineMinimised: vi.fn().mockResolvedValue({ status: 'ok' }),
     SetCalendarYear: vi.fn(),
     GetMiscSetting: vi.fn().mockResolvedValue({ value: '0' }),
     SetMiscSetting: vi.fn().mockResolvedValue({ status: 'ok' }),
@@ -122,7 +125,7 @@ vi.mock('splitpanes', () => ({
 }))
 
 // Mock phosphor icons to avoid SVG issues in happy-dom.
-// A Proxy stubs EVERY icon by name Ã¢â‚¬â€ enumerating them broke silently whenever a
+// A Proxy stubs EVERY icon by name — enumerating them broke silently whenever a
 // component gained a new icon (the activity strip's PhRuler/PhFunnel/etc. rendered
 // as "Invalid vnode type: undefined" and failed 11 tests).
 vi.mock('@phosphor-icons/vue', () => {
@@ -144,9 +147,9 @@ vi.mock('@phosphor-icons/vue', () => {
 })
 
 import TimelineApp from '@/pages/TimelineApp.vue'
-import { BackendAPI } from '@/bridge/api'
+import { BackendAPI, logError } from '@/bridge/api'
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Fixtures Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// ── Fixtures ──────────────────────────────────────────────────────────────────
 
 function makeLayoutSettings(overrides: Partial<LayoutSettings> = {}): LayoutSettings {
   return Object.assign({
@@ -243,7 +246,12 @@ function makeLayoutSettings(overrides: Partial<LayoutSettings> = {}): LayoutSett
   }, overrides)
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Helpers Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+const deleted = () => ({
+  item: { Id: 'gone', Title: 'Lost', TypeId: 1 },
+  tagNames: [], characterAppearances: [], storyRefs: [], chapterRefs: [],
+}) as any
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 function setUrlParams(params: Record<string, string>) {
   const search = new URLSearchParams(params).toString()
@@ -254,7 +262,13 @@ function setUrlParams(params: Record<string, string>) {
   })
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Tests Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+const press = (key: string, init: KeyboardEventInit = {}) =>
+  window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+
+/** The ⋯ menu's rows, by command. */
+const menuRows = (w: VueWrapper) => w.findAll('.tb-menu [data-cmd]').map(r => r.attributes('data-cmd'))
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('TimelineApp', () => {
   let pinia: ReturnType<typeof createPinia>
@@ -266,11 +280,11 @@ describe('TimelineApp', () => {
     store = useTimelineStore()
     vi.clearAllMocks()
 
-    // Set URL to have no id (triggers loadError path), so the loading spinner/error shows
+    // No id: a pre-warmed window, which waits for the host to name its timeline
     setUrlParams({})
   })
 
-  function mountApp() {
+  function mountApp(attachTo?: HTMLElement) {
     return mount(TimelineApp, {
       global: {
         plugins: [pinia],
@@ -279,10 +293,22 @@ describe('TimelineApp', () => {
           teleport: true,
         },
       },
+      attachTo,
     })
   }
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ Rendering Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  async function mountReady(items: any[] = [], params: Record<string, string> = { id: '1' }, attachTo?: HTMLElement) {
+    setUrlParams(params)
+    store.isLoading = false
+    store.layoutSettings = makeLayoutSettings({ TimelineAnimateOnJumpToYear: false })
+    store.currentProject = { Id: 42, Title: 'T', Author: '', Description: '', StartYear: 0, Color: null, CalendarId: 'cal_x' } as any
+    store.items = items
+    const wrapper = mountApp(attachTo)
+    await flushPromises()
+    return wrapper
+  }
+
+  // ── Rendering ───────────────────────────────────────────────────────────────
 
   it('renders the root container', () => {
     const wrapper = mountApp()
@@ -290,22 +316,22 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  it('shows loading spinner while store.isLoading is true', () => {
+  it('says it is loading while store.isLoading is true', () => {
     store.isLoading = true
     const wrapper = mountApp()
-    expect(wrapper.find('#status-container').exists()).toBe(true)
+    expect(wrapper.find('#status-container').text()).toBe('Loading timeline…')
     wrapper.unmount()
   })
 
-  it('shows error state when no timeline id is in the URL', async () => {
+  it('a pre-warmed window (no id in the URL) waits for the host to name the timeline', async () => {
     setUrlParams({}) // no 'id' param
     store.isLoading = false
 
     const wrapper = mountApp()
     await flushPromises()
 
-    // loadError path renders a warning status container
     expect(wrapper.find('#status-container').exists()).toBe(true)
+    expect(wrapper.find('#timeline-workspace').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -323,37 +349,26 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ jump() Ã¢â‚¬â€ animation ON Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── jump() — animation ON ───────────────────────────────────────────────────
 
   it('calls animateJumpToYear with a NUMBER when animation is enabled', async () => {
     setUrlParams({ id: '1' })
     store.isLoading = false
     store.layoutSettings = makeLayoutSettings({ TimelineAnimateOnJumpToYear: true })
 
-    // Attach to body so document.querySelector('#jump-to-year-input') can find the element
-    const div = document.createElement('div')
-    document.body.appendChild(div)
-    const wrapper = mount(TimelineApp, {
-      global: {
-        plugins: [pinia],
-        stubs: { teleport: true },
-      },
-      attachTo: div,
-    })
+    const wrapper = mountApp()
     await flushPromises()
-    await wrapper.vm.$nextTick()
 
     const vm = wrapper.vm as any
     const animateSpy = vi.fn()
     const jumpSpy = vi.fn()
     vm.timelineCanvasRef = { animateJumpToYear: animateSpy, jumpToYear: jumpSpy }
 
-    // jump() reads the jumpYear ref (v-model.number), not the DOM input Ã¢â‚¬â€
+    // jump() reads the jumpYear ref (v-model.number), not the DOM input —
     // set the ref directly (setup bindings are reachable on vm in tests).
     vm.jumpYear = 1500
 
     vm.jump()
-    await wrapper.vm.$nextTick()
 
     expect(animateSpy).toHaveBeenCalledOnce()
     const arg = animateSpy.mock.calls[0][0]
@@ -361,27 +376,17 @@ describe('TimelineApp', () => {
     expect(arg).toBe(1500)
 
     wrapper.unmount()
-    document.body.removeChild(div)
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ jump() Ã¢â‚¬â€ animation OFF Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── jump() — animation OFF ──────────────────────────────────────────────────
 
   it('calls jumpToYear (not animate) when animation is disabled', async () => {
     setUrlParams({ id: '1' })
     store.isLoading = false
     store.layoutSettings = makeLayoutSettings({ TimelineAnimateOnJumpToYear: false })
 
-    const div = document.createElement('div')
-    document.body.appendChild(div)
-    const wrapper = mount(TimelineApp, {
-      global: {
-        plugins: [pinia],
-        stubs: { teleport: true },
-      },
-      attachTo: div,
-    })
+    const wrapper = mountApp()
     await flushPromises()
-    await wrapper.vm.$nextTick()
 
     const vm = wrapper.vm as any
     const animateSpy = vi.fn()
@@ -391,16 +396,60 @@ describe('TimelineApp', () => {
     vm.jumpYear = 1000
 
     vm.jump()
-    await wrapper.vm.$nextTick()
 
     expect(jumpSpy).toHaveBeenCalledOnce()
     expect(animateSpy).not.toHaveBeenCalled()
 
     wrapper.unmount()
-    document.body.removeChild(div)
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ onViewItem Ã¢â‚¬â€ TypeId routing Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── Status bar ──────────────────────────────────────────────────────────────
+
+  it('the year box follows the view except while you type in it; Enter goes there, leaving puts it back', async () => {
+    const wrapper = await mountReady([], { id: '1' }, document.body)
+    const input = wrapper.find('#jump-to-year-input')
+    const box = input.element as HTMLInputElement
+
+    store.setNowYear(1450)
+    await wrapper.vm.$nextTick()
+    expect(box.value).toBe('1450')
+
+    box.focus()
+    await input.setValue(1600)
+    store.setNowYear(1460)   // the view moves on under the typing
+    await wrapper.vm.$nextTick()
+    expect(box.value).toBe('1600')
+
+    // Set last: every render of the page points the template ref back at the canvas stub.
+    const jumpToYear = vi.fn()
+    ;(wrapper.vm as any).timelineCanvasRef = { jumpToYear, animateJumpToYear: vi.fn() }
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(jumpToYear).toHaveBeenCalledWith(1600)
+
+    await input.trigger('blur')
+    expect(box.value).toBe('1460')
+    wrapper.unmount()
+  })
+
+  it('the status bar counts the items (not the two boundary markers) and what is in view; fps only when asked for', async () => {
+    const wrapper = await mountReady([
+      { Id: 's', TypeId: 8 }, { Id: 'a', TypeId: 1 }, { Id: 'b', TypeId: 1 }, { Id: 'c', TypeId: 2 }, { Id: 'e', TypeId: 9 },
+    ])
+    store.setVisibleItems(2)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('#timeline-info-left').text()).toBe('3 items · 2 in view')
+    expect(wrapper.find('.st-fps').exists()).toBe(false)
+
+    store.items = [{ Id: 'a', TypeId: 1 } as any]
+    store.showFps = true
+    store.setFpsDisplay(58)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('#timeline-info-left').text()).toBe('1 item · 2 in view')
+    expect(wrapper.find('.st-fps').text()).toBe('58 fps')
+    wrapper.unmount()
+  })
+
+  // ── onViewItem — TypeId routing ─────────────────────────────────────────────
 
   it('sets lightboxUrl (not viewItemId) for TypeId=4 (Picture) items', async () => {
     setUrlParams({ id: '1' })
@@ -476,7 +525,7 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ Lightbox Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── Lightbox ────────────────────────────────────────────────────────────────
 
   it('lightbox is not shown initially', async () => {
     setUrlParams({ id: '1' })
@@ -487,7 +536,7 @@ describe('TimelineApp', () => {
     await flushPromises()
     await wrapper.vm.$nextTick()
 
-    // lightboxUrl starts as null Ã¢â‚¬â€ backdrop should not render
+    // lightboxUrl starts as null — backdrop should not render
     const vm = wrapper.vm as any
     expect(vm.lightboxUrl).toBeNull()
 
@@ -521,9 +570,9 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ Settings modal Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── Dialogs ─────────────────────────────────────────────────────────────────
 
-  it('showSettings is false by default', async () => {
+  it('no dialog is open at first', async () => {
     setUrlParams({ id: '1' })
     store.isLoading = false
     store.layoutSettings = makeLayoutSettings()
@@ -532,13 +581,31 @@ describe('TimelineApp', () => {
     await flushPromises()
     await wrapper.vm.$nextTick()
 
-    const vm = wrapper.vm as any
-    expect(vm.showSettings).toBe(false)
+    expect((wrapper.vm as any).dialog).toBeNull()
 
     wrapper.unmount()
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ View modal close Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  it('Ctrl+Shift+A opens ⋯; Shift all items reports back in a toast and reloads', async () => {
+    const wrapper = await mountReady()
+    const reload = vi.spyOn(store, 'loadTimelineData').mockResolvedValue(undefined)
+
+    press('A', { ctrlKey: true, shiftKey: true })
+    await flushPromises()
+    await wrapper.find('.tb-menu [data-cmd="shiftItems"]').trigger('click')
+    const modal = wrapper.findComponent({ name: 'ShiftItemsModal' })
+    expect(modal.exists()).toBe(true)
+
+    modal.vm.$emit('shifted', 5, 'Shifted 12 items by +5 years.')
+    modal.vm.$emit('close')
+    await flushPromises()
+    expect(wrapper.find('.toasts').text()).toBe('Shifted 12 items by +5 years.')
+    expect(reload).toHaveBeenCalledWith(42)
+    expect(wrapper.findComponent({ name: 'ShiftItemsModal' }).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // ── View modal close ────────────────────────────────────────────────────────
 
   it('clears viewItemId when set to null', async () => {
     setUrlParams({ id: '1' })
@@ -562,7 +629,37 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  // ── Year calendar toggle ───────────────────────────────────────────────────
+  // ── Undo a deletion ─────────────────────────────────────────────────────────
+
+  it('Undo puts a deleted item back', async () => {
+    const wrapper = await mountReady()
+    store.lastDeleted = deleted()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('#undo-delete-bar .undo-text').text()).toBe('Deleted Lost')
+
+    await wrapper.find('.undo-btn').trigger('click')
+    await flushPromises()
+    expect(store.items.map(i => i.Id)).toEqual(['gone'])
+    expect(wrapper.find('#undo-delete-bar').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('an undo that fails says why, and the bar stays for another try', async () => {
+    const wrapper = await mountReady()
+    store.lastDeleted = deleted()
+    vi.mocked(BackendAPI.SaveItem).mockResolvedValueOnce({ status: 'error', message: 'locked' } as any)
+    await wrapper.vm.$nextTick()
+
+    await wrapper.find('.undo-btn').trigger('click')
+    await flushPromises()
+    expect(store.loadNotice).toEqual({ title: '"Lost" could not be restored', message: 'locked' })
+    expect(logError).toHaveBeenCalledWith('TimelineApp: undoDelete', expect.any(Error))
+    expect(store.items).toEqual([])
+    expect(wrapper.find('#undo-delete-bar').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  // ── Year calendar toggle ────────────────────────────────────────────────────
 
   it('yearCalendarOpen is false by default', async () => {
     setUrlParams({ id: '1' })
@@ -632,7 +729,7 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  // ── centerAbsoluteTime watcher → SetCalendarYear (debounced) ──────────────
+  // ── centerAbsoluteTime watcher → SetCalendarYear (debounced) ────────────────
 
   it('watcher calls SetCalendarYear after centerAbsoluteTime changes year (debounced)', async () => {
     vi.useFakeTimers()
@@ -690,20 +787,6 @@ describe('TimelineApp', () => {
 
   // ── Keyboard shortcuts (BL-39) ──────────────────────────────────────────────
 
-  const press = (key: string, init: KeyboardEventInit = {}) =>
-    window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
-
-  async function mountReady(items: any[] = [], params: Record<string, string> = { id: '1' }) {
-    setUrlParams(params)
-    store.isLoading = false
-    store.layoutSettings = makeLayoutSettings({ TimelineAnimateOnJumpToYear: false })
-    store.currentProject = { Id: 42, Title: 'T', Author: '', Description: '', StartYear: 0, Color: null, CalendarId: 'cal_x' } as any
-    store.items = items
-    const wrapper = mountApp()
-    await flushPromises()
-    return wrapper
-  }
-
   it('N opens the type picker; the pick opens the edit window at the NOW line; Shift+N repeats it', async () => {
     const wrapper = await mountReady()
     store.centerAbsoluteTime = 1234.5
@@ -754,7 +837,7 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  // ── Reference window (BL-66) ──────────────────────────────────────────────
+  // ── Reference window (BL-66) ────────────────────────────────────────────────
 
   it('R opens the reference picker', async () => {
     const wrapper = await mountReady()
@@ -768,10 +851,15 @@ describe('TimelineApp', () => {
     const wrapper = await mountReady([], { id: '1', readOnly: '1' })
     expect(store.readOnly).toBe(true)
     expect(wrapper.find('.title-bar__name').text()).toMatch(/ \(reference\)$/)
-    for (const cls of ['settings', 'tags', 'mass-add', 'reference', 'year-cal'])
-      expect(wrapper.find(`.strip-btn--${cls}`).exists(), cls).toBe(false)
+    store.railPins = { top: ['archive', 'characters'], bottom: [] }
+    await wrapper.vm.$nextTick()
+    for (const sel of ['.st-new', '.strip-btn--settings', '.strip-btn--nav-archive'])
+      expect(wrapper.find(sel).exists(), sel).toBe(false)
     expect(wrapper.find('.strip-btn--filter').exists()).toBe(true)
-    expect(wrapper.findComponent({ name: 'TimelineActionsMenu' }).exists()).toBe(false)
+    expect(wrapper.find('.strip-btn--nav-characters').exists()).toBe(true)
+    // ⋯ keeps only what reads: no tags, mass add, year calendar, reference or every-item edits
+    await wrapper.find('.tb-more').trigger('click')
+    expect(menuRows(wrapper)).toEqual(['characters', 'relations', 'map', 'miniMode', 'panels', 'sidebar'])
 
     press('n'); press('N', { shiftKey: true }); press('r'); press(',', { ctrlKey: true }); press('t'); press('M', { shiftKey: true })
     await wrapper.vm.$nextTick()
@@ -795,11 +883,21 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
+  it('a ChromeThemeChanged push refetches the layout this timeline follows', async () => {
+    const wrapper = await mountReady()
+    ;(BackendAPI.GetTimelineLayout as ReturnType<typeof vi.fn>).mockResolvedValue(makeLayoutSettings({ Id: 'ls_jade' }))
+    for (const l of hostListeners.slice()) l({ action: 'ChromeThemeChanged', payload: {} })
+    await flushPromises()
+    expect(BackendAPI.GetTimelineLayout).toHaveBeenCalledWith(42)
+    expect(store.layoutSettings?.Id).toBe('ls_jade')
+    wrapper.unmount()
+  })
+
   it('a reference item from the canvas opens the view modal on the reference timeline, view only', async () => {
     const wrapper = await mountReady()
     store.reference = { project: { Id: 42, Title: 'Ref' } as any, items: [], shift: 0 }
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.strip-btn--reference').classes()).toContain('strip-btn--tool-active')
+    await wrapper.find('.tb-more').trigger('click')
+    expect(wrapper.find('.tb-menu [data-cmd="reference"]').attributes('aria-checked')).toBe('true')
 
     wrapper.findComponent({ name: 'TimelineCanvas' }).vm.$emit('view-reference-item', 'ref-item')
     await wrapper.vm.$nextTick()
@@ -808,15 +906,20 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  it('a sidebar button lights while its window or dialog is up', async () => {
+  it('a rail button lights while its window or dialog is up, and a click on a lit window closes it', async () => {
     const wrapper = await mountReady()
+    store.railPins = { top: ['archive'], bottom: [] }
+    await wrapper.vm.$nextTick()
     const lit = (cls: string) => wrapper.find(cls).classes().includes('strip-btn--tool-active')
-    expect(lit('.strip-btn--tags')).toBe(false)
-    await wrapper.find('.strip-btn--tags').trigger('click')
-    expect(lit('.strip-btn--tags')).toBe(true)
+    expect(lit('.strip-btn--settings')).toBe(false)
+    await wrapper.find('.strip-btn--settings').trigger('click')
+    expect(lit('.strip-btn--settings')).toBe(true)
+
     for (const l of hostListeners.slice()) l({ action: 'WindowOpened', payload: { Window: 'archive' } })
     await wrapper.vm.$nextTick()
     expect(lit('.strip-btn--nav-archive')).toBe(true)
+    await wrapper.find('.strip-btn--nav-archive').trigger('click')
+    expect(BackendAPI.OpenArchiveWindow).toHaveBeenCalledWith(42, true)   // `true`: the host closes it if it is up
     wrapper.unmount()
   })
 
@@ -830,20 +933,79 @@ describe('TimelineApp', () => {
     wrapper.unmount()
   })
 
-  it('the pan-speed box clamps what you type before saving it', async () => {
+  // ── Layout ──────────────────────────────────────────────────────────────────
+
+  it('Panels in ⋯, or Shift+P, shows and hides the panels over the timeline, remembered per timeline', async () => {
     const wrapper = await mountReady()
-    const save = vi.spyOn(store, 'savePanSpeed').mockResolvedValue(undefined)
-    const input = wrapper.find('#pan-speed input')
-    const el = input.element as HTMLInputElement
+    expect(wrapper.find('.gallery-panel-stub').exists()).toBe(true)
 
-    el.value = '99999'
-    await input.trigger('change')
-    expect(save).toHaveBeenLastCalledWith(5000)
+    await wrapper.find('.tb-more').trigger('click')
+    expect(wrapper.find('.tb-menu [data-cmd="panels"]').attributes('aria-checked')).toBe('true')
+    await wrapper.find('.tb-menu [data-cmd="panels"]').trigger('click')
+    expect(wrapper.find('.gallery-panel-stub').exists()).toBe(false)
+    expect(wrapper.find('.timeline-canvas-stub').exists()).toBe(true)
+    expect(BackendAPI.SetMiscSetting).toHaveBeenCalledWith('panels_open', '0', 42)
 
-    el.value = ''            // a blank box is not 0 px/s — that would freeze panning outright
-    await input.trigger('change')
-    expect(save).toHaveBeenLastCalledWith(400)
-    expect(el.value).toBe('400')
+    press('P', { shiftKey: true })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.gallery-panel-stub').exists()).toBe(true)
+    expect(BackendAPI.SetMiscSetting).toHaveBeenCalledWith('panels_open', '1', 42)
+    wrapper.unmount()
+  })
+
+  it('a pin in ⋯ puts the command on the sidebar, lit with its window; Arrange sidebar… opens from ⋯ and from a right-click on the sidebar', async () => {
+    const wrapper = await mountReady()
+    // The four windows are pinned until the user says otherwise (the mock answers '0' for the never-saved row)
+    expect(wrapper.findAll('.strip-btn').map(b => b.text())).toEqual(['Timeline', 'Filter', 'Characters', 'Relations', 'Map', 'Archive', 'Help', 'Settings'])
+    store.railPins = { top: [], bottom: [] }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.strip-btn--nav-characters').exists()).toBe(false)
+
+    await wrapper.find('.tb-more').trigger('click')
+    const pin = wrapper.findAll('.tb-menu .tb-row').find(r => r.find('[data-cmd="characters"]').exists())!.find('.tb-pin')
+    await pin.trigger('click')
+    expect(BackendAPI.SetMiscSetting).toHaveBeenCalledWith('rail_pins', '{"top":["characters"],"bottom":[]}', 0)
+    expect(wrapper.find('.strip-btn--nav-characters').exists()).toBe(true)
+    for (const l of hostListeners.slice()) l({ action: 'WindowOpened', payload: { Window: 'characters' } })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.strip-btn--nav-characters').classes()).toContain('strip-btn--tool-active')
+
+    await wrapper.find('.tb-menu [data-cmd="sidebar"]').trigger('click')
+    expect(wrapper.findComponent({ name: 'ArrangeSidebarModal' }).exists()).toBe(true)
+    await wrapper.find('[data-cancel]').trigger('click')
+    expect(wrapper.findComponent({ name: 'ArrangeSidebarModal' }).exists()).toBe(false)
+
+    await wrapper.find('.activity-strip').trigger('contextmenu')
+    expect(wrapper.findComponent({ name: 'ArrangeSidebarModal' }).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('the status bar holds New item and Search: each runs its command, Search is lit while the panel is up', async () => {
+    const wrapper = await mountReady()
+    expect(wrapper.find('.st-new').attributes('data-tip')).toBe('New item (N)')
+    await wrapper.find('.st-new').trigger('click')
+    expect(wrapper.findComponent({ name: 'ItemTypePickerModal' }).exists()).toBe(true)
+    wrapper.findComponent({ name: 'ItemTypePickerModal' }).vm.$emit('close')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.st-search').classes()).not.toContain('on')
+    await wrapper.find('.st-search').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'TimelineSearchPanel' }).exists()).toBe(true)
+    expect(wrapper.find('.st-search').classes()).toContain('on')
+    wrapper.unmount()
+  })
+
+  it('reading view comes back the way the timeline was left, and the toolbar leads out of it', async () => {
+    store.settings = { TimelineMinimised: true } as any
+    const wrapper = await mountReady()
+    expect(wrapper.find('.mini-timeline-layout').exists()).toBe(true)
+    expect(wrapper.find('.timeline-splitpanes-wrapper').exists()).toBe(false)
+
+    await wrapper.find('.tb-btn--reading').trigger('click')
+    expect(BackendAPI.SaveTimelineMinimised).toHaveBeenCalledWith(42, false)
+    expect(wrapper.find('.mini-timeline-layout').exists()).toBe(false)
+    expect(wrapper.find('.timeline-splitpanes-wrapper').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -854,6 +1016,7 @@ describe('TimelineApp', () => {
     await store.setLowResourceMode(true)
     await wrapper.vm.$nextTick()
     expect(wrapper.findComponent({ name: 'TimelineMinimap' }).exists()).toBe(false)
+    expect(wrapper.find('#timeline-overview').exists()).toBe(false)   // its room goes to the canvas
     // timelineId 0 = app-wide, not per timeline
     expect(BackendAPI.SetMiscSetting).toHaveBeenCalledWith('low_resource_mode', '1', 0)
     wrapper.unmount()

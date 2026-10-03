@@ -38,6 +38,7 @@ namespace StoryTimelineMk2.Bridge
                 case "ToggleFullscreen":         HandleToggleFullscreen(message); break;
                 case "ToggleCustomScaling":      HandleToggleCustomScaling(message); break;
                 case "SaveChromeTheme":          HandleSaveChromeTheme(message); break;
+                case "SaveAppThemes":            HandleSaveAppThemes(message); break;
                 case "TriggerTestAchievement":   HandleTriggerTestAchievement(message); break;
                 case "TriggerRandomAchievement": HandleTriggerRandom(message, "achievement"); break;
                 case "TriggerRandomMilestone":   HandleTriggerRandom(message, "milestone"); break;
@@ -51,6 +52,7 @@ namespace StoryTimelineMk2.Bridge
                 case "ImportCalendarFile":       HandleImportCalendarFile(message); break;
                 case "AddImagesToItem":          HandleAddImagesToItem(message); break;
                 case "SetCharacterPortraitFromPath": HandleSetCharacterPortraitFromPath(message); break;
+                case "SetMapPictureFromPath":    HandleSetMapPictureFromPath(message); break;
                 default: return false;
             }
             return true;
@@ -141,37 +143,24 @@ namespace StoryTimelineMk2.Bridge
             ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
+        // Both arrive fire-and-forget (BackendAPI.send), so there is no reply to give; the host
+        // applies the flipped setting to its window through OnSettingsApplied.
         private void HandleToggleFullscreen(BridgeMessage message)
-        {
-            var settings = ToggleSetting(message, s => s.IsFullscreen = !s.IsFullscreen);
-            if (settings != null)
-                ReplyToVue(message.MessageId, new { status = "ok", isFullscreen = settings.IsFullscreen });
-        }
+            => ToggleSetting(message, s => s.IsFullscreen = !s.IsFullscreen);
 
         private void HandleToggleCustomScaling(BridgeMessage message)
-        {
-            var settings = ToggleSetting(message, s => s.UseCustomScaling = !s.UseCustomScaling);
-            if (settings != null)
-                ReplyToVue(message.MessageId, new
-                {
-                    status = "ok",
-                    useCustomScaling = settings.UseCustomScaling,
-                    scale = settings.UseCustomScaling && settings.CustomScale > 0 ? settings.CustomScale : 1.0f,
-                });
-        }
+            => ToggleSetting(message, s => s.UseCustomScaling = !s.UseCustomScaling);
 
-        /// <returns>null when the payload named no timeline.</returns>
-        private SettingsItem? ToggleSetting(BridgeMessage message, Action<SettingsItem> flip)
+        private void ToggleSetting(BridgeMessage message, Action<SettingsItem> flip)
         {
             int timelineId = message.Payload.TryGetProperty("timelineId", out var tlEl) ? tlEl.GetInt32() : 0;
-            if (timelineId == 0) return null;
+            if (timelineId == 0) return;
 
             var settingsRepo = new SettingsRepo();
             var settings = settingsRepo.GetOrCreateSettings(timelineId);
             flip(settings);
             settingsRepo.SaveSettings(settings);
             OnSettingsApplied?.Invoke(settings);
-            return settings;
         }
 
         // ── App config ─────────────────────────────────────────────────────────
@@ -188,6 +177,30 @@ namespace StoryTimelineMk2.Bridge
             AppConfig.Instance.ThemeInitialized = true;
             AppConfig.Instance.Save();
             OnChromeThemeApplied?.Invoke();
+            // Every open page recolours itself from this, and a timeline that follows the theme
+            // refetches its layout (D-47). The forms are the host's, through the hook above.
+            BridgeHub.Broadcast("ChromeThemeChanged", theme);
+            ReplyToVue(message.MessageId, new { status = "ok" });
+        }
+
+        /// <summary>
+        /// The user's own themes and which theme the applied one came from (D-49), replaced whole:
+        /// the dialog owns the list. `themes` is required, so an empty payload fails before the write.
+        /// </summary>
+        private void HandleSaveAppThemes(BridgeMessage message)
+        {
+            var themes = JsonSerializer.Deserialize<List<SavedAppTheme>>(
+                message.Payload.GetProperty("themes").GetRawText(), _jsonOpts) ?? new();
+            if (themes.Any(t => string.IsNullOrWhiteSpace(t.Id) || string.IsNullOrWhiteSpace(t.Name)))
+            {
+                ReplyToVue(message.MessageId, new { status = "error", message = "Every theme needs an id and a name" });
+                return;
+            }
+            var cfg = AppConfig.Instance;
+            cfg.Themes = themes;
+            cfg.ActiveThemeId = message.Payload.TryGetProperty("activeThemeId", out var active)
+                && active.ValueKind == JsonValueKind.String ? active.GetString() : null;
+            cfg.Save();
             ReplyToVue(message.MessageId, new { status = "ok" });
         }
 
@@ -305,21 +318,48 @@ namespace StoryTimelineMk2.Bridge
 
         /// <summary>
         /// The browser half of <c>SetCharacterPortrait</c> (BL-15): the page uploads the file first,
-        /// so this one gets a path instead of opening a dialog. Desktop keeps its own handler in
-        /// MessageRouter because there the dialog is the whole point.
+        /// so this one gets a path instead of opening a dialog. The desktop's handler in
+        /// MessageRouter opens the dialog and then calls the same <see cref="ImportPortrait"/>.
         /// </summary>
         private void HandleSetCharacterPortraitFromPath(BridgeMessage message)
         {
             string characterId = message.Payload.GetProperty("characterId").GetString()!;
-            string filePath = message.Payload.GetProperty("path").GetString()!;
-            if (!File.Exists(filePath)) throw new FileNotFoundException($"File not found: {filePath}", filePath);
+            ReplyToVue(message.MessageId, new { status = "ok", Picture = ImportPortrait(characterId, RequiredPath(message)) });
+        }
 
+        /// <summary>
+        /// Copies the file into the media folder and makes it the character's portrait. The
+        /// portrait it replaced, if any, is deleted with its file.
+        /// </summary>
+        internal static MediaItem ImportPortrait(string characterId, string filePath)
+        {
             var mediaRepo = new MediaRepo();
             var picture = mediaRepo.ImportAndSaveMedia(filePath, Path.GetFileNameWithoutExtension(filePath), "");
             string? replaced = new CharacterRepo().SetPortrait(characterId, picture.Id);
             if (replaced != null) mediaRepo.DeleteMedia(replaced);
+            return picture;
+        }
 
-            ReplyToVue(message.MessageId, new { status = "ok", Picture = picture });
+        /// <summary>The browser half of <c>SetMapPicture</c> (BL-16), paired the same way as the portrait.</summary>
+        private void HandleSetMapPictureFromPath(BridgeMessage message)
+        {
+            string mapId = message.Payload.GetProperty("mapId").GetString()!;
+            ReplyToVue(message.MessageId, new { status = "ok", Map = ImportMapPicture(mapId, RequiredPath(message)) });
+        }
+
+        /// <summary>
+        /// Copies the file into the media folder and points the map at it. The map is looked up
+        /// first, so a bad id imports nothing. Returns the saved map with its drawable views built,
+        /// so the canvas can just draw.
+        /// </summary>
+        internal static MapItem ImportMapPicture(string mapId, string filePath)
+        {
+            var maps = new MapRepo();
+            var map = maps.GetMap(mapId, ensureViews: false)
+                ?? throw new InvalidOperationException($"There is no map with id '{mapId}'.");
+            map.PictureId = new MediaRepo().ImportAndSaveMedia(filePath, Path.GetFileNameWithoutExtension(filePath), "").Id;
+            maps.SaveMap(map);
+            return maps.GetMap(mapId)!;
         }
 
         private static string RequiredPath(BridgeMessage message)

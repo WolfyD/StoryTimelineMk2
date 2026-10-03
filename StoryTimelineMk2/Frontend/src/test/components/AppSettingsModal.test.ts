@@ -235,8 +235,86 @@ describe('AppSettingsModal — backup section', () => {
 
   it('emits close when Close button is clicked', async () => {
     const wrapper = await mountModal()
-    await wrapper.find('.btn-cancel').trigger('click')
+    await wrapper.find('[data-cancel]').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+})
+
+describe('AppSettingsModal — copying over another database', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  const button = (wrapper: Awaited<ReturnType<typeof mountModal>>, text: string) =>
+    wrapper.findAll('button').find(b => b.text().includes(text))!
+
+  it('asks first, and only copies over it on a yes', async () => {
+    vi.mocked(BackendAPI.BrowseDataFolder).mockResolvedValue({ path: 'D:/other' })
+    vi.mocked(BackendAPI.MoveDataFolder)
+      .mockResolvedValueOnce({ status: 'exists' })
+      .mockResolvedValue({ status: 'ok' })
+    const wrapper = await mountModal()
+    await button(wrapper, 'Browse').trigger('click')
+    await flushPromises()
+
+    await button(wrapper, 'Copy data here').trigger('click')
+    await flushPromises()
+    // A plain click must not arrive as the overwrite flag — the handler's first argument is the event.
+    expect(BackendAPI.MoveDataFolder).toHaveBeenLastCalledWith('D:/other', false)
+    expect(wrapper.text()).toContain('Replace the database in that folder?')
+    expect(wrapper.text()).toContain('D:/other already holds')
+
+    await button(wrapper, 'Replace it').trigger('click')
+    await flushPromises()
+    expect(BackendAPI.MoveDataFolder).toHaveBeenLastCalledWith('D:/other', true)
+    expect(wrapper.text()).not.toContain('Replace the database in that folder?')
+    expect(wrapper.text()).toContain('Data copied and folder switched')
+    wrapper.unmount()
+  })
+
+  it('leaves everything as it was on a no', async () => {
+    vi.mocked(BackendAPI.BrowseDataFolder).mockResolvedValue({ path: 'D:/other' })
+    vi.mocked(BackendAPI.MoveDataFolder).mockResolvedValue({ status: 'exists' })
+    const wrapper = await mountModal()
+    await button(wrapper, 'Browse').trigger('click')
+    await flushPromises()
+    await button(wrapper, 'Copy data here').trigger('click')
+    await flushPromises()
+
+    await button(wrapper, 'Cancel').trigger('click')
+    await flushPromises()
+    expect(BackendAPI.MoveDataFolder).toHaveBeenCalledOnce()
+    expect(wrapper.text()).not.toContain('Replace the database in that folder?')
+    expect((wrapper.find('.path-input').element as HTMLInputElement).value).toBe('D:/other')
+    wrapper.unmount()
+  })
+})
+
+describe('AppSettingsModal — show frame rate', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  const fpsBox = (wrapper: Awaited<ReturnType<typeof mountModal>>) =>
+    wrapper.findAll('.toggle-label').find(l => l.text() === 'Show frame rate')!.find('input')
+
+  it('starts from the saved setting', async () => {
+    vi.mocked(BackendAPI.GetMiscSetting).mockImplementation(async key => ({ status: 'ok', value: key === 'show_fps' ? '1' : '0' }))
+    const wrapper = await mountModal()
+    expect(BackendAPI.GetMiscSetting).toHaveBeenCalledWith('show_fps', 0)
+    expect((fpsBox(wrapper).element as HTMLInputElement).checked).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('saves app-wide when ticked', async () => {
+    vi.mocked(BackendAPI.GetMiscSetting).mockResolvedValue({ status: 'ok', value: '0' })
+    const wrapper = await mountModal()
+    await fpsBox(wrapper).setValue(true)
+    await flushPromises()
+    expect(BackendAPI.SetMiscSetting).toHaveBeenCalledWith('show_fps', '1', 0)
     wrapper.unmount()
   })
 })

@@ -260,12 +260,13 @@ export async function settledRuler(page: Page): Promise<string[]> {
 	throw new Error('the ruler never settled')
 }
 
+/** The status bar names the rung in title case ("Months"); LADDER keys are the format keys. */
 export const rungOnScreen = async (page: Page) =>
-	((await page.locator('#timeline-lod-container p').textContent()) ?? '').replace('LoD level:', '').trim()
+	((await page.locator('#timeline-lod-container .st-lod').textContent()) ?? '').trim().toUpperCase()
 
 /** Walks the ± buttons to a rung, the way a user would. */
 export async function setRung(page: Page, rung: string): Promise<void> {
-	const buttons = page.locator('#timeline-lod-container .button')
+	const buttons = page.locator('#timeline-lod-container button')
 	for (let guard = 0; guard <= LADDER.length; guard++) {
 		const now = await rungOnScreen(page)
 		if (now === rung) return
@@ -277,6 +278,7 @@ export async function setRung(page: Page, rung: string): Promise<void> {
 }
 
 export async function jumpToYear(page: Page, year: number): Promise<void> {
-	await page.locator('#jump-to-year-input').fill(String(year))
-	await page.locator('#jump-to-year-button').click()
+	const input = page.locator('#jump-to-year-input')
+	await input.fill(String(year))
+	await input.press('Enter')
 }

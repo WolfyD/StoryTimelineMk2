@@ -32,10 +32,25 @@ export interface ChromeTheme {
     appRadius: string
     appRadiusSm: string
     appRadiusLg: string
+    /** Layout preset a timeline follows while not locked to its own; absent = Dark/Light by the background. */
+    layoutPresetId?: string
+    /** CSS font stack for the whole UI; absent = the system sans (`--font-ui` in main.scss). */
+    appFont?: string
+    /** CSS font stack for the title bar alone (Parchment's Georgia); absent = follows appFont. */
+    tbFont?: string
+}
+
+/** A theme you made and named (D-49). The built-ins are `APP_THEME_PRESETS` in useAppTheme.ts. */
+export interface SavedAppTheme {
+    id: string
+    name: string
+    theme: ChromeTheme
 }
 
 export interface TimelineProjectContainer {
     data: TimelineProject[]
+    /** Items per timeline id, as the status bar counts them; empty timelines are absent. */
+    itemCounts?: Record<number, number>
 }
 
 export interface TimelineProject {

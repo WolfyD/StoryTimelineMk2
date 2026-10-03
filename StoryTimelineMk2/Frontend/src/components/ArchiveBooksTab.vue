@@ -8,6 +8,7 @@ import { PhBookOpenText, PhBooks, PhFloppyDisk, PhMagnifyingGlass, PhPlus, PhTra
 import { BackendAPI } from '@/bridge/api'
 import { useSideWidth } from '@/composables/useSideWidth'
 import type { TrashEntry } from '@/utils/archiveItems'
+import { plural } from '@/utils/plural'
 import ArchiveItemLinks from '@/components/ArchiveItemLinks.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import type { Book, Chapter, Story, TimelineItem } from '@/types/models'
@@ -47,7 +48,6 @@ const filtered = computed(() => {
         : props.books
 })
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 const chapterKey = (c: Chapter) => `${c.Number}\u0000${c.Title ?? ''}`
 
 function rowSub(b: Book) {

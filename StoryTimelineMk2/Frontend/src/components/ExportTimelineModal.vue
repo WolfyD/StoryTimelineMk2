@@ -152,7 +152,7 @@ const dayTotal = (d: { added: number; changed: number; removed: number }) => d.a
 
 <template>
     <BaseModal
-        :title="hasSession ? 'Export' : 'Export Timeline'"
+        :title="hasSession ? 'Export' : 'Export timeline'"
         :width="hasSession ? 'min(540px, 94vw)' : 'min(460px, 92vw)'"
         @close="emit('close')"
     >
@@ -168,16 +168,23 @@ const dayTotal = (d: { added: number; changed: number; removed: number }) => d.a
         </div>
 
         <div v-if="tab === 'timeline'" class="modal-body">
-            <p class="desc">Exporting <strong>{{ title }}</strong> as a <code>.stlm</code> archive.</p>
-            <label class="checkbox-row">
-                <input type="checkbox" v-model="includeIds" />
-                <span>Include internal IDs <span class="hint">(allows exact restore — replaces matching timeline on import)</span></span>
+            <p class="desc">Saves <strong>{{ title }}</strong> as one <code>.stlm</code> file.</p>
+            <!-- What the file is for, rather than the internal IDs that decide it. -->
+            <fieldset class="choice">
+                <legend>What is it for?</legend>
+                <label class="choice-row">
+                    <input v-model="includeIds" type="radio" name="export-kind" :value="false" />
+                    <span>A copy to share<span class="hint">Always comes in as a new timeline.</span></span>
+                </label>
+                <label class="choice-row">
+                    <input v-model="includeIds" type="radio" name="export-kind" :value="true" />
+                    <span>A backup<span class="hint">Importing it later restores this timeline to how it is now.</span></span>
+                </label>
+            </fieldset>
+            <label class="choice-row">
+                <input v-model="includeMedia" type="checkbox" />
+                <span>Include pictures<span class="hint">Makes the file much bigger.</span></span>
             </label>
-            <label class="checkbox-row">
-                <input type="checkbox" v-model="includeMedia" />
-                <span>Include media files <span class="hint">(embeds images in the archive; larger file)</span></span>
-            </label>
-            <p class="info-hint">Without IDs the timeline is always imported as a new entry, even if one with the same name exists.</p>
         </div>
 
         <div v-else class="modal-body">
@@ -241,13 +248,13 @@ const dayTotal = (d: { added: number; changed: number; removed: number }) => d.a
         </div>
 
         <template #footer>
-            <button class="btn btn-cancel" data-cancel @click="emit('close')">Cancel</button>
+            <button class="btn btn--ghost" type="button" data-cancel @click="emit('close')">Cancel</button>
             <button
-                class="btn btn-primary" data-primary
+                class="btn btn--primary" type="button" data-primary
                 :disabled="isWorking || (tab === 'session' && !sessionTotal)"
                 @click="confirm"
             >
-                {{ isWorking ? 'Exporting…' : 'Choose destination & export' }}
+                {{ isWorking ? 'Exporting…' : 'Choose where to save' }}
             </button>
         </template>
     </BaseModal>
@@ -255,15 +262,20 @@ const dayTotal = (d: { added: number; changed: number; removed: number }) => d.a
 
 <style scoped lang="scss">
 .modal-body {
-    padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; color: var(--app-text, #e2e8f0);
+    padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; color: var(--app-text);
 }
-.desc { margin: 0; font-size: 13px; color: var(--app-text-muted, #94a3b8); }
-.info-hint { margin: 4px 0 0; font-size: 11px; color: var(--app-text-dim, #4a6080); line-height: 1.5; }
-.error { margin: 0; font-size: 12px; color: var(--app-danger, #d16a6a); }
-.checkbox-row {
-    display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13px;
-    input[type="checkbox"] { width: 15px; height: 15px; cursor: pointer; accent-color: var(--app-accent, #3b6ec4); }
-    .hint { font-size: 11px; color: var(--app-text-dim, #4a6080); }
+.desc { margin: 0; font-size: var(--fs-md); color: var(--app-text-muted); }
+.info-hint { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--app-text-dim); line-height: 1.5; }
+.error { margin: 0; font-size: var(--fs-sm); color: var(--app-danger-hover); }
+.choice {
+    display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; border: 0;
+    legend { padding: 0; margin-bottom: 8px; font-size: var(--fs-sm); color: var(--app-text-muted); }
+}
+.choice-row {
+    display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: var(--fs-md);
+    input { width: 15px; height: 15px; margin: 1px 0 0; cursor: pointer; }
+    > span { display: flex; flex-direction: column; gap: 2px; }
+    .hint { font-size: var(--fs-sm); color: var(--app-text-dim); }
 }
 
 .tab-bar {
@@ -354,18 +366,4 @@ const dayTotal = (d: { added: number; changed: number; removed: number }) => d.a
 .op--update { color: #d8b45c; }
 .op--delete { color: #d16a6a; }
 .entry-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.btn {
-    font-size: 13px; font-weight: 500; padding: 6px 16px;
-    border-radius: 5px; cursor: pointer; border: none; transition: background 0.15s, opacity 0.15s;
-    &:disabled { opacity: 0.4; cursor: not-allowed; }
-}
-.btn-cancel {
-    background: transparent; color: var(--app-text-muted, #94a3b8); border: 1px solid var(--app-border, #2d3a56);
-    &:hover:not(:disabled) { background: #ffffff0e; color: var(--app-text, #e2e8f0); }
-}
-.btn-primary {
-    background: var(--app-save-accent, #446b40); color: #e8f5e5;
-    &:hover:not(:disabled) { background: var(--app-save-accent-hover, #52804c); }
-}
 </style>

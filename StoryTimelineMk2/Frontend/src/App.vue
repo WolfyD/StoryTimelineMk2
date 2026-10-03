@@ -4,7 +4,7 @@
 	import WindowTitleBar from "./components/WindowTitleBar.vue";
 	import { BackendAPI, logError, type BridgeError } from "./bridge/api";
 	import { ref, onMounted } from "vue";
-	import { PhTrayArrowUp, PhTrayArrowDown, PhFileArrowDown, PhGitDiff, PhPlusCircle, PhPlayCircle, PhCalendarDots, PhCalendarBlank, PhGear, PhDatabase } from "@phosphor-icons/vue";
+	import { PhTrayArrowUp, PhTrayArrowDown, PhFileArrowDown, PhGitDiff, PhPlusCircle, PhPlayCircle, PhCalendarDots, PhCalendarCheck, PhCalendarBlank, PhGear, PhDatabase } from "@phosphor-icons/vue";
 	import { useTimelineStore } from '@/stores/timelineStore';
 	import AppSettingsModal from './components/AppSettingsModal.vue';
 	import NotificationContainer from './components/NotificationContainer.vue';
@@ -47,6 +47,14 @@
 		store.loadNotice = { title, message }
 	}
 	const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+	// Which timeline the writer was in last, for the mark on its row. Kept per browser profile, like lastAuthor.
+	const lastOpened = ref(Number(localStorage.getItem('lastOpenedTimeline')) || 0)
+	function openTimeline(id: number) {
+		lastOpened.value = id
+		localStorage.setItem('lastOpenedTimeline', String(id))
+		BackendAPI.OpenTimeline(id)
+	}
 
 	async function HandleImportDatabase() {
 		try {
@@ -100,41 +108,54 @@
 		}
 	}
 
+	// The bridge rejects whatever the backend calls an error, so each of these catches: the global net
+	// would say it in a bare alert and leave the preview dialog open with nothing behind it.
+	const NO_REPLY = 'No response from the backend — check the application log.'
+
 	async function HandleImportTimeline() {
-		const result = await BackendAPI.BrowseAndPreviewTimelineImport()
-		if (result?.status === 'ok' && result.preview) {
-			timelineImportPreview.value = result.preview
+		try {
+			const result = await BackendAPI.BrowseAndPreviewTimelineImport()
+			if (result?.status === 'ok' && result.preview) {
+				timelineImportPreview.value = result.preview
+			}
+		} catch (e) {
+			void logError('App: BrowseAndPreviewTimelineImport', e)
+			notice('That timeline file could not be read', why(e))
 		}
 	}
 
 	async function executeTimelineImport(path: string) {
-		const result = await BackendAPI.ImportTimeline(path)
-		timelineImportPreview.value = null
-		if (result?.status === 'ok') {
+		try {
+			const result = await BackendAPI.ImportTimeline(path)
+			if (result?.status !== 'ok') throw new Error(result?.message ?? NO_REPLY)
 			await HandleGetTimelines()
-		} else {
-			const msg = result?.message ?? 'No response from the backend — check the application log.'
-			void logError('App: ImportTimeline', new Error(msg))
-			notice('Timeline import failed', msg)
+		} catch (e) {
+			void logError('App: ImportTimeline', e)
+			notice('Timeline import failed', why(e))
+		} finally {
+			timelineImportPreview.value = null
 		}
 	}
 
 	// BL-33: a co-writer's .stlc file — what a session changed, not a whole timeline.
 	async function HandleImportSessionChanges() {
-		const result = await BackendAPI.BrowseAndPreviewSessionChanges()
-		if (result?.status === 'ok' && result.preview) {
-			sessionImportPreview.value = result.preview
-		} else if (result?.status !== 'cancelled') {
-			const msg = result?.message ?? 'No response from the backend — check the application log.'
-			void logError('App: BrowseAndPreviewSessionChanges', new Error(msg))
-			notice('Could not read that changes file', msg)
+		try {
+			const result = await BackendAPI.BrowseAndPreviewSessionChanges()
+			if (result?.status === 'ok' && result.preview) {
+				sessionImportPreview.value = result.preview
+			} else if (result?.status !== 'cancelled') {
+				throw new Error(result?.message ?? NO_REPLY)
+			}
+		} catch (e) {
+			void logError('App: BrowseAndPreviewSessionChanges', e)
+			notice('Could not read that changes file', why(e))
 		}
 	}
 
 	async function executeSessionImport(path: string, decisions: Record<string, string>) {
-		const result = await BackendAPI.ApplySessionChanges(path, decisions)
-		sessionImportPreview.value = null
-		if (result?.status === 'ok' && result.result) {
+		try {
+			const result = await BackendAPI.ApplySessionChanges(path, decisions)
+			if (result?.status !== 'ok' || !result.result) throw new Error(result?.message ?? NO_REPLY)
 			const { applied, kept, dropped } = result.result
 			await HandleGetTimelines()
 			notice('Changes applied',
@@ -144,10 +165,11 @@ Kept ${kept} of your own version(s).` : '') +
 					(dropped ? `
 ${dropped} link(s) were dropped — this copy has no matching character, story or chapter.` : ''),
 			)
-		} else {
-			const msg = result?.message ?? 'No response from the backend — check the application log.'
-			void logError('App: ApplySessionChanges', new Error(msg))
-			notice('Applying the changes failed', msg)
+		} catch (e) {
+			void logError('App: ApplySessionChanges', e)
+			notice('Applying the changes failed', why(e))
+		} finally {
+			sessionImportPreview.value = null
 		}
 	}
 
@@ -196,24 +218,42 @@ ${dropped} link(s) were dropped — this copy has no matching character, story o
 	}
 
 	async function doCreateTimeline() {
-		await BackendAPI.CreateNewProject(
-			pendingTitle.value,
-			pendingAuthor.value,
-			pendingCalendarId.value ?? undefined
-		)
+		// Remembered before the create: the author was asked for, and a failed create must not ask again.
 		if (pendingAuthor.value) {
 			localStorage.setItem('lastAuthor', pendingAuthor.value)
+		}
+		let id: number
+		try {
+			id = await BackendAPI.CreateNewProject(
+				pendingTitle.value,
+				pendingAuthor.value,
+				pendingCalendarId.value ?? undefined
+			)
+			// -1 is the backend refusing a name already in use. It used to do nothing at all; the bar
+			// now stays open with the name in it, ready to be changed.
+			if (id < 0) {
+				notice('That name is taken', `There is already a timeline called “${pendingTitle.value}”. Give this one another name.`)
+				return
+			}
+		} catch (e) {
+			void logError('App: CreateNewProject', e)
+			notice('The timeline could not be created', why(e))
+			return
 		}
 		newProjectTitle.value = ''
 		hasCustomCal.value = false
 		newProjectOpen.value = false
 		await HandleGetTimelines()
+		// A new timeline is made to be written in, so it opens; its row is there for the way back.
+		if (id > 0) openTimeline(id)
 	}
 
 	async function HandleGetTimelines() {
-		const container = await BackendAPI.GetAllTimelines();
-		if(container){
-			store.projects = container.data
+		try {
+			await store.loadTimelines()
+		} catch (e) {
+			void logError('App: GetAllTimelines', e)
+			notice('The timelines could not be loaded', why(e))
 		}
 	}
 
@@ -227,7 +267,13 @@ ${dropped} link(s) were dropped — this copy has no matching character, story o
 	<div id="center">
 		<WindowTitleBar title="Story Timeline" />
 		<SplashTitle />
-		<ProjectContainer :timelines="store.projects" @refresh="HandleGetTimelines" />
+		<ProjectContainer
+			:timelines="store.projects"
+			:item-counts="store.projectItemCounts"
+			:last-opened="lastOpened"
+			@refresh="HandleGetTimelines"
+			@open="openTimeline"
+		/>
 		<div id="bottom-menu-container">
 			<div id="import-export-container">
 				<div id="db-menu-container">
@@ -285,7 +331,7 @@ ${dropped} link(s) were dropped — this copy has no matching character, story o
 					<div id="checkbox-div">
 						<input name="CustomCal" id="custom-cal" type="checkbox" v-model="hasCustomCal" aria-label="Has custom calendar" />
 						<label class="cal-icon-label" data-tip="Has custom calendar" for="custom-cal">
-							<PhCalendarDots :size="24" />
+							<component :is="hasCustomCal ? PhCalendarCheck : PhCalendarDots" :size="24" :weight="hasCustomCal ? 'bold' : 'regular'" />
 						</label>
 					</div>
 
@@ -563,15 +609,16 @@ ${dropped} link(s) were dropped — this copy has no matching character, story o
 		padding: 6px;
 		border-radius: 6px;
 		cursor: pointer;
-		background: #f0f2ee;
+		/* The same surface as the name box beside it, so the pair follows the theme together. */
+		background: var(--app-field-bg);
 		color: #79876b;
 		transition: all 0.2s ease;
-		border: 1px solid transparent;
+		border: 1px solid #ccc;
 	}
 
 	/* Hover state for the fake checkbox button */
 	.cal-icon-label:hover {
-		background: #e2e7dc;
+		background: var(--app-hover-bg);
 		box-shadow: 0 0 0 4px rgba(121, 135, 107, 0.15);
 	}
 

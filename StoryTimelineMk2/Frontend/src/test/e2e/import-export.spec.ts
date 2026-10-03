@@ -56,7 +56,7 @@ test.describe('DB import flow', () => {
 
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Database').click()
-    await expect(page.locator('.bm-title')).toContainText('Import Database')
+    await expect(page.locator('.bm-title')).toContainText('Import database')
   })
 
   test('DbImportModal displays preview data from bridge mock', async ({ page }) => {
@@ -79,9 +79,9 @@ test.describe('DB import flow', () => {
 
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Database').click()
-    await expect(page.locator('.bm-title')).toContainText('Import Database')
+    await expect(page.locator('.bm-title')).toContainText('Import database')
 
-    await page.locator('.btn-cancel').click()
+    await page.locator('.bm-footer [data-cancel]').click()
     await expect(page.locator('.bm-title')).not.toBeVisible()
   })
 
@@ -92,9 +92,9 @@ test.describe('DB import flow', () => {
 
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Database').click()
-    await expect(page.locator('.bm-title')).toContainText('Import Database')
+    await expect(page.locator('.bm-title')).toContainText('Import database')
 
-    await page.locator('.btn-danger').click()
+    await page.locator('.bm-footer [data-primary]').click()
     await expect(page.locator('.bm-title')).not.toBeVisible({ timeout: 3000 })
   })
 
@@ -181,7 +181,7 @@ test.describe('Timeline import flow', () => {
     // import-export container. Try the DB menu first.
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Timeline').click()
-    await expect(page.locator('.bm-title')).toContainText('Import Timeline')
+    await expect(page.locator('.bm-title')).toContainText('Import timeline')
   })
 
   test('ImportTimelineModal shows preview data', async ({ page }) => {
@@ -204,13 +204,13 @@ test.describe('Timeline import flow', () => {
 
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Timeline').click()
-    await expect(page.locator('.bm-title')).toContainText('Import Timeline')
+    await expect(page.locator('.bm-title')).toContainText('Import timeline')
 
-    await page.locator('.btn-cancel').click()
+    await page.locator('.bm-footer [data-cancel]').click()
     await expect(page.locator('.bm-title')).not.toBeVisible()
   })
 
-  test('confirming ImportTimeline with no conflict uses btn-primary', async ({ page }) => {
+  test('ImportTimeline with no conflict is a plain Import', async ({ page }) => {
     await injectBridgeMock(page, {
       BrowseAndPreviewTimelineImport: {
         status: 'ok',
@@ -233,12 +233,13 @@ test.describe('Timeline import flow', () => {
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Timeline').click()
 
-    const confirmBtn = page.locator('.btn-primary')
+    const confirmBtn = page.locator('.bm-footer [data-primary]')
     await expect(confirmBtn).toBeVisible()
-    await expect(confirmBtn).toContainText('Import')
+    await expect(confirmBtn).toHaveClass(/btn--primary/)
+    await expect(confirmBtn).toHaveText('Import')
   })
 
-  test('conflict scenario shows btn-danger "Replace & Import"', async ({ page }) => {
+  test('conflict scenario is a red "Replace & import"', async ({ page }) => {
     await injectBridgeMock(page, {
       BrowseAndPreviewTimelineImport: {
         status: 'ok',
@@ -263,7 +264,9 @@ test.describe('Timeline import flow', () => {
 
     await expect(page.locator('.conflict-block')).toBeVisible()
     await expect(page.locator('.conflict-block')).toContainText('My Existing Story')
-    await expect(page.locator('.btn-danger')).toContainText('Replace & Import')
+    const confirmBtn = page.locator('.bm-footer [data-primary]')
+    await expect(confirmBtn).toHaveClass(/btn--danger/)
+    await expect(confirmBtn).toHaveText('Replace & import')
   })
 })
 
@@ -288,8 +291,8 @@ test.describe('DB import — post-import behaviour', () => {
 
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Database').click()
-    await expect(page.locator('.bm-title')).toContainText('Import Database')
-    await page.locator('.btn-danger').click()
+    await expect(page.locator('.bm-title')).toContainText('Import database')
+    await page.locator('.bm-footer [data-primary]').click()
     await page.waitForTimeout(500)
 
     const importIdx = actions.lastIndexOf('ExecuteImportDB')
@@ -308,8 +311,8 @@ test.describe('DB import — post-import behaviour', () => {
 
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Database').click()
-    await expect(page.locator('.bm-title')).toContainText('Import Database')
-    await page.locator('.btn-danger').click()
+    await expect(page.locator('.bm-title')).toContainText('Import database')
+    await page.locator('.bm-footer [data-primary]').click()
 
     // The import modal closes and the notice takes its place.
     await expect(page.locator('.bm-title')).toContainText('Database import failed')
@@ -323,8 +326,8 @@ test.describe('DB import — post-import behaviour', () => {
 
     await page.locator('#db-menu-btn').click()
     await page.getByText('Import Database').click()
-    await expect(page.locator('.bm-title')).toContainText('Import Database')
-    await page.locator('.btn-danger').click()
+    await expect(page.locator('.bm-title')).toContainText('Import database')
+    await page.locator('.bm-footer [data-primary]').click()
 
     await expect(page.locator('.bm-title')).not.toBeVisible({ timeout: 3000 })
     // Project list is restored after the refresh

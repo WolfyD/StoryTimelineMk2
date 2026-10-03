@@ -83,7 +83,7 @@ namespace StoryTimelineMk2.Forms
                     await wv_YearCalendar.EnsureCoreWebView2Async(webEnvironment);
                 }
                 var coreWV = wv_YearCalendar.CoreWebView2!;
-                wv_YearCalendar.DefaultBackgroundColor = Color.FromArgb(15, 23, 42);
+                ApplyChromeColor();
 
                 coreWV.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
 

@@ -461,23 +461,9 @@ const handlers: Record<string, (payload: Payload) => unknown> = {
 	BrowseAndPreviewTimelineImport: () => pickUploadThen('.stlm', 'PreviewTimelineImport'),
 	BrowseAndPreviewSessionChanges: () => pickUploadThen('.stlc,application/json', 'PreviewSessionChanges'),
 
-	ImportDB: async () => {
-		const preview = await pickUploadThen<{ status: string; preview?: { timelineCount: number; itemCount: number; sourcePath: string } }>(
-			'.sqlite,.db,.db3,.sql,.sqlite3,.stlm',
-			'PreviewImportDb',
-		)
-		if (!('preview' in preview) || !preview.preview) return preview
-		const { timelineCount, itemCount, sourcePath } = preview.preview
-		const go = window.confirm(`Import ${timelineCount} timeline(s) and ${itemCount} item(s) from this file?`)
-		return go ? await backend('ExecuteImportDB', { path: sourcePath }) : { status: 'cancelled' }
-	},
-
-	SetCharacterPortrait: async (p) => {
-		const files = await pickFiles('image/*', false)
-		if (!files.length) return { status: 'cancelled' }
-		const path = await upload(files[0]!)
-		return await backend('SetCharacterPortraitFromPath', { characterId: p.characterId, path })
-	},
+	// Pictures — the page picks and uploads, the server imports from the uploaded copy.
+	SetCharacterPortrait: (p) => pickUploadThen('image/*', 'SetCharacterPortraitFromPath', { characterId: p.characterId }),
+	SetMapPicture: (p) => pickUploadThen('image/*', 'SetMapPictureFromPath', { mapId: p.mapId }),
 
 	AddImageToItem: async (p) => {
 		const files = await pickFiles('image/*', true)

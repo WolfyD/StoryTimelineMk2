@@ -22,29 +22,25 @@ namespace StoryTimelineMk2.Database
             return q > 0;
         }
 
+        /// <returns>The new id, or -1 when the title is taken — the page's signal to explain it.</returns>
         public int CreateTimeline(string title, string author = "", string? calendarId = null)
         {
-            if (CheckIfTimelineTitleExists(title)) { return -1; }
-
             using var db = new SqliteConnection(_connString);
+            db.Open();
+            // One transaction for the check and the insert: two pages creating at the same moment
+            // (the browser build has no pump) can neither pass the title check together nor read
+            // each other's id.
+            using var tx = db.BeginTransaction();
+            if (db.QuerySingle<int>("SELECT COUNT(*) FROM timelines WHERE title = @Title", new { Title = title }, tx) > 0)
+                return -1;
 
-            string color = GenerateRandomColor();
             string effectiveCalendarId = string.IsNullOrEmpty(calendarId) ? "cal_default_gregorian" : calendarId;
-
-            TimelineInfo timelineInfo = new TimelineInfo()
-            {
-                Title = title,
-                StartYear = 0,
-                Description = "",
-                Author = author
-            };
-
-            string sql = @"INSERT INTO timelines (title, author, description, start_year, color, calendar_id)
-                            VALUES (@Title, @Author, @Description, @StartYear, @Color, @CalendarId)";
-            db.Execute(sql, new { timelineInfo.Title, timelineInfo.Author, timelineInfo.Description, timelineInfo.StartYear, Color = color, CalendarId = effectiveCalendarId });
-
-            var q = db.QuerySingle<int>("SELECT max(id) FROM timelines;");
-            return q;
+            db.Execute(@"INSERT INTO timelines (title, author, description, start_year, color, calendar_id)
+                         VALUES (@Title, @Author, '', 0, @Color, @CalendarId)",
+                new { Title = title, Author = author, Color = GenerateRandomColor(), CalendarId = effectiveCalendarId }, tx);
+            int id = db.QuerySingle<int>("SELECT last_insert_rowid()", transaction: tx);
+            tx.Commit();
+            return id;
         }
 
         private static string GenerateRandomColor()
@@ -88,32 +84,16 @@ namespace StoryTimelineMk2.Database
             var TL = db.QueryFirst<TimelineInfo>("SELECT * FROM timelines WHERE id = @Id LIMIT 1", new { Id = id });
             var cal = new CalendarRepo().GetCalendarById(TL.CalendarId);
             var set = new SettingsRepo().GetTimelineSettings(id);
-            // When not manually locked, resolve to the built-in preset that matches the app theme.
-            // When locked (user explicitly chose a preset), use the stored value.
-            string effectivePresetId = TL.LayoutSettingsLocked == 0
-                ? (AppConfig.Instance.ChromeTheme.IsDark() ? "ls_dark" : "ls_default")
-                : TL.LayoutSettingsId;
-            var ls = new LayoutSettingsRepo().GetById(effectivePresetId);
+            // Locked (the user chose a preset in Timeline Settings): the stored one. Otherwise the
+            // timeline follows the app theme — LayoutSettingsRepo.ForTheme has the rule.
+            var lsRepo = new LayoutSettingsRepo();
+            var ls = TL.LayoutSettingsLocked == 0
+                ? lsRepo.ForTheme(AppConfig.Instance.ChromeTheme)
+                : lsRepo.GetById(TL.LayoutSettingsId);
             TL.Calendar = cal;
             TL.Settings = set;
             TL.LayoutSettings = ls;
             return TL;
-        }
-
-        public void SaveTimeline(TimelineInfo timeline)
-        {
-            using var db = new SqliteConnection(_connString);
-            string sql = @"
-                INSERT INTO timelines (id, title, author, description, start_year)
-                VALUES (@Id, @Title, @Author, @Description, @StartYear)
-                ON CONFLICT(id) DO UPDATE SET
-                    title = excluded.title,
-                    author = excluded.author,
-                    description = excluded.description,
-                    start_year = excluded.start_year,
-                    updated_at = CURRENT_TIMESTAMP;";
-                    
-            db.Execute(sql, timeline);
         }
 
         public void DeleteTimeline(int id)

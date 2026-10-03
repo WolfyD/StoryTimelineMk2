@@ -10,7 +10,8 @@ namespace StoryTimelineMk2.Server
     /// <summary>
     /// One open page, talking the same JSON the WebView2 bridge talks: <c>{ action, payload,
     /// messageId }</c> in, <c>{ messageId, payload }</c> back for a reply and <c>{ action,
-    /// payload }</c> for an unprompted push. Only the pipe is different.
+    /// payload }</c> for an unprompted push. Only the pipe is different; the dispatching is the
+    /// shared <see cref="BridgeDispatcher"/>.
     /// </summary>
     internal sealed class BridgeSession
     {
@@ -54,13 +55,17 @@ namespace StoryTimelineMk2.Server
         public static async Task RunAsync(WebSocket socket, CancellationToken cancel)
         {
             var outbox = new Outbox();
-            var actions = new DataActions(outbox);
+            // The server has no window to put a box on; a failure with no reply goes to the
+            // terminal the server was started from, and to the log like everything else.
+            var dispatcher = new BridgeDispatcher(new DataActions(outbox), outbox,
+                host: message => NotAvailable(message, outbox),
+                showError: text => Console.Error.WriteLine(text));
             BridgeHub.Register(outbox);
 
             Task pump = PumpAsync(socket, outbox, cancel);
             try
             {
-                await ReceiveAsync(socket, actions, outbox, cancel);
+                await ReceiveAsync(socket, dispatcher, cancel);
             }
             catch (OperationCanceledException)
             {
@@ -80,6 +85,25 @@ namespace StoryTimelineMk2.Server
             }
         }
 
+        /// <summary>
+        /// Windows, file dialogs and the shell have no server equivalent yet (BL-68 phase 3).
+        /// Answer rather than hang, and say which action it was.
+        /// </summary>
+        private static void NotAvailable(BridgeMessage message, IBridgeChannel channel)
+        {
+            Logger.Warn("Bridge/Route", $"Action not available in the browser build: {message.Action}");
+            if (message.MessageId == null) return;
+            channel.Post(new
+            {
+                messageId = message.MessageId,
+                payload = new
+                {
+                    status = "error",
+                    message = $"'{message.Action}' is not available in the browser build yet.",
+                },
+            });
+        }
+
         /// <summary>Drains the outbox to the socket, one message at a time.</summary>
         private static async Task PumpAsync(WebSocket socket, Outbox outbox, CancellationToken cancel)
         {
@@ -91,7 +115,7 @@ namespace StoryTimelineMk2.Server
             }
         }
 
-        private static async Task ReceiveAsync(WebSocket socket, DataActions actions, Outbox outbox,
+        private static async Task ReceiveAsync(WebSocket socket, BridgeDispatcher dispatcher,
                                                CancellationToken cancel)
         {
             byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
@@ -101,7 +125,7 @@ namespace StoryTimelineMk2.Server
                 {
                     string? json = await ReadMessageAsync(socket, buffer, cancel);
                     if (json == null) return;               // the page closed the connection
-                    Dispatch(json, actions, outbox);
+                    dispatcher.Enqueue(json);
                 }
             }
             finally
@@ -132,57 +156,6 @@ namespace StoryTimelineMk2.Server
                 if (result.EndOfMessage) break;
             }
             return Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
-        }
-
-        /// <summary>
-        /// Same contract as the WinForms router: whatever happens, a request that carried a
-        /// messageId gets an answer, because the page's promise is waiting on it.
-        /// </summary>
-        internal static void Dispatch(string json, DataActions actions, IBridgeChannel channel)
-        {
-            BridgeMessage? message;
-            try
-            {
-                message = JsonSerializer.Deserialize<BridgeMessage>(json);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("Bridge/Parse", ex);
-                Console.Error.WriteLine($"Could not parse a message from the page: {ex.Message}");
-                return;
-            }
-            if (message == null) return;
-
-            try
-            {
-                if (actions.TryHandle(message)) return;
-
-                // Windows, file dialogs and the shell have no server equivalent yet (BL-68
-                // phase 3). Answer rather than hang, and say which action it was.
-                Logger.Warn("Bridge/Route", $"Action not available in the browser build: {message.Action}");
-                Reply(channel, message, new
-                {
-                    status = "error",
-                    message = $"'{message.Action}' is not available in the browser build yet.",
-                });
-            }
-            catch (Exception ex)
-            {
-                Logger.Error($"Bridge/{message.Action}", ex);
-                Console.Error.WriteLine($"Action '{message.Action}' failed: {ex}");
-                Reply(channel, message, new
-                {
-                    status = "error",
-                    message = ex.Message,
-                    detail = ex.ToString(),
-                });
-            }
-        }
-
-        private static void Reply(IBridgeChannel channel, BridgeMessage message, object payload)
-        {
-            if (message.MessageId != null)
-                channel.Post(new { messageId = message.MessageId, payload });
         }
     }
 }

@@ -152,15 +152,21 @@ export async function closeWindow(page: Page): Promise<void> {
   }
 }
 
+/** Pick a command from the toolbar's ⋯ menu — the project's windows live there unless pinned to the sidebar. */
+export async function pickFromMore(tl: Page, id: string) {
+  await tl.locator('.tb-more').click()
+  await tl.locator(`.tb-menu [data-cmd="${id}"]`).click()
+}
+
 /**
- * Open the Characters window from the timeline's activity strip and wait for its cast to load.
+ * Open the Characters window from the timeline's ⋯ menu and wait for its cast to load.
  *
  * It waits on the list rather than on a new page: the window is pre-warmed, so in a build with a
  * `dist` folder beside the exe the page is already navigated and sitting on `SetCharactersContext`
  * before anyone clicks. Either way it is only usable once `.ch-list` is up.
  */
 export async function openCharactersPage(tl: Page, ctx: BrowserContext): Promise<Page> {
-  await tl.locator('.strip-btn--nav-chars').click()
+  await pickFromMore(tl, 'characters')
   const page = await waitForNewPage(ctx, 'characters', 15_000)
   await page.bringToFront()
   await expect(page.locator('.ch-list')).toBeVisible({ timeout: 15_000 })
@@ -169,7 +175,7 @@ export async function openCharactersPage(tl: Page, ctx: BrowserContext): Promise
 
 /** The same for the Relations window — ready when its sidebar has its view buttons. */
 export async function openRelationsPage(tl: Page, ctx: BrowserContext): Promise<Page> {
-  await tl.locator('.strip-btn--nav-relations').click()
+  await pickFromMore(tl, 'relations')
   const page = await waitForNewPage(ctx, 'relations', 15_000)
   await page.bringToFront()
   await expect(page.locator('.rel-modes button').first()).toBeVisible({ timeout: 15_000 })

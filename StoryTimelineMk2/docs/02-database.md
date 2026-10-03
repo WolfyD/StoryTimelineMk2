@@ -705,7 +705,6 @@ Nested helper DTOs: `ItemCharacterAppearanceRow` (`ItemRepo.cs:127-133`), `ItemS
 | `CreateTimeline` | `int CreateTimeline(string title, string author = "", string? calendarId = null)` | Returns **-1 if the title already exists**. Inserts with `start_year = 0`, a random HSL-derived color (`GenerateRandomColor`, `TimelineRepo.cs:50-57`), and calendar defaulting to `cal_default_gregorian`. Returns `SELECT max(id)` as the new ID (`TimelineRepo.cs:25-48`). |
 | `GetAll` | `IEnumerable<TimelineInfo> GetAll()` | All timelines ordered by title; flat rows only (`TimelineRepo.cs:79-83`). |
 | `GetTimelineById` | `TimelineInfo GetTimelineById(int id)` | Loads the row, then composes the aggregate: `Calendar` (with nested LOD profile) via `CalendarRepo`, `Settings` via `SettingsRepo.GetTimelineSettings`, `LayoutSettings` via `LayoutSettingsRepo.GetById` (`TimelineRepo.cs:85-96`). |
-| `SaveTimeline` | `void SaveTimeline(TimelineInfo timeline)` | Upsert of title/author/description/start_year only (`TimelineRepo.cs:98-112`). |
 | `DeleteTimeline` | `void DeleteTimeline(int id)` | Single DELETE; all child data removed by `ON DELETE CASCADE` (`TimelineRepo.cs:114-119`). |
 | `UpdateTimelineInfo` | `void (int id, string title, string author, string description, int startYear, string? color, string? calendarId = null)` | UPDATE of metadata; `calendar_id = COALESCE(@CalendarId, calendar_id)` so passing null keeps the current calendar (`TimelineRepo.cs:121-135`). |
 | `SetLayoutPreset` | `void (int timelineId, string layoutPresetId)` | Points `layout_settings_id` at a preset (`TimelineRepo.cs:137-142`). |
@@ -718,7 +717,7 @@ Nested helper DTOs: `ItemCharacterAppearanceRow` (`ItemRepo.cs:127-133`), `ItemS
 | `GetCharactersByTimeline` | `IEnumerable<CharacterItem> (int timelineId)` | Ordered by name (`CharacterRepo.cs:18-22`). |
 | `SaveCharacter` | `void SaveCharacter(CharacterItem character)` | Upsert; note `timeline_id` is set only on insert, not updated on conflict (`CharacterRepo.cs:24-49`). |
 | `GetNetwork` | `IEnumerable<string> GetNetwork(int timelineId, string startCharId, int maxDepth = 2)` | Loads all `character_relationships` edges for the timeline into memory, then runs an in-C# BFS treating edges as undirected; returns the set of reachable character IDs (including the start) within `maxDepth` hops (`CharacterRepo.cs:59-92`). |
-| `DeleteCharacter` | `void DeleteCharacter(string id)` | DELETE; appearances/relationships cleaned by cascades (`CharacterRepo.cs:94-98`). |
+| `DeleteCharacter` | `string[] DeleteCharacter(string id)` | One transaction: the row (appearances/relationships cleaned by cascades), the birth and death items *Show on timeline* generated, and the portrait row via `MediaRepo.DeleteMediaRow`. The portrait's files go after the commit. Returns the ids of the items deleted, for `ItemDeleted` broadcasts; a stale id returns empty. |
 
 ### `TagRepo` — `StoryTimeline.Data/Database/TagRepo.cs`
 
@@ -799,7 +798,7 @@ Constructor also creates the media folder (`<DataRoot>\Media`) if missing (`Medi
 | `LinkPictureToItem` | `void (string pictureId, string itemId)` | `INSERT OR IGNORE` into `item_pictures` (`MediaRepo.cs:75-80`). |
 | `UnlinkAndPruneImage` | `void (string pictureId, string itemId)` | Removes the link, then if the picture has **zero** remaining links, deletes it entirely (row + physical file) via `DeleteMedia` (`MediaRepo.cs:82-92`). |
 | `GetFullPath` | `string GetFullPath(string fileNameOrPath)` | Returns rooted paths as-is (legacy), otherwise joins with the media folder (`MediaRepo.cs:94-99`). |
-| `DeleteMedia` | `void DeleteMedia(string id)` | In one transaction: removes its `item_pictures` links, clears `maps.picture_id` and `characters.portrait_picture_id` pointing at it, deletes the row. Then deletes the physical file (`MediaRepo.cs:380-411`). |
+| `DeleteMedia` | `void DeleteMedia(string id)` | In one transaction: removes its `item_pictures` links, clears `maps.picture_id` and `characters.portrait_picture_id` pointing at it, deletes the row. Then deletes the physical file, thumbnail and map views. Split into `internal DeleteMediaRow(db, tx, id)` (returns the file path) and `internal DeleteMediaFiles(id, path)` so `CharacterRepo.DeleteCharacter` can carry the portrait in its own transaction. |
 
 ### `NoteRepo` — `StoryTimeline.Data/Database/NoteRepo.cs`
 
@@ -910,7 +909,6 @@ The only repo that does **not** set `MatchNamesWithUnderscores` (it only queries
 
 `StoryTimeline.Data/Database/DatabaseImporter.cs` merges an external SQLite backup **into** the live database (it never replaces the current DB).
 
-- `HandleDBImport()` (`DatabaseImporter.cs:13-36`) — shows an `OpenFileDialog` (filters `*.sql;*.sqlite;*.sqlite3;*.db;*.db3`), then calls `Import`. Returns false if anything throws.
 - `Import(string sourceFilePath)` — detects the source version via `CheckIfV2`: **a `calendars` table means v2**, otherwise v1. Dispatches to the matching importer.
 
 ### V2 import — `ImportV2Backup` / `MergeMigratedBackup`

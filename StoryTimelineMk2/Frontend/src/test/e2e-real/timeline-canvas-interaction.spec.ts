@@ -9,6 +9,9 @@ async function getCanvasCenter(tl: Page): Promise<{ x: number; y: number }> {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
+/** The status bar's year box: it follows the view while it has no focus. */
+const yearBox = (tl: Page) => tl.locator('#jump-to-year-input').inputValue()
+
 test.describe('Timeline canvas interactions — real backend', () => {
   test.beforeEach(async ({ mainPage, appContext, pageErrors }) => {
     await openTimelinePage(mainPage, appContext, pageErrors)
@@ -19,10 +22,7 @@ test.describe('Timeline canvas interactions — real backend', () => {
   test('dragging right on the canvas pans the timeline (year changes)', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
 
-    // Capture initial current-year text
-    const infoLeft = tl.locator('#timeline-info-left')
-    await expect(infoLeft).toBeVisible()
-    const beforeText = await infoLeft.textContent()
+    const beforeYear = await yearBox(tl)
 
     const { x, y } = await getCanvasCenter(tl)
 
@@ -36,15 +36,13 @@ test.describe('Timeline canvas interactions — real backend', () => {
     // Workspace should still be intact
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
 
-    // Current year readout should have shifted
-    const afterText = await infoLeft.textContent()
-    expect(afterText).not.toBe(beforeText)
+    // The year box should have shifted
+    expect(await yearBox(tl)).not.toBe(beforeYear)
   })
 
   test('dragging left on the canvas pans to later years', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
 
-    const infoLeft = tl.locator('#timeline-info-left')
     const { x, y } = await getCanvasCenter(tl)
 
     // First pan right so we have room to pan left
@@ -53,7 +51,7 @@ test.describe('Timeline canvas interactions — real backend', () => {
     await tl.mouse.move(x + 400, y, { steps: 15 })
     await tl.mouse.up()
     await tl.waitForTimeout(400)
-    const afterRightText = await infoLeft.textContent()
+    const afterRightYear = Number(await yearBox(tl))
 
     // Now pan left 400px
     await tl.mouse.move(x, y)
@@ -61,10 +59,8 @@ test.describe('Timeline canvas interactions — real backend', () => {
     await tl.mouse.move(x - 400, y, { steps: 15 })
     await tl.mouse.up()
     await tl.waitForTimeout(400)
-    const afterLeftText = await infoLeft.textContent()
 
-    // The year text should differ between the two pan positions
-    expect(afterLeftText).not.toBe(afterRightText)
+    expect(Number(await yearBox(tl))).toBeGreaterThan(afterRightYear)
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
   })
 
@@ -84,15 +80,14 @@ test.describe('Timeline canvas interactions — real backend', () => {
     // All key elements should still be present
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
     await expect(tl.locator('#timeline-header')).toBeVisible()
-    await expect(tl.locator('#timeline-info-left')).toContainText('Items:')
+    await expect(tl.locator('#timeline-info-left')).toContainText(/\d+ items?/)
   })
 
   // ── Mouse-wheel zoom ──────────────────────────────────────────────────────
 
   test('scrolling down on the canvas zooms out (LOD level may change)', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
-    const lodLabel = tl.locator('#timeline-lod-container p')
-    const before = await lodLabel.textContent()
+    const lodLabel = tl.locator('#timeline-lod-container .st-lod')
 
     const { x, y } = await getCanvasCenter(tl)
     await tl.mouse.move(x, y)
@@ -101,11 +96,9 @@ test.describe('Timeline canvas interactions — real backend', () => {
     await tl.waitForTimeout(600)
 
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
-    // Either the LOD changed, or we're at the boundary and it stayed the same — both OK
-    const after = await lodLabel.textContent()
-    expect(typeof after).toBe('string')
-    // Just confirm no crash; LOD may or may not change at boundary
-    expect(after).toContain('LoD level:')
+    // Either the LOD changed, or we're at the boundary and it stayed the same — both OK;
+    // just confirm no crash and that a level is still named
+    await expect(lodLabel).not.toBeEmpty()
   })
 
   test('scrolling up on the canvas zooms in', async ({ appContext }) => {
@@ -117,28 +110,18 @@ test.describe('Timeline canvas interactions — real backend', () => {
     await tl.mouse.wheel(0, 800)
     await tl.waitForTimeout(600)
 
-    const lodLabel = tl.locator('#timeline-lod-container p')
-    const afterZoomOut = await lodLabel.textContent()
-
     // Now zoom in
     await tl.mouse.wheel(0, -800)
     await tl.waitForTimeout(600)
 
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
-    const afterZoomIn = await lodLabel.textContent()
-    // The LOD should have changed in at least one direction
-    const changed = afterZoomIn !== afterZoomOut
-    // At boundaries the LOD stays — just confirm the label is present
-    expect(afterZoomIn).toContain('LoD level:')
-    // If not at boundary, they should differ
-    if (!changed) {
-      // This is acceptable if at zoom limit
-    }
+    // At boundaries the LOD stays — just confirm a level is still named
+    await expect(tl.locator('#timeline-lod-container .st-lod')).not.toBeEmpty()
   })
 
   test('zoom round-trip returns to same LOD level', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
-    const lodLabel = tl.locator('#timeline-lod-container p')
+    const lodLabel = tl.locator('#timeline-lod-container .st-lod')
     const initial = await lodLabel.textContent()
 
     const { x, y } = await getCanvasCenter(tl)
@@ -159,9 +142,9 @@ test.describe('Timeline canvas interactions — real backend', () => {
 
     // Read initial visible count
     const infoLeft = tl.locator('#timeline-info-left')
-    await expect(infoLeft).toContainText('Visible:')
+    await expect(infoLeft).toContainText('in view')
     const beforeText = await infoLeft.textContent() ?? ''
-    const beforeMatch = beforeText.match(/Visible:\s*(\d+)/)
+    const beforeMatch = beforeText.match(/(\d+) in view/)
     const beforeCount = beforeMatch ? parseInt(beforeMatch[1]) : -1
 
     // Zoom out a lot (many small ticks get merged into coarser units)
@@ -174,7 +157,7 @@ test.describe('Timeline canvas interactions — real backend', () => {
     await tl.waitForTimeout(600)
 
     const afterText = await infoLeft.textContent() ?? ''
-    const afterMatch = afterText.match(/Visible:\s*(\d+)/)
+    const afterMatch = afterText.match(/(\d+) in view/)
     const afterCount = afterMatch ? parseInt(afterMatch[1]) : -1
 
     // After zooming way out, fewer items should be individually visible
@@ -272,7 +255,7 @@ test.describe('Timeline canvas interactions — real backend', () => {
     await tl.waitForTimeout(300)
 
     await expect(tl.locator('#timeline-workspace')).toBeVisible()
-    await expect(tl.locator('#timeline-info-left')).toContainText('Items:')
-    await expect(tl.locator('#timeline-info-left')).toContainText('Visible:')
+    await expect(tl.locator('#timeline-info-left')).toContainText(/\d+ items?/)
+    await expect(tl.locator('#timeline-info-left')).toContainText('in view')
   })
 })

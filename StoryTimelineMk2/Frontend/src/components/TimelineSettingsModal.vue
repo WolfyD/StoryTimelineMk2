@@ -129,13 +129,14 @@ function initLayout(ls: LayoutSettings | null | undefined): LayoutSettings {
         TimelineCalendarOverlayDayColor:    d.TimelineCalendarOverlayDayColor    ?? '#ffffff05',
         TimelineBreakFillColor:   d.TimelineBreakFillColor   ?? '#b4c8ff0d',
         TimelineBreakBorderColor: d.TimelineBreakBorderColor ?? '#78a0dc88',
-        MeasureLineColor:         d.MeasureLineColor         ?? '#0077aa',
+        // `||`, not `??`: rows saved while the colour never read back (fixed in 1.2.0) hold "".
+        MeasureLineColor:         d.MeasureLineColor         || '#0077aa',
     }
 }
 
 const localLayout = reactive<LayoutSettings>(expandShortHex(initLayout(props.layoutSettings)))
 
-const layoutPresets = ref<{ Id: string; Name: string }[]>([])
+const layoutPresets = ref<{ Id: string; Name: string; IsBuiltin?: boolean }[]>([])
 const systemFonts = ref<string[]>([])
 const isSaving = ref(false)
 const saveError = ref('')
@@ -143,8 +144,9 @@ const showNewPreset = ref(false)
 const newPresetName = ref('')
 const isResetting = ref(false)
 
+// Which presets ship with the app is the backend's to say (BuiltinLayoutPresets); it marks them in the list.
 const isBuiltinPreset = computed(() =>
-    local.selectedLayoutId === 'ls_default' || local.selectedLayoutId === 'ls_dark'
+    layoutPresets.value.some(p => p.Id === local.selectedLayoutId && p.IsBuiltin)
 )
 
 async function resetPreset() {
@@ -522,10 +524,10 @@ async function save() {
                         <span class="toggle-thumb" />
                     </button>
 
-                    <span class="s-label">Title Header <SettingHint tip="The title strip above the timeline. Compact is a single small line with just the title; Hidden removes it (the title stays in the window's title bar)" /></span>
-                    <select class="s-input s-input--narrow" v-model.number="local.HeaderMode">
-                        <option :value="0">Full</option>
-                        <option :value="1">Compact</option>
+                    <span class="s-label">Toolbar Title <SettingHint tip="The bar across the top: the title large with the author under it, the title alone on a slim bar, or neither — the title stays in the window's title bar and ⋯ stays on the bar" /></span>
+                    <select class="s-input" v-model.number="local.HeaderMode">
+                        <option :value="0">Title and author</option>
+                        <option :value="1">Title only</option>
                         <option :value="2">Hidden</option>
                     </select>
 

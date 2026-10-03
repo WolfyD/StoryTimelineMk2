@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { useTimelineStore } from '@/stores/timelineStore'
 import type { HiddenRange, LayoutSettings, LodLevel } from '@/types/models'
@@ -14,12 +15,16 @@ vi.mock('@/bridge/api', () => ({
     request: vi.fn(),
     send: vi.fn(),
     LoadTimelineData: vi.fn(),
+    GetFilterRules: vi.fn(),
+    GetMiscSetting: vi.fn(),
+    SetMiscSetting: vi.fn(),
+    GetCharacterRelations: vi.fn(),
   },
 }))
 
 import { BackendAPI } from '@/bridge/api'
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Helpers Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 function makeHiddenRange(overrides: Partial<HiddenRange> = {}): HiddenRange {
   return {
@@ -140,7 +145,7 @@ function makeLodProfile(): LodLevel[] {
   ]
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Tests Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('timelineStore (extended)', () => {
   beforeEach(() => {
@@ -148,7 +153,7 @@ describe('timelineStore (extended)', () => {
     vi.clearAllMocks()
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ setHiddenRanges Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── setHiddenRanges ──────────────────────────────────────────────────────
 
   describe('syncStories', () => {
     it('renames linked stories and drops the links to a deleted one', () => {
@@ -231,7 +236,7 @@ describe('timelineStore (extended)', () => {
     })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ setLayoutSettings Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── setLayoutSettings ────────────────────────────────────────────────────
 
   describe('setLayoutSettings', () => {
     it('updates store.layoutSettings to the provided value', () => {
@@ -257,7 +262,7 @@ describe('timelineStore (extended)', () => {
     })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ setDistanceFrom Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── setDistanceFrom ──────────────────────────────────────────────────────
 
   describe('setDistanceFrom', () => {
     it('sets distanceFrom to a positive number', () => {
@@ -286,7 +291,7 @@ describe('timelineStore (extended)', () => {
     })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ setDistanceTo Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── setDistanceTo ────────────────────────────────────────────────────────
 
   describe('setDistanceTo', () => {
     it('sets distanceTo to a positive number', () => {
@@ -310,7 +315,7 @@ describe('timelineStore (extended)', () => {
     })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ setNotesDistanceTab Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── setNotesDistanceTab ──────────────────────────────────────────────────
 
   describe('setNotesDistanceTab', () => {
     it('switches to "distance"', () => {
@@ -332,7 +337,7 @@ describe('timelineStore (extended)', () => {
     })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ loadTimelines Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── loadTimelines ────────────────────────────────────────────────────────
 
   describe('loadTimelines', () => {
     it('sets projects to the array from response.data', async () => {
@@ -371,9 +376,20 @@ describe('timelineStore (extended)', () => {
       // If the store incorrectly assigned the container, projects would have a .data property
       expect((store.projects as unknown as { data?: unknown }).data).toBeUndefined()
     })
+
+    it('keeps the item counts, and null when the backend sent none', async () => {
+      const store = useTimelineStore()
+      ;(BackendAPI.request as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ data: [], itemCounts: { 3: 12 } })
+      await store.loadTimelines()
+      expect(store.projectItemCounts).toEqual({ 3: 12 })
+
+      ;(BackendAPI.request as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ data: [] })
+      await store.loadTimelines()
+      expect(store.projectItemCounts).toBeNull()
+    })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ lodZoomIn Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── lodZoomIn ────────────────────────────────────────────────────────────
 
   describe('lodZoomIn (extended)', () => {
     it('increments currentLodIndex by 1', () => {
@@ -409,7 +425,7 @@ describe('timelineStore (extended)', () => {
     })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ lodZoomOut Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── lodZoomOut ───────────────────────────────────────────────────────────
 
   describe('lodZoomOut (extended)', () => {
     it('decrements currentLodIndex by 1', () => {
@@ -423,7 +439,7 @@ describe('timelineStore (extended)', () => {
     it('updates currentLodTitle to the new lod formatKey', () => {
       const store = useTimelineStore()
       store.lodProfile = makeLodProfile()
-      store.currentLodIndex = 3 // YEARS Ã¢â€ â€™ after zoom out Ã¢â€ â€™ DECADES
+      store.currentLodIndex = 3 // YEARS → after zoom out → DECADES
       store.lodZoomOut()
       expect(store.currentLodTitle).toBe('DECADES')
     })
@@ -437,7 +453,7 @@ describe('timelineStore (extended)', () => {
     })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ pastItems computed Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── pastItems computed ───────────────────────────────────────────────────
 
   describe('pastItems computed', () => {
     it('returns items with Year strictly less than currentNowYear', () => {
@@ -468,7 +484,7 @@ describe('timelineStore (extended)', () => {
       expect(store.pastItems).toHaveLength(2)
     })
 
-    it('is reactive Ã¢â‚¬â€ updates when currentNowYear changes', () => {
+    it('is reactive — updates when currentNowYear changes', () => {
       const store = useTimelineStore()
       store.addItem({ Id: 'a', Year: 500 } as any)
       store.setNowYear(0)
@@ -478,7 +494,7 @@ describe('timelineStore (extended)', () => {
     })
   })
 
-  // Ã¢â€â‚¬Ã¢â€â‚¬ futureItems computed Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+  // ── futureItems computed ─────────────────────────────────────────────────
 
   describe('futureItems computed', () => {
     it('returns items with Year >= currentNowYear (inclusive at boundary)', () => {
@@ -508,7 +524,7 @@ describe('timelineStore (extended)', () => {
       expect(store.futureItems).toHaveLength(0)
     })
 
-    it('is reactive Ã¢â‚¬â€ updates when currentNowYear changes', () => {
+    it('is reactive — updates when currentNowYear changes', () => {
       const store = useTimelineStore()
       store.addItem({ Id: 'a', Year: 500 } as any)
       store.setNowYear(1000)
@@ -542,6 +558,120 @@ describe('timelineStore (extended)', () => {
       ;(BackendAPI.LoadTimelineData as any).mockResolvedValueOnce({ status: 'error', message: 'nope' })
       await expect(store.loadReference(9)).rejects.toThrow('nope')
       expect(store.reference).toBeNull()
+    })
+  })
+
+  // ── where a timeline opens ──────────────────────────────────────────────────
+
+  describe('the view a timeline opens on', () => {
+    const lods = [
+      { index: 2, formatKey: 'DECADES', stepFraction: 10 },
+      { index: 3, formatKey: 'YEARS', stepFraction: 1 },
+      { index: 4, formatKey: 'SEASONS', stepFraction: 0.25 },
+    ]
+    const at = (Id: string, TypeId: number, AbsoluteStart: number) => ({ Id, TypeId, AbsoluteStart })
+    // An age and a period before anything happens, the boundaries, and three events.
+    const story = [at('s', 8, 1000), at('age', 3, 1312), at('war', 2, 1320), at('a', 1, 1400), at('b', 1, 1450), at('c', 1, 1500), at('e', 9, 2000)]
+
+    // Fake for every test here: a moved view arms a one-second save timer, and a real one would fire
+    // in whichever test happens to be running a second later.
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    function serve(items: object[], lastView: string | null, extra: object = {}) {
+      ;(BackendAPI.LoadTimelineData as any).mockResolvedValue({
+        Project: { Id: 25, Title: 'T', Calendar: { LodProfile: { Profile: JSON.stringify(lods) } } },
+        Items: items,
+        ...extra,
+      })
+      ;(BackendAPI.GetMiscSetting as any).mockImplementation(async (key: string) => ({ value: key === 'last_view' ? lastView : null }))
+    }
+
+    it('opens where the timeline was left', async () => {
+      const store = useTimelineStore()
+      serve(story, '1455.5,4')
+      await store.loadTimelineData(25)
+      expect(store.centerAbsoluteTime).toBe(1455.5)
+      expect(store.currentLodIndex).toBe(4)
+      expect(store.currentLodTitle).toBe('SEASONS')
+    })
+
+    // A 1000 px canvas at the default 100 px a tick: five years either side at year level, fifty at decade level.
+
+    it('opens a timeline never left before on its middle event, not on the age before it, zoomed out until its events are on screen', async () => {
+      const store = useTimelineStore()
+      store.setViewportWidth(1000)
+      serve(story, null)
+      await store.loadTimelineData(25)
+      expect(store.centerAbsoluteTime).toBe(1450)
+      expect(store.currentLodTitle).toBe('DECADES')
+    })
+
+    it('stays at year level when the events are close together, and never goes closer', async () => {
+      const store = useTimelineStore()
+      store.setViewportWidth(1000)
+      serve([at('s', 8, 1000), at('a', 1, 1449), at('b', 1, 1450), at('c', 1, 1451), at('e', 9, 2000)], null)
+      await store.loadTimelineData(25)
+      expect(store.centerAbsoluteTime).toBe(1450)
+      expect(store.currentLodTitle).toBe('YEARS')
+    })
+
+    it('takes the ages and periods when there are no events, as wide as it goes when they do not fit', async () => {
+      const store = useTimelineStore()
+      store.setViewportWidth(1000)
+      serve([at('age', 3, 1312), at('x', 3, 1600), at('war', 2, 1320)], null)
+      await store.loadTimelineData(25)
+      expect(store.centerAbsoluteTime).toBe(1320)
+      expect(store.currentLodTitle).toBe('DECADES')
+    })
+
+    it('drops a saved view past the furthest year, zoom included, and takes the first look', async () => {
+      const store = useTimelineStore()
+      store.setViewportWidth(1000)
+      serve(story, '9999932800100000,3')   // the view a window froze on: 16 digits, at year level
+      await store.loadTimelineData(25)
+      expect(store.centerAbsoluteTime).toBe(1450)
+      expect(store.currentLodTitle).toBe('DECADES')
+    })
+
+    it('keeps the zoom and the place on a reload', async () => {
+      const store = useTimelineStore()
+      serve(story, '1455.5,4')
+      await store.loadTimelineData(25)
+      store.currentLodIndex = 2
+      store.centerAbsoluteTime = 1490
+      await store.loadTimelineData(25)
+      expect(store.currentLodIndex).toBe(2)
+      expect(store.centerAbsoluteTime).toBe(1490)
+    })
+
+    it('saves the place a second after you stop moving', async () => {
+      const store = useTimelineStore()
+      serve(story, '1455.5,4')
+      await store.loadTimelineData(25)
+      store.centerAbsoluteTime = 1490
+      await nextTick()
+      vi.advanceTimersByTime(999)
+      expect(BackendAPI.SetMiscSetting).not.toHaveBeenCalledWith('last_view', expect.anything(), 25)
+      vi.advanceTimersByTime(1)
+      expect(BackendAPI.SetMiscSetting).toHaveBeenCalledWith('last_view', '1490,4', 25)
+    })
+
+    it('opens a character window on their own events, and never saves its place', async () => {
+      const store = useTimelineStore()
+      store.characterFocusId = 'c1'
+      serve(story, '1455.5,4', {
+        Characters: [{ Id: 'c1', Name: 'Ada' }],
+        ItemCharacters: [{ ItemId: 'a', CharacterId: 'c1' }],
+      })
+      ;(BackendAPI.GetCharacterRelations as any).mockResolvedValue({ Relations: [] })
+      await store.loadTimelineData(25)
+      expect(store.centerAbsoluteTime).toBe(1400)
+      expect(store.currentLodIndex).toBe(3)
+      store.centerAbsoluteTime = 1490
+      await nextTick()
+      vi.advanceTimersByTime(2000)
+      expect(BackendAPI.SetMiscSetting).not.toHaveBeenCalledWith('last_view', expect.anything(), expect.anything())
     })
   })
 })

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { reactive, ref, onMounted, onUnmounted } from 'vue'
+import { computed, reactive, ref, onMounted, onUnmounted } from 'vue'
 import BaseModal from './BaseModal.vue'
 import type { TimelineProject } from '@/types/models'
-import { BackendAPI } from '@/bridge/api'
+import { BackendAPI, logError } from '@/bridge/api'
 
-const props = defineProps<{ timeline: TimelineProject }>()
+/** `taken` is every timeline name there is, so a clash shows while typing instead of failing on save. */
+const props = defineProps<{ timeline: TimelineProject; taken?: string[] }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 
 const local = reactive({
@@ -19,14 +20,29 @@ const local = reactive({
 const calendars = ref<{ Id: string; Name: string }[]>([])
 const isSaving = ref(false)
 const error = ref('')
+// Another timeline's name: the database refuses it, and that used to surface as a raw SQLite error.
+const clash = computed(() => {
+    const title = local.title.trim()
+    return title !== props.timeline.Title && !!props.taken?.includes(title)
+})
 
 function openCalendarEditor(calendarId: string | null) {
     BackendAPI.send('OpenCalendarEditorWindow', { calendarId })
 }
 
+/** The list, or null with the reason in the error line — the select must not read "Loading…" for good. */
+async function fetchCalendars() {
+    try {
+        return await BackendAPI.GetCalendarList()
+    } catch (e) {
+        error.value = `The calendars could not be loaded: ${await logError('EditTimelineModal: GetCalendarList', e)}`
+        return null
+    }
+}
+
 async function refreshCalendars() {
     const prevIds = new Set(calendars.value.map(c => c.Id))
-    const list = await BackendAPI.GetCalendarList()
+    const list = await fetchCalendars()
     if (list) {
         calendars.value = list
         const newCal = list.find(c => !prevIds.has(c.Id))
@@ -35,7 +51,7 @@ async function refreshCalendars() {
 }
 
 onMounted(async () => {
-    const list = await BackendAPI.GetCalendarList()
+    const list = await fetchCalendars()
     if (list) calendars.value = list
     window.addEventListener('calendars-changed', refreshCalendars)
 })
@@ -46,20 +62,27 @@ onUnmounted(() => {
 
 async function save() {
     if (!local.title.trim()) { error.value = 'Title is required.'; return }
+    if (clash.value) return
     isSaving.value = true
     error.value = ''
-    const result = await BackendAPI.SaveTimelineInfo(
-        props.timeline.Id,
-        local.title.trim(),
-        local.author,
-        local.description,
-        local.startYear,
-        local.color || null,
-        local.calendarId || undefined
-    )
-    isSaving.value = false
-    if (result?.status === 'ok') emit('saved')
-    else error.value = 'Save failed. Please try again.'
+    // A rejection used to leave the button on "Saving…" for good, with the reason in a bare alert.
+    try {
+        const result = await BackendAPI.SaveTimelineInfo(
+            props.timeline.Id,
+            local.title.trim(),
+            local.author,
+            local.description,
+            local.startYear,
+            local.color || null,
+            local.calendarId || undefined
+        )
+        if (result?.status === 'ok') emit('saved')
+        else error.value = 'Save failed. Please try again.'
+    } catch (e) {
+        error.value = await logError('EditTimelineModal: SaveTimelineInfo', e)
+    } finally {
+        isSaving.value = false
+    }
 }
 </script>
 
@@ -112,11 +135,12 @@ async function save() {
                     >+ New</button>
                 </div>
             </div>
-            <p v-if="error" class="error-msg">{{ error }}</p>
+            <p v-if="clash" class="error-msg" role="alert">A timeline with that name already exists.</p>
+            <p v-else-if="error" class="error-msg">{{ error }}</p>
         </div>
         <template #footer>
             <button class="btn btn-cancel" data-cancel @click="emit('close')">Cancel</button>
-            <button class="btn btn-primary" data-primary :disabled="isSaving" @click="save">
+            <button class="btn btn-primary" data-primary :disabled="isSaving || clash" @click="save">
                 {{ isSaving ? 'Saving…' : 'Save Changes' }}
             </button>
         </template>

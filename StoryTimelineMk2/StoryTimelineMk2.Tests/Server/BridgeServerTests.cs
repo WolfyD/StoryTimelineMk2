@@ -64,7 +64,25 @@ public class BridgeServerTests
 
         JsonElement reply = await page.ReceiveAsync();
         Assert.Equal("error", reply.GetProperty("payload").GetProperty("status").GetString());
+        // Both halves: the message is what the page shows, the detail is what the log gets. This
+        // handler used to catch for itself and send the detail alone, and the page said
+        // "'undefined' failed".
+        Assert.NotEmpty(reply.GetProperty("payload").GetProperty("message").GetString()!);
         Assert.NotEmpty(reply.GetProperty("payload").GetProperty("detail").GetString()!);
+    }
+
+    [Fact]
+    public async Task AMessageTheServerCannotReadIsAnsweredWhenItsIdIsLegible()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var page = await server.ConnectAsync();
+
+        // A number where the action name belongs. The page used to wait out its 30s timeout.
+        await page.SendRawAsync("""{"action":5,"payload":{},"messageId":11}""");
+
+        JsonElement reply = await page.ReceiveAsync();
+        Assert.Equal(11, reply.GetProperty("messageId").GetInt32());
+        Assert.Equal("error", reply.GetProperty("payload").GetProperty("status").GetString());
     }
 
     [Fact]
@@ -124,6 +142,58 @@ public class BridgeServerTests
         HttpResponseMessage response = await http.GetAsync("/bridge");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    // ── Other websites stay out ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ASocketOpenedByAnotherWebsiteIsRefused()
+    {
+        await using var server = await TestServer.StartAsync();
+
+        // Browsers let any page open a socket to 127.0.0.1; only the Origin header gives it away.
+        await Assert.ThrowsAsync<WebSocketException>(() => server.ConnectAsync("https://evil.example"));
+    }
+
+    [Fact]
+    public async Task APageServedFromThisMachineConnectsFromAnyPort()
+    {
+        await using var server = await TestServer.StartAsync();
+
+        // The Vite dev server proxies the bridge, so the page's origin is its port, not ours.
+        using var page = await server.ConnectAsync("http://localhost:5180");
+        await page.SendAsync("GetAllTimelines", new { args = Array.Empty<string>() }, 1);
+        Assert.Equal(1, (await page.ReceiveAsync()).GetProperty("messageId").GetInt32());
+    }
+
+    [Fact]
+    public async Task AnUploadPostedByAnotherWebsiteIsRefused()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+
+        // A plain POST needs no CORS preflight, so the browser would have sent it as it is.
+        var request = new HttpRequestMessage(HttpMethod.Post, "/upload?name=x.sqlite")
+        {
+            Content = new ByteArrayContent("bytes"u8.ToArray()),
+        };
+        request.Headers.Add("Origin", "https://evil.example");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ARequestForAnotherHostNameIsRefused()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+
+        // DNS rebinding: evil.example now resolves to 127.0.0.1, and its page is same-origin
+        // with itself, so it sends no Origin. Only the Host header names the site.
+        var request = new HttpRequestMessage(HttpMethod.Get, "/media/pic.bin");
+        request.Headers.Host = "evil.example";
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(request)).StatusCode);
     }
 
     // ── The browser's file dialogs (BL-68 phase 3) ─────────────────────────────
@@ -222,9 +292,10 @@ public class BridgeServerTests
             return new TestServer(app, db, app.Urls.First());
         }
 
-        public async Task<Page> ConnectAsync()
+        public async Task<Page> ConnectAsync(string? origin = null)
         {
             var socket = new ClientWebSocket();
+            if (origin != null) socket.Options.SetRequestHeader("Origin", origin);
             var uri = new Uri(Url.Replace("http://", "ws://") + "/bridge");
             using var cts = new CancellationTokenSource(Timeout);
             await socket.ConnectAsync(uri, cts.Token);
@@ -246,11 +317,13 @@ public class BridgeServerTests
 
         public Page(ClientWebSocket socket) => _socket = socket;
 
-        public async Task SendAsync(string action, object payload, int messageId)
+        public Task SendAsync(string action, object payload, int messageId)
+            => SendRawAsync(JsonSerializer.Serialize(new { action, payload, messageId }));
+
+        public async Task SendRawAsync(string json)
         {
-            byte[] json = JsonSerializer.SerializeToUtf8Bytes(new { action, payload, messageId });
             using var cts = new CancellationTokenSource(Timeout);
-            await _socket.SendAsync(json, WebSocketMessageType.Text, true, cts.Token);
+            await _socket.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, cts.Token);
         }
 
         public async Task<JsonElement> ReceiveAsync()
