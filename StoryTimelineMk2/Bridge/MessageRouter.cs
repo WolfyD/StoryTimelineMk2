@@ -1122,7 +1122,8 @@ namespace StoryTimelineMk2.Bridge
                     if (includeMedia)
                         BackupService.WriteArchive(dlg.FileName);
                     else
-                        File.Copy(AppConfig.Instance.GetDbPath(), dlg.FileName, overwrite: true);
+                        // Not File.Copy: rows still in the -wal would be left out of the copy.
+                        new ItemRepo().VacuumInto(dlg.FileName);
                     ReplyToVue(message.MessageId, new { status = "ok", path = dlg.FileName });
                 }
                 catch (Exception ex)

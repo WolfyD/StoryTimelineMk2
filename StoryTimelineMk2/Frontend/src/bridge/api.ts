@@ -240,13 +240,26 @@ function runInBrowser(message: BridgeMessage) {
 	);
 }
 
+/**
+ * Actions that wait on a file or folder dialog: the native one on Windows, the page's picker or
+ * download in the browser. The user may keep it open as long as they like, so these get no
+ * timeout. A timed-out export still wrote its file and then reported failure.
+ * ponytail: a handler that crashes before replying hangs its caller; the crash itself is reported.
+ */
+const WAITS_ON_THE_USER = new Set([
+	'AddImageToItem', 'SetCharacterPortrait', 'SetMapPicture',
+	'ExportTimeline', 'ExportSessionChanges', 'ExportCalendar', 'ExportFullDB',
+	'ImportCalendar', 'BrowseAndPreviewImport', 'BrowseAndPreviewTimelineImport',
+	'BrowseAndPreviewSessionChanges', 'BrowseDataFolder',
+]);
+
 function sendRequest<T>(action: string, payload: unknown = null, direct = false): Promise<T> {
 	return new Promise<T>((resolve, reject) => {
 		const id = ++messageCounter;
 		// Safety net: if the backend never replies (handler crash before the
 		// centralized catch, dropped message), reject after 30s instead of
 		// leaving the caller awaiting forever.
-		const timeout = setTimeout(() => {
+		const timeout = WAITS_ON_THE_USER.has(action) ? undefined : setTimeout(() => {
 			if (pending.delete(id)) {
 				console.error(`[Bridge Timeout] No reply for '${action}' after 30s`);
 				reject(bridgeError(`Bridge timeout: no reply for '${action}' after 30s`));

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // We need to re-import the module fresh each test so pendingRequests/messageCounter
 // state doesn't bleed. Use a dynamic import pattern with resetModules.
@@ -72,6 +72,50 @@ describe('BackendAPI', () => {
       await expect(promise).resolves.toEqual({ status: 'ok', itemId: 'abc' })
     })
 
+    describe('the 30s timeout', () => {
+      async function freshApi() {
+        vi.resetModules()
+        const api = await import('@/bridge/api')
+        const listener = (window.chrome!.webview!.addEventListener as ReturnType<typeof vi.fn>).mock.calls
+          .find((args: unknown[]) => args[0] === 'message')!
+        const reply = (payload: unknown) => {
+          const sent = postMessageMock.mock.calls[postMessageMock.mock.calls.length - 1]![0]
+          listener[1]({ data: { messageId: sent.messageId, payload } })
+        }
+        return { ...api, reply }
+      }
+
+      beforeEach(() => { vi.useFakeTimers() })
+      afterEach(() => { vi.useRealTimers() })
+
+      it('fails a request the backend never answers', async () => {
+        const { BackendAPI } = await freshApi()
+        const promise = BackendAPI.request('GetTimelineData', { id: 1 })
+        const failed = expect(promise).rejects.toThrow(/Bridge timeout/)
+        vi.advanceTimersByTime(30_001)
+        await failed
+      })
+
+      it.each([
+        'AddImageToItem', 'SetCharacterPortrait', 'SetMapPicture',
+        'ExportTimeline', 'ExportSessionChanges', 'ExportCalendar', 'ExportFullDB',
+        'ImportCalendar', 'BrowseAndPreviewImport', 'BrowseAndPreviewTimelineImport',
+        'BrowseAndPreviewSessionChanges', 'BrowseDataFolder',
+      ])('waits as long as the user keeps the %s dialog open', async (action) => {
+        const { BackendAPI, reply } = await freshApi()
+        const promise = BackendAPI.request(action, {})
+        let settled = false
+        promise.then(() => { settled = true }, () => { settled = true })
+
+        vi.advanceTimersByTime(5 * 60_000)
+        await Promise.resolve()
+        expect(settled).toBe(false)
+
+        // The export still wrote its file; the page has to hear that it did.
+        reply({ status: 'ok', path: 'C:/out.stlm' })
+        await expect(promise).resolves.toEqual({ status: 'ok', path: 'C:/out.stlm' })
+      })
+    })
   })
 
   describe('GetItemForEdit', () => {

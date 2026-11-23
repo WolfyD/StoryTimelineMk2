@@ -4,7 +4,9 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Dapper;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Data.Sqlite;
 using StoryTimelineMk2.Bridge;
 using StoryTimelineMk2.Server;
 using StoryTimelineMk2.Tests.Database;
@@ -259,6 +261,34 @@ public class BridgeServerTests
         string name = Uri.UnescapeDataString(response.Headers.GetValues("X-Export-Filename").Single());
         Assert.EndsWith(".sqlite", name);
         Assert.StartsWith("SQLite format 3", Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync())[..15]);
+    }
+
+    [Fact]
+    public async Task AnExportHoldsRowsStillInTheWriteAheadLog()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+
+        // A write the main file does not have yet: WAL on, no checkpoint, the connection held open.
+        // A plain copy of the file exports the database without it.
+        using var writer = new SqliteConnection($"Data Source={AppConfig.Instance.GetDbPath()};Pooling=False");
+        writer.Open();
+        writer.Execute("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+        writer.Execute("CREATE TABLE wal_probe (x INTEGER); INSERT INTO wal_probe VALUES (42);");
+
+        var response = await http.PostAsJsonAsync("/export", new { action = "ExportFullDB", payload = new { } });
+        response.EnsureSuccessStatusCode();
+
+        string copy = Path.Combine(Path.GetTempPath(), $"stl_export_{Guid.NewGuid():N}.sqlite");
+        await File.WriteAllBytesAsync(copy, await response.Content.ReadAsByteArrayAsync());
+        try
+        {
+            using var read = new SqliteConnection($"Data Source={copy};Mode=ReadOnly;Pooling=False");
+            read.Open();
+            Assert.Equal(1, read.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE name = 'wal_probe'"));
+            Assert.Equal(42, read.ExecuteScalar<int>("SELECT x FROM wal_probe"));
+        }
+        finally { File.Delete(copy); }
     }
 
     [Fact]

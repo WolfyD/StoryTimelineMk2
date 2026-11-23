@@ -732,6 +732,23 @@ public class ItemRepoTests
         SqliteConnection.ClearAllPools(); // let DbTestContext delete the temp folder
     }
 
+    [Fact]
+    public void VacuumInto_TheLiveDatabaseItself_IsRefusedAndNothingIsDeleted()
+    {
+        // An export whose save dialog was pointed at the live timeline.sqlite. Replacing the target
+        // means deleting it first, which here would be the database being exported.
+        using var ctx = new DbTestContext();
+        int tl = SeedTimeline(ctx);
+        var repo = new ItemRepo();
+        var item = MakeItem(tl);
+        repo.SaveItemFull(item, [], [], [], []);
+
+        string sameFileOtherSpelling = Path.Combine(ctx.TempDir, ".", Path.GetFileName(ctx.DbPath).ToUpperInvariant());
+        Assert.Throws<InvalidOperationException>(() => repo.VacuumInto(sameFileOtherSpelling));
+
+        Assert.NotNull(repo.GetItemById(item.Id));
+    }
+
     // ── Placement (side of the line) ──────────────────────────────────────────
 
     [Fact]

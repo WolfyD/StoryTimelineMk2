@@ -408,8 +408,17 @@ namespace StoryTimelineMk2.Database
                 WHERE i.timeline_id = @TimelineId", new { TimelineId = timelineId });
         }
 
+        /// <summary>
+        /// A consistent copy of the live database, rows still in its -wal included — which a plain
+        /// file copy would leave out. Replaces <paramref name="destPath"/> if it exists, and refuses
+        /// the live database itself, since replacing means deleting it first.
+        /// </summary>
         public void VacuumInto(string destPath)
         {
+            if (string.Equals(Path.GetFullPath(destPath), Path.GetFullPath(AppConfig.Instance.GetDbPath()),
+                    StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("That is the database being copied. Choose another file name or folder.");
+
             if (File.Exists(destPath))
             {
                 // A database this session had open earlier (a data folder used before) is still held

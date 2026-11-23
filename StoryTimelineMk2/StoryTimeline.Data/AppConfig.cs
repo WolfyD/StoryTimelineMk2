@@ -150,7 +150,10 @@ namespace StoryTimelineMk2
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "StoryTimelineMk2");
 
-        private static readonly string _configPath = Path.Combine(_configDir, "config.json");
+        private static string _configPath = Path.Combine(_configDir, "config.json");
+
+        /// <summary>Settable only so tests can keep away from the user's real config.json.</summary>
+        internal static string ConfigPath { get => _configPath; set => _configPath = value; }
 
         private static AppConfig? _instance;
         private static readonly object _lock = new();
@@ -251,11 +254,21 @@ namespace StoryTimelineMk2
             return cfg;
         }
 
+        /// <summary>
+        /// Written beside the file and moved over it, so a crash mid-write leaves the old config whole
+        /// rather than a torn one that sends the app to the default data folder. Locked because the
+        /// update checker saves from its own thread.
+        /// </summary>
         public void Save()
         {
-            Directory.CreateDirectory(_configDir);
-            File.WriteAllText(_configPath, JsonSerializer.Serialize(this,
-                new JsonSerializerOptions { WriteIndented = true }));
+            lock (_lock)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_configPath)!);
+                string temp = _configPath + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(this,
+                    new JsonSerializerOptions { WriteIndented = true }));
+                File.Move(temp, _configPath, overwrite: true);
+            }
         }
 
         public string GetDbPath() => Path.Combine(DataRoot, "timeline.sqlite");

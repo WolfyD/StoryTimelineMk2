@@ -156,7 +156,8 @@ namespace StoryTimelineMk2.Server
             }
 
             string temp = NewTempFile(".sqlite");
-            File.Copy(AppConfig.Instance.GetDbPath(), temp, overwrite: true);
+            // Not File.Copy: rows still in the -wal would be left out of the copy.
+            new ItemRepo().VacuumInto(temp);
             return StreamAndDelete(temp, "application/vnd.sqlite3", $"timeline_export_{stamp}.sqlite");
         }
 
