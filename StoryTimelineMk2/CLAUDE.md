@@ -62,19 +62,22 @@ Key actions: `GetTimelineData`, `SaveItem`, `GetTimelineCharacters`, `GetTimelin
 
 ### Multiple Entry Points (Vite)
 
-The build produces seven HTML files. Each is a separate page with its own Vue app — there is no
+The build produces ten HTML files. Each is a separate page with its own Vue app — there is no
 router. On Windows a WinForms window navigates to one; in the browser build `browserHost.ts`
 navigates to the same file instead, which is why every window-opening action needs a case in both.
 
 | Entry | Component | Opened by |
 |-------|-----------|-----------|
-| `index.html` | `App.vue` | `f_Main` — project list |
+| `index.html` | `App.vue` | `f_Main` — the landing page |
 | `timeline.html` | `TimelineApp` | `f_Timeline` — the timeline canvas |
 | `editItem.html` | `EditItem` | `f_AddEditItem` |
 | `calendar.html` | `CalendarApp` | `f_Calendar` |
 | `yearCalendar.html` | `YearCalendarApp` | `f_YearCalendar` |
 | `characters.html` | `CharactersApp` | `f_Characters` |
-| `relations.html` | `RelationsApp` | `f_Relations` — the relations web, nine views |
+| `relations.html` | `RelationsApp` | `f_Relations` — the relations web, seven views; a second `f_Relations` with `only=tree` is the family tree |
+| `map.html` | `MapApp` | `f_Map` — the world map (BL-16) |
+| `mapCast.html` | `MapCastApp` | `f_MapCast` — who is where, beside the map |
+| `archive.html` | `ArchiveApp` | `f_Archive` — everything a timeline holds (BL-88) |
 
 ### Backend Structure
 
@@ -85,7 +88,7 @@ navigates to the same file instead, which is why every window-opening action nee
 | `StoryTimeline.Data/Database/*Item.cs` | Domain model classes |
 | `StoryTimeline.Data/Database/DbInitializer.cs` | Schema creation on first run |
 | `Bridge/MessageRouter.cs` | Routes WebView2 messages to handlers |
-| `Forms/` | WinForms windows (f_Main, f_Timeline, f_AddEditItem) |
+| `Forms/` | WinForms windows, one per entry above, each on `BorderlessFormBase` (plus the plain `f_splash`) — see `docs/04-windows-host.md` |
 | `Program.cs` | Entry point |
 
 SQLite database lives at `%LOCALAPPDATA%\StoryTimelineMk2_Data\timeline.sqlite`. WebView2 cache at `%LOCALAPPDATA%\StoryTimelineMk2_Cache\`.

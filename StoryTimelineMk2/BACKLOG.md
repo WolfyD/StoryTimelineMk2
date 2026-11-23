@@ -1696,8 +1696,11 @@ pointing at the wrong thing: the bug was in the net that reports uncaught failur
 time for the **robustness audit** (2026-09-26): a full read of the codebase against this item's
 own rule, written up as `docs/audit-2026-09-26-robustness.md`. All of it — H1–H4, M1–M8, L1–L3,
 plus the character-save rewrite — landed 2026-09-27 in `05f4b5b`; see the section below. The
-companion `docs/audit-2026-09-26-code-quality.md` is **deferred to 1.3.1** by the user and is
-untouched.
+companion `docs/audit-2026-09-26-code-quality.md` is **deferred to 1.3.1** by the user. The 1.2.0
+redesign's code pass crossed two of its fourteen points on the way: the root `Database/` folder
+of #12 went with the dead `DatabaseImportUI.cs`, and the pump of #14 moved into
+`BridgeDispatcher`. The other twelve stand as written. The redesign's own list of what is next
+is in `docs/redesign/code-refactor.md`.
 
 ### Data integrity — RESOLVED
 
@@ -1761,10 +1764,13 @@ untouched.
   not when it is dequeued — a backup with media queues an editor's three loads behind it. Now it
   logs with `payload.detail`, says so in the modal's own error row, and sets `loadFailed`, which
   blocks `save()` at the top so the button, `Ctrl+S` and the discard prompt are all covered.
-- **Still open, cosmetic:** on Windows an uncaught handler exception now shows two dialogs — the C#
+- ~~**Still open, cosmetic:** on Windows an uncaught handler exception now shows two dialogs — the C#
   `MessageBox` from `Dispatch` and the net's own alert. `reported` already exists for exactly this
   and only `ImportDB` sets it (`DataActions.App.cs:257`); the fix is for the generic catch to set it
-  too. Over-reporting, so it can wait.
+  too. Over-reporting, so it can wait.~~ — **Fixed in the 1.2.0 redesign**, the other way round.
+  The one catch now lives in `BridgeDispatcher.Dispatch` for both hosts: it logs, replies with the
+  error, and hands the failure to the host's box only when the message has no `messageId`, so
+  nothing on the page is waiting to show it. One failure, one message.
 
 ponytail: one wrapper rather than a `try` per handler — the remedy is identical every time, and a
 per-handler `try` is exactly what got forgotten twelve times. Upgrade path if a handler ever needs a
@@ -1904,8 +1910,9 @@ The audit doc carries the same list with the detail; this is the short form.
   `CalendarApp`'s unparseable `YearDefinition` now says so, and says that saving from there would
   overwrite the real calendar with the defaults on screen. The two documented ones
   (`timelinePrefs`, `itemDetails`) stay silent on purpose — both were the right call.
-- **Still open, cosmetic** — the double-dialog gap two sections up is unchanged: `reported` is
-  still set only by `ImportDB`. Over-reporting, so it can still wait.
+- ~~**Still open, cosmetic** — the double-dialog gap two sections up is unchanged: `reported` is
+  still set only by `ImportDB`. Over-reporting, so it can still wait.~~ — **Fixed in the 1.2.0
+  redesign**; see the entry two sections up.
 
 New real-E2E coverage went in with it, for the 1.2.0 features that shipped without any: the item
 editor's character side and open ends, About/Licenses and Help, the settings tabs, sliders and
@@ -4667,7 +4674,7 @@ The image picker currently allows selecting only one image at a time despite the
 
 **Status:** Done. `TimelineActionsMenu.vue` — popover with hidden ranges and shift date — is implemented and wired into the timeline header.
 Since the 1.2.0 timeline-window redesign (2026-10-01): the popover is gone. Its rows are the
-second group of the toolbar's ⋯ menu (`TimelineToolbar.vue`, still `Ctrl+Shift+A`) — **Hide
+last group of the header's ⋯ menu (`TimelineToolbar.vue`, still `Ctrl+Shift+A`) — **Hide
 years…**, **Shift all items…**, **Visibility of all items…** — and each opens an ordinary dialog
 (`HiddenRangesModal`, `ShiftItemsModal`, `ItemVisibilityModal`). Hide years lists the ranges and
 updates as you add or remove one; the other two close and say what they did in a toast.
@@ -4716,10 +4723,14 @@ A sticky search/filter input at the top of the settings page that helps the user
 (`TimelineActivityStrip.vue`, BL-38 era) is the app's navigation: Timeline active, Characters /
 Map / Search / Statistics ghosted until their modules exist, help flyout and settings at the
 bottom. No top menu bar is planned; new sections get a sidebar icon instead.
-Since the 1.2.0 timeline-window redesign (2026-10-01) the strip is 76 px with a label under every
-icon and holds only the way to the project's windows — Timeline, Characters, Relations, Map,
-Archive — plus Help and Settings at the foot. The timeline's own commands moved to a toolbar
-across the top (`TimelineToolbar.vue`), the rarer ones behind its ⋯.
+Since the 1.2.0 timeline-window redesign (2026-10-01, sidebar reworked 2026-10-02) the strip is
+76 px with a label under every icon. **Timeline** and **Filter** are fixed at its head, **Help**
+and **Settings** at its foot, and the stretch between holds the user's pins — Characters,
+Relations, Map and Archive until changed. Every other command is a row of the header's ⋯ menu
+(`TimelineToolbar.vue`), and both read one catalogue (`utils/timelineCommands.ts`), so any ⋯ row
+can be pinned to the sidebar. **Arrange sidebar…** (last ⋯ row, or a right-click on the sidebar)
+sets the order and the end, by drag or by arrows. Pins are app-wide (`rail_pins`, misc setting at
+timeline 0). **New item** and **Search** sit on the status bar at the bottom.
 
 A persistent top-of-screen menu bar (or equivalent) providing navigation to all screens: item management, search, export options, map screen, characters, statistics, etc.
 
@@ -4764,6 +4775,21 @@ region and `toggleMaximize()` calls `BackendAPI.WindowMaximizeRestore()`, which 
 ## [BL-22] Theme / color scheme settings for the window chrome
 
 **Status:** Done. Full `AppThemeModal.vue` with color pickers for 10+ chrome properties (appBg, appSurface, appBorder, appText, etc.), dark/light presets, live preview via `applyAppTheme()`, and persistence through `SaveChromeTheme`.
+Since the 1.2.0 redesign (2026-10-02 and 03) App Theme opens on a theme list:
+
+- **Six built-in themes.** Dark and Light stay the defaults. Parchment, Jade, Sakura and Lagoon
+  each name a built-in layout preset (`ls_parchment`, `ls_jade`, `ls_sakura`, `ls_lagoon`), so an
+  unlocked timeline's canvas and panels follow the app theme.
+- **Themes of your own**, saved by name in `config.json` (`themes`, `activeThemeId`, action
+  `SaveAppThemes`). Saving a changed built-in asks for a name and saves a copy.
+- **Make a theme…** builds one from a feeling, from one colour and a harmony, or from five
+  colours (`ThemeMaker.vue`, `utils/colorTheme.ts`), with every text colour held at 4.5 : 1.
+- **Two fonts on the theme**: app text and title bar (`appFont`, `tbFont`).
+- **A saved theme reaches every open window at once** (`ChromeThemeChanged`), and Cancel puts the
+  saved theme back.
+- A Glass theme was built and removed again the same week: too slow.
+- Known gap: saving Timeline Settings locks that timeline's layout preset, so it stops following
+  the app theme. Finding F-3 in `docs/redesign/findings.md`, waiting for a decision.
 
 Now that the title bar and resize rim are rendered by Vue, the window chrome participates
 in the same theming system as the rest of the UI. A settings panel section (or a dedicated
@@ -5162,7 +5188,7 @@ The choice is offered even on a row this copy does not have, because `Apply` tre
 "do not add it", which is a real choice, not a no-op. Under each row a sentence spells out what the
 current pick does (“Overwrite my version with theirs” / “Leave it out — nothing is added here”),
 and a short block above defines the two words, because *incoming* and *local* mean nothing to a
-writer. Reached from the database menu on the project list: **Import Changes**.
+writer. Reached from the database menu on the landing page: **Import Changes**.
 
 The matching export is a **tab** on the existing Export dialog (`ExportTimelineModal.vue`), reached
 from a new export button on the timeline's activity strip, just above the `?`. The *My work* tab
@@ -5296,9 +5322,10 @@ speed setting lives in Timeline settings → **General** next to the mouse pan s
 F2 in the edit and both calendar windows, title autofocus on open, and Ctrl+Z actually wired
 (it was documented in Help but never implemented). Power-user set still empty.
 Since the 1.2.0 timeline-window redesign (2026-10-01): `M` is **Reading view** (the old mini
-mode), `Ctrl+Shift+A` opens the toolbar's ⋯ menu (the old actions menu), and the toolbar, the
-strip, the ⋯ menu and the keys all run through one `commands` table in `TimelineApp.vue`, so a
-button and its key cannot do different things. Every key in the table below still works.
+mode), `Ctrl+Shift+A` opens the header's ⋯ menu (the old actions menu), and the sidebar, the
+⋯ menu and the keys all run through one `commands` table in `TimelineApp.vue`, so a button and
+its key cannot do different things. Every key in the table below still works. New on 2026-10-02:
+`Shift+P` shows or hides the panels, which left the sidebar for the ⋯ menu.
 
 **Remapping done for 1.1.0 (2026-09-22).** `Shortcut.fixed` marks the conventions the user cannot
 take away (Esc, Enter, Ctrl+S, Ctrl+Enter, F1 / F2 / F10 / F11, arrows, Tab, Ctrl+Z); everything
@@ -5358,11 +5385,12 @@ the mouse for routine operations.
 | Panels / windows | `F` | filter panel |
 | | `T` | tags |
 | | `Y` | year calendar |
-| | `M` | mini mode |
+| | `M` | mini mode (Reading view since the redesign) |
+| | `Shift+P` | panels — gallery, notes and contents (added 2026-10-02) |
 | | `Shift+M` | mass add items |
 | | `R` | open a reference timeline (BL-66 step 1 — done) |
 | | `Ctrl+,` | timeline settings |
-| | `Ctrl+Shift+A` | actions menu |
+| | `Ctrl+Shift+A` | actions menu (the ⋯ menu since the redesign) |
 | App | `F1` / `F2` | Help / Shortcuts |
 | | `F10` / `F11` | custom scaling / fullscreen (exist) |
 | | `Esc` | close / blur |
@@ -5424,9 +5452,10 @@ behaviour), **Above**, **Below**.
 modal's Window section, stored in `settings.header_mode` (migration 3) and saved through the
 existing `SaveSettings` action. Compact is a single small left-aligned title line; Hidden removes
 the strip (the window title bar still shows the title).
-Since the 1.2.0 timeline-window redesign (2026-10-01) the header is the toolbar, so the select
-reads **Toolbar Title**: Title and author / Title only / Hidden — same `header_mode` values, and
-the toolbar's buttons stay in every mode.
+Since the 1.2.0 timeline-window redesign (2026-10-01, looks settled 2026-10-02) the select reads
+**Toolbar Title**, with the same `header_mode` values. *Title and author* is the old header: the
+big centred title with the author under it. *Title only* is a slim 48 px bar with the title at the
+left. *Hidden* is a 40 px bar holding only ⋯, which cannot go because it is the menu.
 
 `#timeline-header` (`TimelineApp.vue`) takes a fixed strip at the top of the timeline window for
 the title, author and color strip. Add a compact mode (single line, smaller type) and a way to
@@ -5901,7 +5930,7 @@ server.
      finishes in under 5 s.
    - **The title bar knows which host it is in.** `WindowTitleBar.vue` drops pin / minimise /
      maximise in a browser (the tab does those) and shows instead the one control the page is
-     missing: **Back** on a page that replaced the project list, **×** on a pop-up — both routed
+     missing: **Back** on a page that replaced the landing page, **×** on a pop-up — both routed
      through the existing `WindowClose` → `browserHost.closeWindow()`, which already tells those
      two cases apart. The desktop branch is untouched. Phosphor icons; 5 new tests.
    - **The window title is the tab title.** Nothing set `document.title` anywhere, so every

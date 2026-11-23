@@ -4,7 +4,7 @@ This document describes the top-level Vue pages under `Frontend/src/` — what m
 
 ## Entry Points Overview
 
-Vite builds seven HTML entry points (`Frontend/vite.config.ts` → `build.rollupOptions.input`). Each entry file follows the identical bootstrap pattern: import `assets/main.scss`, `createApp(<RootComponent>)`, `app.use(createPinia())`, `app.mount('#app')`, then fade out and remove the `#app-loading` splash element.
+Vite builds ten HTML entry points (`Frontend/vite.config.ts` → `build.rollupOptions.input`). Each entry file follows the same bootstrap: import `assets/main.scss`, `createApp(<RootComponent>)`, `app.use(createPinia())`, `installErrorReporting(app)` (before mount, so the first render is covered), `app.mount('#app')`, `installNumberInputStepping()`, `installDevHelpers()`, then fade out and remove the `#app-loading` splash element.
 
 | Entry TS file | HTML entry | Root component | WinForms host | URL query params |
 |---|---|---|---|---|
@@ -12,12 +12,14 @@ Vite builds seven HTML entry points (`Frontend/vite.config.ts` → `build.rollup
 | `src/timeline.ts` | `timeline.html` | `pages/TimelineApp.vue` | `Forms/f_Timeline.cs` | `?id=<timelineId>` |
 | `src/editItem.ts` | `editItem.html` | `pages/EditItem.vue` | `Forms/f_AddEditItem.cs` | `?timelineId=` + (`itemId` \| `typeId`,`year`,`granularity`) |
 | `src/calendar.ts` | `calendar.html` | `pages/CalendarApp.vue` | `Forms/f_Calendar.cs` | `?calendarId=<guid>` (absent = new calendar) |
-| `src/yearCalendar.ts` | `yearCalendar.html` | `pages/YearCalendarApp.vue` | `Forms/f_YearCalendar.cs` | `?timelineId=&year=` |
-| `src/characters.ts` | `characters.html` | `pages/CharactersApp.vue` | `Forms/f_Characters.cs` | `?timelineId=` + optional `characterId` |
-| `src/relations.ts` | `relations.html` | `pages/RelationsApp.vue` | `Forms/f_Relations.cs` | `?timelineId=` + optional `characterId` |
-| `src/settings.ts` | `settings.html` | `pages/SettingsApp.vue` | **none** (no form navigates to `settings.html`) | n/a |
+| `src/yearCalendar.ts` | `yearCalendar.html` | `pages/YearCalendarApp.vue` | `Forms/f_YearCalendar.cs` | `?timelineId=` + optional `calendarId`; the year comes as a `SetCalendarYear` push |
+| `src/characters.ts` | `characters.html` | `pages/CharactersApp.vue` | `Forms/f_Characters.cs` | `?timelineId=` + optional `characterId` (pre-warmed: none, then a `SetCharactersContext` push) |
+| `src/relations.ts` | `relations.html` | `pages/RelationsApp.vue` | `Forms/f_Relations.cs` | `?timelineId=` + optional `characterId`, `only=tree` |
+| `src/map.ts` | `map.html` | `pages/MapApp.vue` | `Forms/f_Map.cs` | `?timelineId=` + optional `mapId`, `locationId`, `characterId` |
+| `src/mapCast.ts` | `mapCast.html` | `pages/MapCastApp.vue` | `Forms/f_MapCast.cs` | `?timelineId=` |
+| `src/archive.ts` | `archive.html` | `pages/ArchiveApp.vue` | `Forms/f_Archive.cs` | `?timelineId=` |
 
-Each form navigates to `Frontend/dist/<entry>.html` in Release, or `http://localhost:5173/<entry>.html` in Debug, appending its query string.
+Each form navigates to `https://app.local/<entry>.html` (the dist folder, mapped as a virtual host) in Release, or `http://localhost:5173/<entry>.html` in Debug, appending its query string. In the browser build `browserHost.ts` opens the same files.
 
 ---
 
@@ -418,18 +420,116 @@ No Pinia store usage.
 
 ---
 
-## SettingsApp.vue — Stub (`settings.html`)
+## YearCalendarApp.vue — Year at a Glance (`yearCalendar.html`)
 
-### Purpose (actual state of the code)
-`settings.html` is declared as a Vite build entry and `settings.ts` mounts `SettingsApp.vue`, **but no WinForms form navigates to `settings.html`** — a repo-wide search of `Forms/*.cs` finds hosts only for `index.html`, `timeline.html`, `editItem.html`, and `calendar.html`. The component itself is leftover boilerplate, not a real settings page:
+### Purpose
+One year of the timeline's calendar as a grid of months, with the items that fall in it and the
+cast's birthdays and death days marked (BL-88). Hosted by `f_YearCalendar`.
 
-- Declares props `itemId: number`, `initialTitle: string` and emits `close` / `updated` — props that nothing supplies when mounted as a page root.
-- State: `localTitle` ref, `isSaving` ref, and an unused `useTimelineStore()` instance.
-- One interaction: a "Save Changes" button that fire-and-forgets `BackendAPI.send('UpdateItemTitle', { id, newTitle })` and emits `close`; a "✕" button that emits `close`; a single Title text input.
-- `onMounted` only logs to the console; no bridge calls fire on load.
-- No modals.
+### Layout
+```
++--------------------------------------------------+
+| WindowTitleBar                                   |
++--------------------------------------------------+
+| Year N   (warning)      [Items][Birthdays][Deaths] |
++--------------------------------------------------+
+| CalendarMonthGrid × months, three columns        |
++--------------------------------------------------+
+```
 
-The application's real settings UIs live elsewhere: `AppSettingsModal` (opened from `App.vue`) and `TimelineSettingsModal` (opened from `TimelineApp.vue`). Treat `SettingsApp.vue` as a placeholder pending a real implementation or removal.
+### State
+| Kind | Name | Purpose |
+|---|---|---|
+| query | `timelineId`, `calendarId` | which timeline, and which calendar to draw |
+| local ref | `currentYear` | defaults to `new Date().getFullYear()` until the host pushes one |
+| local ref | months, week definition, day labels, weekend, memorable days | parsed from `YearDefinition` |
+| local ref | LOD profile | tells how precise a birth or death date is |
+| local ref | year's items, cast | from the two loads below |
+| local ref | Items / Birthdays / Deaths toggles | which marks are drawn |
+| local ref | `error`, `warning` | see Errors |
+
+### Data Flow on Load
+1. `GetCalendarById(calendarId)` → year definition and LOD profile.
+2. In parallel: `GetItemsForYear(timelineId, year)` → `res.items`, and `GetTimelineCharacters`.
+   Item dots are placed from the `AbsoluteStart` fraction × year length; life marks come from
+   `lifeMarks()` in `utils/calendarMath`.
+3. A `SetCalendarYear { year }` host push reloads the items for that year.
+
+### Errors
+A calendar that will not load sets `error`. Items or cast that will not load set `warning`, and
+the calendar still draws.
+
+Known limit (ponytail comment in the code): the cast is read once, so a character saved while
+the window is open shows only at the next open.
+
+`HelpModal`, `ShortcutsModal` (F1/F2 via `useShortcuts('calendar')`) and `HoverTip` are mounted.
+
+---
+
+## CharactersApp.vue — The Cast (`characters.html`)
+
+### Purpose
+BL-15. The editor for a timeline's characters: a searchable list on the left, the selected
+character's form on the right. Hosted by `f_Characters`, which pre-warms the window.
+
+### Layout
+```
++--------------------------------------------------+
+| WindowTitleBar "Characters"  (count)             |
++------------+-+-----------------------------------+
+| search [+] |↔| portrait  [Set portrait]          |
+| row        | | name, nicknames, aliases, race,   |
+| row        | | faction, state, gender,           |
+| …          | | importance, colour                |
+|            | | Born / Died (LOD + LodDateInput)  |
+|            | | Show on timeline · Highlight ·    |
+|            | | Shared                            |
+|            | | Description, Notes                |
+|            | | Appears in …                      |
+|            | | CharacterRelationsPanel           |
+|            | +-----------------------------------+
+|            | | Save  Delete   Relate  Their timeline  Family tree |
++------------+-+-----------------------------------+
+```
+The list width is dragged by the grip and kept per machine (`useSideWidth('charactersSideWidth')`).
+
+### State
+| Kind | Name | Purpose |
+|---|---|---|
+| ref | `timelineId` | a ref, because a pre-warmed window learns it from a push |
+| local ref | `characters`, `draft` | the list, and a deep copy of the one being edited |
+| local ref | `search` | filters on name, nicknames, aliases, race and faction |
+| local ref | `appearances` | items the selected character is attached to |
+| local ref | `subticks`, `held` | where in the year each date sits, and the position as loaded, so an untouched date saves unchanged (BL-75, BL-79) |
+| local ref | `lodProfile`, month/season names and lengths, `calendarConfig`, `weekCount` | from the timeline's calendar |
+| computed | `isNew` | the draft is not in the list yet |
+| computed | `factionsInUse` | the faction datalist |
+
+State and Gender are free text with suggestion datalists. Gender is read only to word relations
+("mother of" vs "parent of").
+
+### User Interactions
+- **Save** builds the payload on a copy, places both dates with `placeDate`, works out the
+  generated birth/death items with `planGeneratedItems`, and sends one `SaveCharacterFull`. The
+  backend writes it in one transaction. The draft is updated only after it commits.
+- **Delete** asks through `ConfirmModal`, then `DeleteCharacter`. A new, unsaved draft is just
+  dropped.
+- **Set portrait**: a new character is saved first; then `SetCharacterPortrait` (the host picks
+  and imports the file), and the portrait is linked to the birth and death items with
+  `LinkImageToItem`.
+- **Appears in** rows: a click sends `FocusTimelineItem` (the timeline jumps and pulses the
+  item); the pencil opens `OpenAddEditItemWindow`.
+- **Relate** opens `CharacterRelationsPanel`'s modal. **Their timeline** →
+  `OpenCharacterTimeline`. **Family tree** → `OpenFamilyTreeWindow`.
+
+### Data Flow on Load
+1. With a `timelineId` in the query: `GetTimelineCalendar` and `GetTimelineCharacters` in
+   parallel, selecting `characterId` if given.
+2. Pre-warmed (no query): the spinner stays until `SetCharactersContext { timelineId,
+   characterId }` arrives. The page then rewrites its URL with `history.replaceState`, so F5 does
+   not land on an empty window, and loads.
+3. A `FocusCharacter` push re-reads the list and selects that character.
+4. Selecting a character loads `GetCharacterAppearances`.
 
 ---
 
@@ -872,9 +972,205 @@ They follow the same shape: a `load*` that logs and falls back rather than block
 
 ---
 
+## MapApp.vue — The Map (`map.html`)
+
+### Purpose
+BL-16. A picture with places pinned on it. A pin that has a map of its own is a door into it, so
+the world, the kingdom and the city are the same screen three times, with a trail back up. A
+clock (Time mode) shows who was where. Hosted by `f_Map`. At ~5,800 lines it is the largest page;
+the logic sits in `utils/map*.ts` (`mapTree`, `mapScale`, `mapGrid`, `mapFootprint`,
+`mapMarker`, `mapTime`, `mapPaths`, `mapSummary`, `mapCharts`, `mapCast`).
+
+### Layout
+```
++--------------------------------------------------+
+| WindowTitleBar                                   |
++--------------------------------------------------+
+| breadcrumb trail             | tool buttons       |
++-----------+-+------------------------------------+
+| Places    |↔| Konva stage: picture, footprints,  |
+| (tree,    | | pins, travellers, paths            |
+|  search)  | | scale bar · compass · nav pad      |
+|-----------| | MapInfoPanel (floating card)       |
+| Selected  | |                                    |
+| place     | |      [TimeTrack dock: the clock]   |
++-----------+-+------------------------------------+
+```
+
+The script is split by `// ──` banners, in this order: the list · loading · canvas · turning the
+map · the lettered grid · between maps (flights) · the moment the map is showing · who is crossing
+the map · how the cast window cuts the list up · a date range as a summary · the one picked out ·
+editing modes · the compass · the right-click menu and picture export · the cast window · its
+charts · the ruler · pins · maps.
+
+### Key ideas
+- **Pictures.** The canvas never draws the upload. The backend makes two capped copies
+  (`MapViews`). `EnsureMapViews` fetches them the first time a map is opened, and the sharper copy
+  is swapped in when zoomed in far enough. Pins are 0..1 fractions of the image, so a re-uploaded
+  map at another size keeps every pin in place. Doors on the current map are pre-loaded
+  (`warmAll`).
+- **Navigation.** The side list is a tree of places, nested through the maps they open into
+  (`flattenMapTree`; a search prunes it with `filterMapTree`). Going somewhere several levels
+  away is flown level by level (`travelTo`, `descend`), not cut.
+- **Turning and grid.** The map can be rotated; the angle is per window and never saved. It can be
+  ruled into lettered squares, so a place has a name like `D7`.
+- **Edit modes.** Nothing moves unless its mode is on: `mode` is `place`, `footprint`, `label` or
+  `compass`. Each is started from an editor (`EditPlaceModal`, `EditMapModal`) and hands back to it.
+- **Time.** `GetMapEvents` loads everything that happened somewhere, once. The scrubber (`now`,
+  a timeline absolute) steps between moments where something starts or stops. Places with
+  something on stay lit, and present characters walk between them. A second handle opens a range
+  that draws every path in it at once. Play has speeds ¼× to 4×.
+- **Focus.** Opened from a character's timeline (`characterId`), the clock runs over that
+  character's events only, and the cast is cut to people they were with.
+- **Cast window.** Turning Time on opens `mapCast.html` (`OpenMapCastWindow`), unless the cast is
+  empty or the reader closed it while the clock ran. Turning Time off closes it. See MapCastApp.
+
+### State
+Too much to tabulate. The main refs: `maps`, `currentId`, `trail`, `selectedId`, `events`,
+`timeOn`, `now`, `playing`, `speed`, `mode`, `focusId`, and `web` (the relations, fetched only
+when family or faction grouping or a focus needs them).
+
+Per-timeline preferences go through `utils/timelinePrefs` (`loadMap*` / `saveMap*`: descent
+fade, flight mode, movement style, trail length, roads shown, places shown, group colours). Per
+machine, in `localStorage`: the side width, the info card, the controls (`mapChrome`) and the dock
+width.
+
+### Data Flow on Load
+1. Listen for the cast window first, so a `hello` sent during the load is not lost.
+2. The per-timeline preferences, then `GetMaps`, `GetMapEvents`, and `GetTimelineCalendar`. The
+   calendar is used only for date labels, so a failure is reported and the Gregorian default
+   stands in.
+3. `loadFocus(characterId)`: `GetCharacterAppearances` plus the relations web.
+4. The scrubber starts at the beginning of the story. With a focus, Time starts on.
+5. Show `mapId`, else the first root map; with `locationId`, select it and centre on it.
+6. A later `ShowMap { MapId, LocationId, CharacterId }` push points the open window somewhere else
+   rather than opening a second one.
+
+Saves go through `SaveMap`, `SaveLocation`, `SetMapPicture`, `DeleteLocation` and `DeleteMap`;
+`GetLocationItems` lists what happened at a pin.
+
+---
+
+## MapCastApp.vue — Who Is Where (`mapCast.html`)
+
+### Purpose
+BL-16. The map's cast in a window of its own, so it can live on a second screen. It holds nothing
+but a search and which sections are folded. Everything else is the map's:
+
+- the map sends `MapCast` messages with `kind: 'state'` (a `CastState` snapshot, at most every
+  150 ms while the clock runs) and `kind: 'chart'`;
+- this page sends `MapCast` commands back.
+
+Hosted by `f_MapCast`; the map opens and closes it.
+
+### The protocol
+Both directions go through the `MapCast` bridge action; the types are in `utils/mapCast.ts`.
+
+| Command (cast → map) | Effect on the map |
+|---|---|
+| `hello` | the window just opened; the map marks it open and sends a snapshot |
+| `follow` | which people are drawn (`null` = everyone) |
+| `group` | grouping: none, moving, family, faction… |
+| `colour` | a group's colour |
+| `unfocus` | drop the character focus |
+| `who` | a menu action on one person |
+| `prefs` | the map's movement, trail, flight, fade, roads and places settings |
+| `tab` | which chart is up and what it asks; the map works a chart out only while it is shown |
+| `clock` | move the clock |
+| `spot`, `hover` | pick someone out, or swell their dot |
+| `key` | a clock key pressed in this window |
+| `fly` | fly the map to that person |
+
+When the host closes the window it sends `MapCastClosed`. If the clock is still on, the map
+remembers the window was dismissed and does not reopen it on the next toggle.
+
+### Layout
+A clock line, then tabs: **People**, plus one tab per chart the reader has ticked. There are nine
+charts: Storyline, Life strips, Busy places, Tables, Who met whom, At one place, How far apart,
+Weave and Flows, drawn by `CastCharts`. Each chart has a "How to read this" text.
+
+The People tab has:
+
+- the grouping select and fold-all;
+- the sections, with follow toggles per person and per group;
+- the picked-out person's card: their stops and their company (the top 12 until expanded);
+- the map's settings;
+- a right-click menu per person.
+
+Time charts can be zoomed by dragging; Escape or Zoom out goes back one step.
+
+### State and storage
+- Per timeline, through `timelinePrefs` (`loadMapCastView` / `saveMapCastView`, 500 ms
+  debounce): the search and the folded sections.
+- Per machine, in `localStorage`: the card height, whether the range is folded, whether help is
+  open, and which charts have tabs (`mapCastCharts`).
+
+### Data Flow on Load
+No data reads of its own. On mount it sends `hello` and restores the stored view. Until the
+first snapshot arrives it shows "Waiting for the map…".
+
+---
+
+## ArchiveApp.vue — The Archive (`archive.html`)
+
+### Purpose
+BL-88. Everything a timeline holds, as lists, in a window that stays open beside the timeline.
+Hosted by `f_Archive`.
+
+Tabs:
+
+- **Timeline items**: type chips with counts, sort, search, and a bulk edit (`useMultiPick`,
+  `ArchiveBulkBar`);
+- **Stories**, **Books**: the Books tab shows only once there is a book, and is a "+ Book" button
+  until then;
+- **Characters**, **Places**, **Media**, **Tags**, **Notes**;
+- on the right: **Trash** (only when non-empty) and **Misc** (loose ends, hidden ranges, the work
+  history).
+
+Each tab except Items is its own `Archive*Tab` component.
+
+### The session trash
+A delete here is two steps.
+
+1. The row goes to the trash, where it can be restored while the window is open.
+2. When the window closes, one `ConfirmModal` lists what will be deleted. The deletes then run
+   one at a time, in order, through the matching `Delete*` action. Each entry leaves the trash as
+   its delete succeeds, so a failure leaves exactly what is still to delete.
+
+Closing asks about unsaved drafts in the Stories, Books, Media and Notes tabs first, then about
+the trash. The host asks before closing by sending `CloseRequested`. In the browser build a
+`beforeunload` guard does the same.
+
+A character in the trash is gone from every tab, along with their birth/death items and the
+relations they are an end of.
+
+### Data sources
+- **Items** come from `timelineStore` (`loadTimelineData`), the only page besides the landing page
+  and the timeline that uses it. Item edits made elsewhere show at once.
+- Characters hidden from the timeline have their birth/death items rebuilt here with
+  `buildGeneratedItem`, because the backend leaves them out of every item read. *Show on
+  timeline* on such a row saves the character the same way the character window does
+  (`SaveCharacterFull`).
+- **The rest** comes from `loadArchive()`, as one `Promise.all`:
+  - `GetArchiveStories`, `GetArchiveBooks` and `GetArchiveMedia`;
+  - `GetTimelineRelations`, which gives the cast, the relations and the types;
+  - `GetMapEvents` and `GetMaps`;
+  - `GetTagList`.
+
+### Data Flow on Load
+1. `store.loadTimelineData(timelineId)` and `loadArchive()` in parallel. A store `loadNotice` is
+   added to the error banner.
+2. `StoriesChanged`, `ItemSaved`, `ItemDeleted` and `TagsChanged` pushes re-run `loadArchive`,
+   debounced 150 ms, so a bulk edit becomes one read.
+
+Known limit (ponytail comment in the code): the windows that edit characters, relations and places
+do not broadcast. An edit there shows here only after the next item save or a reopen.
+
+---
+
 ## Cross-Page Notes
 
 - **Window chrome**: every real page renders `WindowTitleBar` (custom title bar; the WinForms windows are borderless). Edit-style windows (`EditItem`, `CalendarApp`) pass `:show-maximize="false"`.
 - **Closing**: Save paths use `window.close()`; Cancel paths use `BackendAPI.WindowClose()` (bridge `WindowClose` message to the host form). `EditItem` asks first when dirty (`ConfirmModal`); the host re-activates its owner before hiding, so closing never brings an Alt-Tabbed third app to the front.
-- **Media URLs**: images are served through the WebView2 virtual host `https://media.app/<FilePath>` (used by both `TimelineApp` and `EditItem` lightboxes/thumbnails).
-- **Store usage**: only `App.vue` and `TimelineApp.vue` meaningfully use `timelineStore`; `EditItem.vue` and `CalendarApp.vue` are self-contained over `BackendAPI`.
+- **Store usage**: only `App.vue`, `TimelineApp.vue` and `ArchiveApp.vue` use `timelineStore`; every other page is self-contained over `BackendAPI`.
+- **Media URLs** go through `utils/mediaUrl`, which picks `https://media.app/…` on Windows or the server's `/media/…` in the browser build.
