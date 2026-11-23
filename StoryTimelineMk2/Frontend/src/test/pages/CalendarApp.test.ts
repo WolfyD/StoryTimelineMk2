@@ -13,6 +13,8 @@ vi.mock('@/bridge/api', () => ({
         WindowGetTopMost: vi.fn().mockResolvedValue({ isTopmost: false }),
         send: vi.fn(),
         request: vi.fn(),
+        // useAppTheme subscribes on mount; without it every mount threw an unhandled error.
+        onHostMessage: vi.fn(() => () => {}),
     },
 }))
 

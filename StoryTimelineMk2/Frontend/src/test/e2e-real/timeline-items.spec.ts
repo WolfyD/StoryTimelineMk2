@@ -128,7 +128,7 @@ test.describe('Timeline items — real backend', () => {
 
   // ── Edit item window ──────────────────────────────────────────────────────
 
-  test('double-clicking canvas may open edit item window', async ({ appContext, pageErrors }) => {
+  test('double-clicking canvas may open edit item window', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     const canvas = tl.locator('#timeline-main canvas').first()
     const box = await canvas.boundingBox()

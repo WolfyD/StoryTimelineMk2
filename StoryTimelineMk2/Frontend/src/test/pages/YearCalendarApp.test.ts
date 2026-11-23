@@ -130,6 +130,19 @@ describe('YearCalendarApp', () => {
     wrapper.unmount()
   })
 
+  it('says so when the calendar definition is corrupt, rather than drawing defaults', async () => {
+    setUrlParams({ timelineId: '5', calendarId: 'cal_test' })
+    ;(BackendAPI.GetCalendarById as ReturnType<typeof vi.fn>).mockResolvedValue({ ...FAKE_CAL, YearDefinition: '{ not json' })
+
+    const wrapper = mountApp()
+    await flushPromises()
+
+    expect(logError).toHaveBeenCalledWith('YearCalendarApp: GetCalendarById failed', expect.any(SyntaxError))
+    expect((wrapper.vm as any).error).toMatch(/^Failed to load calendar: /)
+
+    wrapper.unmount()
+  })
+
   it('shows loading state initially and hides it after load', async () => {
     const wrapper = mountApp()
 

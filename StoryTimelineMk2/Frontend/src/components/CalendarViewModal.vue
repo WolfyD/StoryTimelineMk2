@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { PhX, PhPencilSimple, PhArrowLeft, PhCalendarDots } from '@phosphor-icons/vue'
 import BaseModal from './BaseModal.vue'
-import { BackendAPI } from '@/bridge/api'
+import { BackendAPI, logError } from '@/bridge/api'
 import type { Calendar, LodLevel } from '@/types/models'
 import type { RelativeRule } from '@/utils/relativeRule'
 import { describeRule } from '@/utils/relativeRule'
@@ -35,41 +35,40 @@ const memDays     = ref<MemDay[]>([])
 
 const SEASON_PALETTE = ['#e8944a', '#5ba55b', '#5b8ec4', '#b36eb3', '#d4a843', '#5baaaa', '#c0636b', '#6baec0']
 
+/** Throws on a corrupt definition: onMounted logs it and says so, rather than showing defaults. */
 function parseYD(json: string) {
     if (!json) return
-    try {
-        const yd = JSON.parse(json)
-        yearLength.value = yd.length ?? 0
+    const yd = JSON.parse(json)
+    yearLength.value = yd.length ?? 0
 
-        if (yd.month_definition) {
-            const count = yd.months ?? 0
-            for (let i = 0; i < count; i++) {
-                const m = yd.month_definition[String(i)]
-                months.value.push({ name: m?.name ?? `Month ${i + 1}`, shortName: m?.short_name ?? '', length: m?.length ?? 0, season: m?.season ?? 0 })
-            }
+    if (yd.month_definition) {
+        const count = yd.months ?? 0
+        for (let i = 0; i < count; i++) {
+            const m = yd.month_definition[String(i)]
+            months.value.push({ name: m?.name ?? `Month ${i + 1}`, shortName: m?.short_name ?? '', length: m?.length ?? 0, season: m?.season ?? 0 })
         }
+    }
 
-        if (yd.week_definition) {
-            hasWeek.value = true
-            weekLength.value = yd.week_definition.length ?? 7
-            dayNames.value = yd.week_definition.days_have_names && yd.week_definition.days
-                ? [...yd.week_definition.days]
-                : Array.from({ length: weekLength.value }, (_, i) => `Day ${i + 1}`)
-            weekendDays.value = yd.week_definition.weekend ? [...yd.week_definition.weekend] : []
-        }
+    if (yd.week_definition) {
+        hasWeek.value = true
+        weekLength.value = yd.week_definition.length ?? 7
+        dayNames.value = yd.week_definition.days_have_names && yd.week_definition.days
+            ? [...yd.week_definition.days]
+            : Array.from({ length: weekLength.value }, (_, i) => `Day ${i + 1}`)
+        weekendDays.value = yd.week_definition.weekend ? [...yd.week_definition.weekend] : []
+    }
 
-        if (yd.season_definition && yd.seasons) {
-            hasSeasons.value = true
-            for (let i = 0; i < (yd.seasons as number); i++) {
-                const s = yd.season_definition[String(i)]
-                seasons.value.push({ name: s?.name ?? `Season ${i + 1}`, shortName: s?.short_name ?? '', start: s?.start ?? 0, end: s?.end ?? 0, significance: s?.significance ?? '' })
-            }
+    if (yd.season_definition && yd.seasons) {
+        hasSeasons.value = true
+        for (let i = 0; i < (yd.seasons as number); i++) {
+            const s = yd.season_definition[String(i)]
+            seasons.value.push({ name: s?.name ?? `Season ${i + 1}`, shortName: s?.short_name ?? '', start: s?.start ?? 0, end: s?.end ?? 0, significance: s?.significance ?? '' })
         }
+    }
 
-        if (yd.memorable_days && Array.isArray(yd.memorable_days)) {
-            memDays.value = yd.memorable_days as MemDay[]
-        }
-    } catch { /* ignore */ }
+    if (yd.memorable_days && Array.isArray(yd.memorable_days)) {
+        memDays.value = yd.memorable_days as MemDay[]
+    }
 }
 
 onMounted(async () => {
@@ -83,8 +82,9 @@ onMounted(async () => {
             lodLevels.value = typeof raw === 'string' ? JSON.parse(raw) : (raw as unknown as LodLevel[])
         }
         parseYD(data.YearDefinition)
-    } catch {
-        error.value = 'Failed to load calendar.'
+    } catch (ex) {
+        void logError('CalendarViewModal: load failed', ex)
+        error.value = `Failed to load calendar: ${ex instanceof Error ? ex.message : String(ex)}`
     } finally {
         loading.value = false
     }

@@ -49,6 +49,9 @@ describe('BackendAPI', () => {
     })
 
     it('resolves when a matching reply event fires', async () => {
+      // A fresh module, so its webview listener lands in this test's mock history: vitest
+      // clears mock calls before every test, and the first import happened tests ago.
+      vi.resetModules()
       const { BackendAPI } = await import('@/bridge/api')
 
       // Grab the messageId that will be used for this request
@@ -58,24 +61,15 @@ describe('BackendAPI', () => {
       const sentMsg = postMessageMock.mock.calls[postMessageMock.mock.calls.length - 1]![0]
       const msgId = sentMsg.messageId
 
-      // Simulate the C# reply arriving via the webview message event
+      // The C# reply, through the listener api.ts registered on the webview at load. This
+      // test used to skip the reply when it found no listener and never awaited the promise,
+      // so it passed whatever the bridge did.
       const listener = (window.chrome!.webview!.addEventListener as ReturnType<typeof vi.fn>).mock.calls
         .find((args: unknown[]) => args[0] === 'message')
+      expect(listener, 'api.ts registers a message listener on the webview').toBeDefined()
+      listener![1]({ data: { messageId: msgId, payload: { status: 'ok', itemId: 'abc' } } })
 
-      if (listener) {
-        // Call the registered listener directly — simulates C# reply
-        const replyHandler = listener[1]
-        replyHandler({ data: { messageId: msgId, payload: { status: 'ok', itemId: 'abc' } } })
-      } else {
-        // The event listener registration happens at module load (before our beforeEach).
-        // In that case we fire a custom event on the webview.
-        // Since happy-dom's window.chrome.webview is our mock object,
-        // let's fire via the dispatchEvent approach.
-        // This path is a no-op; the test still verifies postMessage was called correctly.
-      }
-
-      // Give the microtask queue a tick
-      await Promise.resolve()
+      await expect(promise).resolves.toEqual({ status: 'ok', itemId: 'abc' })
     })
 
   })

@@ -44,7 +44,7 @@ async function deleteAllRules(tl: Page) {
     type Store = { filterRules: { Id: string }[]; deleteFilterRule(id: string): Promise<void> }
     type Root = { __vue_app__: { config: { globalProperties: { $pinia: { _s: Map<string, Store> } } } } }
     const store = (document.getElementById('app') as unknown as Root).__vue_app__.config.globalProperties.$pinia._s.get('timeline')!
-    for (const r of [...store.filterRules]) await store.deleteFilterRule(r.Id)
+    for (const r of store.filterRules.slice()) await store.deleteFilterRule(r.Id)
   })
   await expect(tl.locator('.filter-chip')).toHaveCount(0, { timeout: 3000 })
 }

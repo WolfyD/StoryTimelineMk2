@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
 	arcLayout, chainColumns, chainLayout, CHAIN_GAP, CHAIN_HALO_MAX, CHAIN_HALO_R, CHAIN_ROW,
 	chordLayout, communities,

@@ -425,7 +425,7 @@ export function snapToTick(
     const year = Math.floor(absolute)
     let best = year
     let bestGap = Infinity
-    for (const d of [...new Set([0, ...days])]) {
+    for (const d of new Set([0, ...days])) {
         const t = year + d / cfg.yearLength
         const gap = Math.abs(absolute - t)
         if (gap < bestGap) { best = t; bestGap = gap }

@@ -37,48 +37,47 @@ const dayLabels   = ref<string[]>([])
 const weekendDays = ref<number[]>([])
 const memorableDays = ref<MemDayMarker[]>([])
 
+/** Throws on a corrupt definition: the caller logs it and says so, rather than drawing defaults. */
 function parseYD(json: string) {
     if (!json) return
-    try {
-        const yd = JSON.parse(json)
-        yearLength.value = yd.length ?? 365
+    const yd = JSON.parse(json)
+    yearLength.value = yd.length ?? 365
 
-        if (yd.month_definition) {
-            const count = yd.months ?? 0
-            let startDay = 0
-            for (let i = 0; i < count; i++) {
-                const m = yd.month_definition[String(i)]
-                const len = m?.length ?? 0
-                months.value.push({ name: m?.name ?? `Month ${i + 1}`, length: len, startDay })
-                startDay += len
-            }
+    if (yd.month_definition) {
+        const count = yd.months ?? 0
+        let startDay = 0
+        for (let i = 0; i < count; i++) {
+            const m = yd.month_definition[String(i)]
+            const len = m?.length ?? 0
+            months.value.push({ name: m?.name ?? `Month ${i + 1}`, length: len, startDay })
+            startDay += len
         }
+    }
 
-        if (yd.week_definition) {
-            weekLength.value = yd.week_definition.length ?? 7
-            dayLabels.value = yd.week_definition.days_have_names && yd.week_definition.days
-                ? [...yd.week_definition.days]
-                : Array.from({ length: weekLength.value }, (_, i) => `Day ${i + 1}`)
-            weekendDays.value = yd.week_definition.weekend ? [...yd.week_definition.weekend] : []
-        } else {
-            dayLabels.value = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].slice(0, weekLength.value)
-        }
+    if (yd.week_definition) {
+        weekLength.value = yd.week_definition.length ?? 7
+        dayLabels.value = yd.week_definition.days_have_names && yd.week_definition.days
+            ? [...yd.week_definition.days]
+            : Array.from({ length: weekLength.value }, (_, i) => `Day ${i + 1}`)
+        weekendDays.value = yd.week_definition.weekend ? [...yd.week_definition.weekend] : []
+    } else {
+        dayLabels.value = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].slice(0, weekLength.value)
+    }
 
-        if (yd.memorable_days && Array.isArray(yd.memorable_days)) {
-            memorableDays.value = (yd.memorable_days as Record<string, unknown>[]).map((d) => ({
-                id:         String(d.id ?? ''),
-                name:       String(d.name ?? ''),
-                color:      String(d.color ?? '#aaa'),
-                type:       (d.type as 'fixed' | 'weekly' | 'relative') ?? 'fixed',
-                startMonth: Number(d.startMonth ?? 0),
-                startDay:   Number(d.startDay ?? 0),
-                endMonth:   Number(d.endMonth ?? 0),
-                endDay:     Number(d.endDay ?? 0),
-                isRange:    Boolean(d.isRange ?? false),
-                weekDays:   Array.isArray(d.weekDays) ? (d.weekDays as number[]) : [],
-            }))
-        }
-    } catch { /* ignore */ }
+    if (yd.memorable_days && Array.isArray(yd.memorable_days)) {
+        memorableDays.value = (yd.memorable_days as Record<string, unknown>[]).map((d) => ({
+            id:         String(d.id ?? ''),
+            name:       String(d.name ?? ''),
+            color:      String(d.color ?? '#aaa'),
+            type:       (d.type as 'fixed' | 'weekly' | 'relative') ?? 'fixed',
+            startMonth: Number(d.startMonth ?? 0),
+            startDay:   Number(d.startDay ?? 0),
+            endMonth:   Number(d.endMonth ?? 0),
+            endDay:     Number(d.endDay ?? 0),
+            isRange:    Boolean(d.isRange ?? false),
+            weekDays:   Array.isArray(d.weekDays) ? (d.weekDays as number[]) : [],
+        }))
+    }
 }
 
 // ── Current year + items ──────────────────────────────────────────────────────

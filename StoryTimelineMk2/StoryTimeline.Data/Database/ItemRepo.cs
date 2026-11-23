@@ -71,6 +71,8 @@ namespace StoryTimelineMk2.Database
             return db.Query<TimelineItem>(sql, new { TimelineId = timelineId, Year = year });
         }
 
+        /// <summary>Null when the row is gone (another window deleted it). The return type says
+        /// otherwise so ~20 test call sites need no <c>!</c>; production callers check.</summary>
         public TimelineItem GetItemById(string id)
         {
             using var db = new SqliteConnection(_connString);

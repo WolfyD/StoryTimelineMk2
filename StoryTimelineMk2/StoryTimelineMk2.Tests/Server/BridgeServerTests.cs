@@ -86,6 +86,22 @@ public class BridgeServerTests
     }
 
     [Fact]
+    public async Task AnOversizeMessageClosesTheSocketAndIsLogged()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var page = await server.ConnectAsync();
+        long before = File.Exists(Logger.LogPath) ? new FileInfo(Logger.LogPath).Length : 0;
+
+        await page.SendRawAsync(new string('x', BridgeSession.MaxMessageBytes + 1));
+
+        // It used to escape RunAsync: Kestrel aborted the socket and our log never heard of it.
+        Assert.Equal(WebSocketCloseStatus.MessageTooBig, await page.ReceiveCloseAsync());
+        using var fs = new FileStream(Logger.LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        fs.Seek(before, SeekOrigin.Begin);
+        Assert.Contains("ERROR [Bridge/Receive]", new StreamReader(fs).ReadToEnd());
+    }
+
+    [Fact]
     public async Task AnOpenPageReceivesBroadcasts()
     {
         await using var server = await TestServer.StartAsync();
@@ -339,6 +355,18 @@ public class BridgeServerTests
             }
             return JsonSerializer.Deserialize<JsonElement>(
                 Encoding.UTF8.GetString(received.GetBuffer(), 0, (int)received.Length));
+        }
+
+        /// <summary>Reads until the server closes; the status it closed with.</summary>
+        public async Task<WebSocketCloseStatus?> ReceiveCloseAsync()
+        {
+            var buffer = new byte[1024];
+            using var cts = new CancellationTokenSource(Timeout);
+            while (true)
+            {
+                WebSocketReceiveResult result = await _socket.ReceiveAsync(buffer, cts.Token);
+                if (result.MessageType == WebSocketMessageType.Close) return result.CloseStatus;
+            }
         }
 
         public void Dispose() => _socket.Dispose();

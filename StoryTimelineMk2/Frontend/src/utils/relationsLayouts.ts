@@ -1,4 +1,4 @@
-﻿/**
+/**
  * BL-76 / BL-77: more ways to lay the same web out — knots, a matrix, an arc, faction boxes,
  * a chord circle and the chain between two people. All pure: ids and edges in, positions out,
  * so the page only has to draw them.

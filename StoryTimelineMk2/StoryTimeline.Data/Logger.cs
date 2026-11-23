@@ -34,6 +34,8 @@ namespace StoryTimelineMk2
                 }
                 return _logPath;
             }
+            // Tests only: dotnet test has no isolated root, and the roll tests need a 5 MB log.
+            internal set => _logPath = value;
         }
 
         public static void Error(string context, Exception ex)
@@ -54,7 +56,8 @@ namespace StoryTimelineMk2
             {
                 lock (_lock)
                 {
-                    Roll();
+                    // A log that cannot roll (app.1.log locked by a viewer) still appends.
+                    try { Roll(); } catch { }
                     File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {line}{Environment.NewLine}");
                 }
             }
@@ -69,8 +72,7 @@ namespace StoryTimelineMk2
         /// Moves app.log aside to app.1.log once it passes <see cref="MaxBytes"/>.
         /// ponytail: one previous generation, not a numbered series — enough to still hold the
         /// session before the one being reported. Widen to app.N.log if a report ever needs more.
-        /// Caller holds <see cref="_lock"/>; any failure here is swallowed by WriteLine's catch,
-        /// which is the right outcome — a log that cannot roll should still try to append.
+        /// Caller holds <see cref="_lock"/> and swallows any failure, then appends anyway.
         /// </summary>
         private static void Roll()
         {

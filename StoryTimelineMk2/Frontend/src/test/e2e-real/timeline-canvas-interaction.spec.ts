@@ -179,7 +179,6 @@ test.describe('Timeline canvas interactions — real backend', () => {
     const tl = findPageByRole(appContext, 'timeline')!
 
     const infoLeft = tl.locator('#timeline-info-left')
-    const beforeText = await infoLeft.textContent()
 
     const minimap = tl.locator('#timeline-overview')
     const box = await minimap.boundingBox()
@@ -208,7 +207,6 @@ test.describe('Timeline canvas interactions — real backend', () => {
     if (!box) return
 
     const infoLeft = tl.locator('#timeline-info-left')
-    const beforeText = await infoLeft.textContent()
 
     // Drag from center of minimap to the right
     const mx = box.x + box.width / 2

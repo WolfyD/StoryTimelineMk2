@@ -16,7 +16,10 @@ namespace StoryTimelineMk2.Server
     internal sealed class BridgeSession
     {
         /// <summary>A page that sends more than this in one message is not one of ours.</summary>
-        private const int MaxMessageBytes = 8 * 1024 * 1024;
+        internal const int MaxMessageBytes = 8 * 1024 * 1024;
+
+        /// <summary>Its own type so the catch in <see cref="RunAsync"/> cannot take anything else.</summary>
+        private sealed class MessageTooBigException(string message) : Exception(message);
 
         /// <summary>
         /// Outbound messages queue here instead of being written straight to the socket: a
@@ -74,6 +77,16 @@ namespace StoryTimelineMk2.Server
             catch (WebSocketException ex)
             {
                 Logger.Warn("Bridge/Receive", ex.Message);
+            }
+            catch (MessageTooBigException ex)
+            {
+                // The page hears it as a closed socket and tells the user to reload (api.ts).
+                Logger.Error("Bridge/Receive", ex);
+                try
+                {
+                    await socket.CloseOutputAsync(WebSocketCloseStatus.MessageTooBig, ex.Message, CancellationToken.None);
+                }
+                catch (Exception closeEx) { Logger.Warn("Bridge/Receive", closeEx.Message); }
             }
             finally
             {
@@ -150,7 +163,7 @@ namespace StoryTimelineMk2.Server
 
                 message.Write(buffer, 0, result.Count);
                 if (message.Length > MaxMessageBytes)
-                    throw new InvalidOperationException(
+                    throw new MessageTooBigException(
                         $"Bridge message exceeded {MaxMessageBytes} bytes; closing the connection.");
 
                 if (result.EndOfMessage) break;

@@ -82,6 +82,9 @@ namespace StoryTimelineMk2.Bridge
         {
             var itemRepo = new ItemRepo();
             var savedItem = itemRepo.GetItemById(itemId);
+            // Deleted by another window between the commit and here: there is nothing to upsert,
+            // and the ItemDeleted push already told every page.
+            if (savedItem is null) return;
             var links = itemRepo.GetItemLinksById(itemId);
             BridgeHub.Broadcast("ItemSaved", new
             {

@@ -16,6 +16,20 @@ public class BridgeHubTests : IDisposable
     public void Dispose() => BridgeHub.Clear();
 
     [Fact]
+    public void ASaveWhoseItemIsAlreadyGoneBroadcastsNothing()
+    {
+        using var db = new StoryTimelineMk2.Tests.Database.DbTestContext();
+        var channel = new FakeChannel();
+        BridgeHub.Register(channel);
+
+        // Another window deleted it between the save's commit and the push.
+        DataActions.BroadcastItemSaved("no-such-item");
+
+        // An ItemSaved with Item = null would reach store.upsertItem(null) on every page.
+        Assert.Empty(channel.Posted);
+    }
+
+    [Fact]
     public void BroadcastReachesEveryRegisteredChannel()
     {
         var a = new FakeChannel();

@@ -60,7 +60,7 @@ onUnmounted(() => {
 
 function minimize()       { BackendAPI.WindowMinimize() }
 function toggleMaximize() { cancelDrag(); isMaximized.value = !isMaximized.value; BackendAPI.WindowMaximizeRestore() }
-function close()          { props.closeHandler ? props.closeHandler() : BackendAPI.WindowClose() }
+function close()          { if (props.closeHandler) props.closeHandler(); else BackendAPI.WindowClose() }
 function toggleTopmost()  { isTopmost.value = !isTopmost.value; BackendAPI.WindowSetTopMost(isTopmost.value) }
 
 // ── Drag: only start the native move-loop after the mouse actually moves.

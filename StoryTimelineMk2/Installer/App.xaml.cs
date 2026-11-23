@@ -36,9 +36,15 @@ public partial class App : Application
                 var installDir = InstallerContext.Current.InstalledDir
                               ?? InstallerContext.Current.InstallDir;
                 var noop = new Progress<(int, string)>(_ => { });
+                // Quiet means no window, so the exit code is how winget or a script hears it failed.
+                int exitCode = 0;
                 try { await InstallService.UninstallAsync(installDir, noop, CancellationToken.None); }
-                catch { }
-                Shutdown();
+                catch (Exception ex)
+                {
+                    InstallerLog.Write($"[uninstall/quiet] {ex}");
+                    exitCode = 1;
+                }
+                Shutdown(exitCode);
                 return;
             }
         }

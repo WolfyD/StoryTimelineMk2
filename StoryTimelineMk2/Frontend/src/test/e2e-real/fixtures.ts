@@ -17,6 +17,8 @@ export type RealFixtures = RealWorkerFixtures & {
 }
 
 export const test = base.extend<Omit<RealFixtures, keyof RealWorkerFixtures>, RealWorkerFixtures>({
+  // Playwright reads the fixtures a function needs from its destructuring, so it must be there.
+  // oxlint-disable-next-line no-empty-pattern
   appBrowser: [async ({}, use) => {
     const browser = await chromium.connectOverCDP(CDP_URL)
     await use(browser)

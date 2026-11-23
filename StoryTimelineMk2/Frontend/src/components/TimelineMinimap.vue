@@ -143,7 +143,7 @@ function renderStatic() {
 
     // ── 2. Density histogram ───────────────────────────────────────────────
     const BUCKETS    = 80;
-    const buckets    = new Array(BUCKETS).fill(0);
+    const buckets    = Array(BUCKETS).fill(0);
     const itemsForDensity = visible.filter(i => i.TypeId !== 6);
     for (const item of itemsForDensity) {
         const idx = Math.floor(((item.AbsoluteStart - rangeStart) / (rangeEnd - rangeStart)) * BUCKETS);
