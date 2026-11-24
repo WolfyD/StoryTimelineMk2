@@ -376,7 +376,10 @@ async function loadData(tId: number, iId: string | null, dtype: number, absTime:
     allCharacters.value = characters ?? []
     allStories.value    = stories ?? []
 
-    BackendAPI.GetTopTags(tId, 8).then(results => { topTags.value = results ?? [] })
+    BackendAPI.GetTopTags(tId, 8).then(results => { topTags.value = results ?? [] }, err => {
+      saveError.value = `Could not load the most-used tags: ${err}`
+      void logError('EditItem: GetTopTags error', err)
+    })
     loadSwatches(tId).then(s => { swatches.value = s })
   } catch (err) {
     // A bare console.error here meant the form came up blank and looked like an empty item:
@@ -557,7 +560,15 @@ function onTagInput(e: Event) {
   clearTimeout(tagDebounce)
   if (tagInputValue.value.length < 1) { tagSuggestions.value = []; return }
   tagDebounce = setTimeout(async () => {
-    tagSuggestions.value = (await BackendAPI.SearchTags(tagInputValue.value)) ?? []
+    const query = tagInputValue.value
+    try {
+      const results = (await BackendAPI.SearchTags(query)) ?? []
+      // A tag added while the search was out has emptied the box: the answer is for nothing now.
+      if (tagInputValue.value === query) tagSuggestions.value = results
+    } catch (err) {
+      saveError.value = `Could not search the tags: ${err}`
+      void logError('EditItem: SearchTags error', err)
+    }
   }, 200)
 }
 
@@ -573,6 +584,7 @@ function addTagByName(name: string) {
   if (!trimmed) return
   if (tags.value.some(t => t.Name === trimmed)) return
   tags.value.push({ Id: 0, Name: trimmed })
+  clearTimeout(tagDebounce)
   tagInputValue.value = ''
   tagSuggestions.value = []
 }
@@ -580,6 +592,7 @@ function addTagByName(name: string) {
 function addTagFromSuggestion(tag: Tag) {
   if (tags.value.some(t => t.Name === tag.Name)) return
   tags.value.push(tag)
+  clearTimeout(tagDebounce)
   tagInputValue.value = ''
   tagSuggestions.value = []
 }
@@ -680,6 +693,7 @@ function showOnMap() {
   if (!p) return
   BackendAPI.OpenMapWindow(item.value.TimelineId, p.map.Id, p.loc.Id).catch(err => {
     saveError.value = `Could not open the map: ${err}`
+    void logError('EditItem: OpenMapWindow error', err)
   })
 }
 
@@ -832,16 +846,30 @@ function onBookSearchInput(e: Event) {
   selectedChapterId.value = ''
   if (bookSearchValue.value.length < 1) { bookSuggestions.value = []; return }
   bookDebounce = setTimeout(async () => {
-    bookSuggestions.value = (await BackendAPI.SearchBooks(bookSearchValue.value)) ?? []
+    const query = bookSearchValue.value
+    try {
+      const results = (await BackendAPI.SearchBooks(query)) ?? []
+      // A book picked while the search was out has closed the list; leave it closed.
+      if (bookSearchValue.value === query && !selectedBook.value) bookSuggestions.value = results
+    } catch (err) {
+      saveError.value = `Could not search the books: ${err}`
+      void logError('EditItem: SearchBooks error', err)
+    }
   }, 250)
 }
 
 async function selectBook(book: Book) {
+  clearTimeout(bookDebounce)
   selectedBook.value    = book
   bookSearchValue.value = book.Title
   bookSuggestions.value = []
-  bookChapters.value    = (await BackendAPI.GetBookChapters(book.Id)) ?? []
   selectedChapterId.value = ''
+  try {
+    bookChapters.value = (await BackendAPI.GetBookChapters(book.Id)) ?? []
+  } catch (err) {
+    saveError.value = `Could not load the chapters: ${err}`
+    void logError('EditItem: GetBookChapters error', err)
+  }
 }
 
 function addChapterRef() {
@@ -950,6 +978,7 @@ async function save(closeOnSuccess = true) {
     }
   } catch (err) {
     saveError.value = String(err)
+    void logError('EditItem: SaveItem error', err)
   } finally {
     isSaving.value = false
   }
@@ -980,8 +1009,15 @@ function onImageLinked(pictures: MediaItem[]) {
 }
 
 async function removeImage(pictureId: string) {
-  await BackendAPI.RemoveImageFromItem(pictureId, item.value.Id)
-  images.value = images.value.filter(img => img.Id !== pictureId)
+  try {
+    const result = await BackendAPI.RemoveImageFromItem(pictureId, item.value.Id)
+    // Dropped only once it is really unlinked, or it comes back on the next open.
+    if (result?.status !== 'ok') throw new Error(result?.message ?? 'The image was not removed.')
+    images.value = images.value.filter(img => img.Id !== pictureId)
+  } catch (err) {
+    saveError.value = `Could not remove the image: ${err instanceof Error ? err.message : err}`
+    void logError('EditItem: RemoveImageFromItem error', err)
+  }
 }
 </script>
 

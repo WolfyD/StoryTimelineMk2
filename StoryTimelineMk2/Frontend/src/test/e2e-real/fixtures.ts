@@ -71,7 +71,7 @@ function matchesRole(p: Page, role: PageRole): boolean {
   const u = p.url()
   switch (role) {
     case 'main': {
-      // Pre-warmed windows sit on about:blank until shown — only the project list is "main".
+      // Pre-warmed windows sit on about:blank until shown — only the landing page is "main".
       const path = u.startsWith('http') ? new URL(u).pathname : ''
       return path === '/' || path.endsWith('/index.html')
     }
@@ -129,7 +129,7 @@ export async function closeModals(page: Page): Promise<void> {
 
 /**
  * Close any open timeline windows via the WinForms bridge, then open the first
- * timeline in the project list and wait for it to finish loading.
+ * timeline on the landing page and wait for it to finish loading.
  *
  * Uses the WindowClose bridge action (proper WinForms close) instead of
  * window.close() which is a no-op in WebView2.
@@ -302,7 +302,7 @@ export async function deleteCharacter(ch: Page, name: string): Promise<void> {
 }
 
 /**
- * Delete a timeline from the project list through the row menu + confirm modal.
+ * Delete a timeline from the landing page through the row menu + confirm modal.
  * Tests that create timelines must call this, otherwise the leftover row sorts
  * ahead of the seed timeline and every later spec opens an empty timeline.
  */
