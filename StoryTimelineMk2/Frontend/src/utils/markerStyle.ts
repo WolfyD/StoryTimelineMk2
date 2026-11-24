@@ -12,6 +12,7 @@
  * three places — the type, the defaults, and whatever draws it.
  */
 import type { LocationItem, MapItem } from '@/types/models'
+import { logError } from '@/bridge/api'
 
 /** The built-in shapes. A writer picks one; the SVG for each lives in `mapMarker.ts`. */
 export const MARKER_SHAPES = ['dot', 'ring', 'teardrop', 'badge', 'tack', 'flag'] as const
@@ -106,6 +107,12 @@ const num = (v: unknown, min: number, max: number) =>
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 
 /**
+ * Styles already reported as unreadable: this runs for every pin on every redraw, and the log wants
+ * one line per broken style, not one per frame. ponytail: never pruned, one entry per broken text.
+ */
+const reported = new Set<string>()
+
+/**
  * A stored override, believed only as far as it makes sense. The column is JSON written by a version
  * of this app that may not be this one, and a map that will not draw because one field is a string is
  * a worse outcome than a marker that ignores it.
@@ -115,7 +122,11 @@ export function parseMarkerOverride(json: string | null | undefined): MarkerOver
 	let raw: unknown
 	try {
 		raw = JSON.parse(json)
-	} catch {
+	} catch (ex) {
+		if (!reported.has(json)) {
+			reported.add(json)
+			void logError('markerStyle: a stored marker style could not be read; the default look is used', ex)
+		}
 		return {}
 	}
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}

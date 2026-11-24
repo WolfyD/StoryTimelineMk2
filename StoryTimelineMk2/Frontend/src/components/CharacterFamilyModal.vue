@@ -97,17 +97,23 @@ onMounted(async () => {
 async function save() {
     busy.value = true
     error.value = ''
+    let saved = 0
     try {
+        // Each saved row unticks itself, so a retry after a failure part-way does not write the
+        // ones before it a second time. The loop keeps the list it started with.
         for (const row of picked.value) {
             const rel = { ...blankRelation(row.aId, props.timelineId, row.kind), Character2Id: row.bId }
             const res = await BackendAPI.SaveCharacterRelation(rel)
             if (res?.status !== 'ok') throw new Error(`The backend did not save ${reads(row)}.`)
+            Object.assign(row, { on: false, known: true })
+            saved++
         }
         emit('changed')
         emit('close')
     } catch (ex) {
         error.value = `Could not add the relations: ${ex instanceof Error ? ex.message : String(ex)}`
         void logError('CharacterFamilyModal: Family relations save failed', ex)
+        if (saved) emit('changed')
     } finally {
         busy.value = false
     }
@@ -129,7 +135,7 @@ async function save() {
             </p>
 
             <p v-if="loading" class="fm-empty">Checking who is already related…</p>
-            <p v-else-if="!rows.length" class="fm-empty">Nothing left to suggest.</p>
+            <p v-else-if="!rows.length && !error" class="fm-empty">Nothing left to suggest.</p>
 
             <ul v-else class="fm-rows">
                 <li v-for="(row, i) in rows" :key="i" :class="{ 'fm-row--off': !row.on }">

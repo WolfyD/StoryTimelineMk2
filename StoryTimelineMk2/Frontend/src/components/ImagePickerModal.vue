@@ -3,7 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { mediaUrl } from '@/utils/mediaUrl';
 import { PhX, PhUploadSimple, PhCheck } from '@phosphor-icons/vue'
 import type { MediaItem } from '@/types/models'
-import { BackendAPI } from '@/bridge/api'
+import { BackendAPI, logError } from '@/bridge/api'
 import { useModal } from '@/utils/modal'
 
 const props = defineProps<{
@@ -28,11 +28,17 @@ const isLoading     = ref(true)
 const selectedIds   = ref<string[]>([])
 const isBusy        = ref(false)
 const searchQuery   = ref('')
+/** What went wrong last, logged and said in the footer. */
+const error         = ref('')
 
 onMounted(async () => {
-    const list = await BackendAPI.GetAllPictures()
-    allPictures.value = list ?? []
-    isLoading.value = false
+    try {
+        allPictures.value = (await BackendAPI.GetAllPictures()) ?? []
+    } catch (e) {
+        error.value = `The image library could not be loaded: ${await logError('ImagePickerModal: GetAllPictures', e)}`
+    } finally {
+        isLoading.value = false
+    }
 })
 
 const filtered = computed(() => {
@@ -76,10 +82,16 @@ async function useSelected() {
     }
 
     isBusy.value = true
-    const results = await Promise.all(
-        ids.map(id => BackendAPI.LinkImageToItem(id, props.itemId))
-    )
-    isBusy.value = false
+    error.value = ''
+    let results: Awaited<ReturnType<typeof BackendAPI.LinkImageToItem>>[]
+    try {
+        results = await Promise.all(ids.map(id => BackendAPI.LinkImageToItem(id, props.itemId)))
+    } catch (e) {
+        error.value = `The images could not be attached: ${await logError('ImagePickerModal: LinkImageToItem', e)}`
+        return
+    } finally {
+        isBusy.value = false
+    }
     const linked: MediaItem[] = []
     results.forEach((result, i) => {
         if (result?.status === 'ok') {
@@ -92,8 +104,16 @@ async function useSelected() {
 
 async function importNew() {
     isBusy.value = true
-    const result = await BackendAPI.AddImageToItem(props.itemId)
-    isBusy.value = false
+    error.value = ''
+    let result: Awaited<ReturnType<typeof BackendAPI.AddImageToItem>>
+    try {
+        result = await BackendAPI.AddImageToItem(props.itemId)
+    } catch (e) {
+        error.value = `The file could not be imported: ${await logError('ImagePickerModal: AddImageToItem', e)}`
+        return
+    } finally {
+        isBusy.value = false
+    }
     if (result?.status === 'ok' && result.Pictures?.length) {
         for (const pic of result.Pictures) {
             allPictures.value.unshift(pic)
@@ -136,7 +156,7 @@ function formatSize(bytes: number) {
                 <div v-if="isLoading" class="picker-status">Loading…</div>
 
                 <div v-else-if="!filtered.length" class="picker-status">
-                    {{ allPictures.length ? 'No results.' : 'No images in library yet. Import a file to get started.' }}
+                    {{ allPictures.length ? 'No results.' : error ? '' : 'No images in library yet. Import a file to get started.' }}
                 </div>
 
                 <div v-else class="thumb-grid">
@@ -173,7 +193,8 @@ function formatSize(bytes: number) {
             </div>
 
             <div class="picker-footer">
-                <span class="selection-hint" v-if="selectableCount > 0">
+                <span class="selection-hint picker-error" v-if="error" role="alert">{{ error }}</span>
+                <span class="selection-hint" v-else-if="selectableCount > 0">
                     {{ selectableCount }} image{{ selectableCount !== 1 ? 's' : '' }} selected
                 </span>
                 <span class="selection-hint muted" v-else>
@@ -337,6 +358,8 @@ function formatSize(bytes: number) {
     font-size: 12px; color: var(--app-text-muted, #94a3b8);
     &.muted { color: #4a5568; }
 }
+
+.picker-error { color: #f87171; }
 
 .footer-actions { display: flex; gap: 8px; }
 

@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+
+vi.mock('@/bridge/api', () => ({ logError: vi.fn(async () => 'logged') }))
+
+import { logError } from '@/bridge/api'
 import {
   MARKER_DEFAULTS, diffMarker, mapMarkerStyle, parseMarkerOverride, pinMarkerStyle,
   resolveMarker, serializeMarker, type MarkerStyle,
@@ -35,6 +39,13 @@ describe('parseMarkerOverride', () => {
     expect(parseMarkerOverride('{"shape":"hexagon"}')).toEqual({})
     expect(parseMarkerOverride('{"size":"14"}')).toEqual({})
     expect(parseMarkerOverride('{"size":900}')).toEqual({ size: 96 })
+  })
+
+  it('a style that is not JSON is logged, once however often it is drawn', () => {
+    vi.mocked(logError).mockClear()
+    for (let i = 0; i < 3; i++) parseMarkerOverride('{"shape":')
+    expect(logError).toHaveBeenCalledTimes(1)
+    expect(logError).toHaveBeenCalledWith(expect.stringContaining('marker style'), expect.any(SyntaxError))
   })
 
   it('keeps a deliberate null apart from a field nobody set', () => {
