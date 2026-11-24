@@ -1,5 +1,4 @@
-// Web Audio API chimes — no audio files needed.
-// Each note fades in quickly and decays smoothly to avoid clicks.
+import { logError } from '@/bridge/api'
 
 // Web Audio API chimes — no audio files needed.
 // Each note fades in quickly and decays smoothly to avoid clicks.
@@ -21,9 +20,12 @@ function playNotes(frequencies: number[], stepMs: number, peakGain: number): voi
 			gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55)
 			osc.start(t)
 			osc.stop(t + 0.6)
+			// One context per chime: left open, each holds an audio thread for the rest of the session.
+			if (i === frequencies.length - 1) osc.onended = () => void ctx.close()
 		})
-	} catch {
-		// Non-fatal: AudioContext blocked or unavailable
+	} catch (e) {
+		// Logged only: the toast still shows, and a dialog about a missing chime would be worse than silence.
+		void logError('achievementSound: the chime could not play', e)
 	}
 }
 

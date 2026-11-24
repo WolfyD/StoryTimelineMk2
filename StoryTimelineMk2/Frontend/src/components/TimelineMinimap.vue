@@ -93,6 +93,8 @@ function renderStatic() {
 
     layer.destroyChildren();
     tooltipLayer.destroyChildren();
+    // A range that no longer draws must not keep steering the click and the viewport box.
+    _toX = _fromX = null;
 
     const W  = stage.width();
     const H  = stage.height();
@@ -330,7 +332,8 @@ onMounted(() => {
     stage.on('click', () => {
         const x = stage?.getPointerPosition()?.x;
         if (x == null || !_fromX) return;
-        emit('jumpToYear', Math.round(_fromX(x)));
+        // Not rounded: on a story inside a year or two, a whole year is most of the strip.
+        emit('jumpToYear', _fromX(x));
     });
 
     resizeObserver = new ResizeObserver(() => {

@@ -26,6 +26,14 @@ async function devSpan(tlId: number): Promise<Span | undefined> {
 }
 
 /**
+ * A refused write stops the run: a tick printed over a half-written cast is worse than none. What it
+ * did write stays, and `clearTestCast` takes it away again.
+ */
+function landed(r: { status: string; message?: string } | null | undefined, action: string): void {
+	if (r?.status !== 'ok') throw new Error(`${action}: ${r?.message ?? 'no answer from the backend'}`)
+}
+
+/**
  * Writes a planned cast — characters first, so every relation has both of its ends to point at.
  *
  * The *full* save, the one the character editor uses: generated people are born and die on the
@@ -42,9 +50,9 @@ async function saveCast(plan: CastPlan, what: string): Promise<void> {
 		const birth = c.BirthItemId ? buildGeneratedItem('Birth', c, c.BirthItemId) : null
 		const death = c.DeathItemId ? buildGeneratedItem('Death', c, c.DeathItemId) : null
 		items += (birth ? 1 : 0) + (death ? 1 : 0)
-		await BackendAPI.SaveCharacterFull(c, dropped, birth, death)
+		landed(await BackendAPI.SaveCharacterFull(c, dropped, birth, death), 'SaveCharacterFull')
 	}
-	for (const r of plan.relations) await BackendAPI.SaveCharacterRelation(r)
+	for (const r of plan.relations) landed(await BackendAPI.SaveCharacterRelation(r), 'SaveCharacterRelation')
 	console.log(
 		`%c✓ ${what}: ${plan.characters.length} characters, ${plan.relations.length} relations, ${items} birth/death items — reopen the characters or relations window to see them`,
 		'color:#4ade80;font-weight:bold',
@@ -53,7 +61,7 @@ async function saveCast(plan: CastPlan, what: string): Promise<void> {
 
 /** One tie between two people, in the order the kind reads. */
 async function saveTie(timelineId: number, a: string, b: string, kind: string): Promise<void> {
-	await BackendAPI.SaveCharacterRelation({ ...blankRelation(a, timelineId, kind), Character2Id: b })
+	landed(await BackendAPI.SaveCharacterRelation({ ...blankRelation(a, timelineId, kind), Character2Id: b }), 'SaveCharacterRelation')
 }
 
 // Installs window.__stl dev helpers for testing achievements from the DevTools console.
@@ -226,7 +234,7 @@ export function installDevHelpers(): void {
 				return
 			}
 			const plans = planEvents(tlId, cast, places, count)
-			for (const p of plans) await BackendAPI.SaveItem(p.item, [], p.cast, [], [])
+			for (const p of plans) landed(await BackendAPI.SaveItem(p.item, [], p.cast, [], []), 'SaveItem')
 			const at = new Set(plans.map(p => p.item.LocationId)).size
 			const who = new Set(plans.flatMap(p => p.cast.map(c => c.CharacterId))).size
 			console.log(
@@ -284,9 +292,9 @@ export function installDevHelpers(): void {
 			const events = ((await BackendAPI.LoadTimelineData(tlId))?.Items ?? [])
 				.filter(i => i.ItemNotes?.includes(TEST_MARK))
 			if (!mine.length && !events.length) { console.warn('[__stl] this timeline has nothing generated on it'); return }
-			for (const i of events) await BackendAPI.DeleteItem(i.Id)
+			for (const i of events) landed(await BackendAPI.DeleteItem(i.Id), 'DeleteItem')
 			// Their relations go with them: character_relationships cascades on delete.
-			for (const c of mine) await BackendAPI.DeleteCharacter(c.Id)
+			for (const c of mine) landed(await BackendAPI.DeleteCharacter(c.Id), 'DeleteCharacter')
 			console.log(
 				`%c✓ deleted ${mine.length} generated characters and ${events.length} generated events`,
 				'color:#4ade80;font-weight:bold',
@@ -308,7 +316,7 @@ export function installDevHelpers(): void {
 				return
 			}
 			// Their relations go with them: character_relationships cascades on delete.
-			for (const c of cast) await BackendAPI.DeleteCharacter(c.Id)
+			for (const c of cast) landed(await BackendAPI.DeleteCharacter(c.Id), 'DeleteCharacter')
 			console.log(`%c✓ deleted ${cast.length} characters`, 'color:#4ade80;font-weight:bold')
 		},
 
