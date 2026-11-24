@@ -117,9 +117,13 @@ const timelineId = parseInt(new URLSearchParams(location.search).get('timelineId
 let viewTimer = 0
 /** Off until the stored view is in, so the empty one it starts with is not saved over it. */
 let viewLoaded = false
+/** What is stored, so restoring it, or undoing a change within the half second, is not written again. */
+let savedView = ''
+const viewNow = () => ({ query: query.value, closed: [...closed.value] })
 
 async function restoreView() {
     const view = await loadMapCastView(timelineId)
+    savedView = JSON.stringify({ query: view.query, closed: view.closed })
     // Typed into before it arrived: what the reader typed wins.
     if (!query.value) query.value = view.query
     closed.value = new Set([...closed.value, ...view.closed])
@@ -129,8 +133,11 @@ async function restoreView() {
 watch([query, closed], () => {
     if (!viewLoaded) return
     window.clearTimeout(viewTimer)
+    const view = viewNow()
+    if (JSON.stringify(view) === savedView) return
     viewTimer = window.setTimeout(() => {
-        saveMapCastView(timelineId, { query: query.value, closed: [...closed.value] })
+        saveMapCastView(timelineId, view)
+            .then(() => { savedView = JSON.stringify(view) })
             .catch(ex => failed('Could not remember the search and folds', ex))
     }, 500)
 })
@@ -502,8 +509,7 @@ const ms = (n: number) => n.toFixed(1)
                     <p v-if="state.detail.now.why" class="side-note">{{ state.detail.now.why }}</p>
                     <p class="range-line">
                         <span class="who-label">{{ state.clock.from !== null ? 'In this range' : 'In all' }}:</span>
-                        {{ count(state.detail.trips, 'journey') }}, {{ count(state.detail.places, 'place') }}
-                        <template v-if="state.detail.trips">, {{ state.detail.road }} on the road</template>
+                        {{ count(state.detail.trips, 'journey') }}, {{ count(state.detail.places, 'place') }}<template v-if="state.detail.trips">, {{ state.detail.road }} on the road</template>
                         <template v-if="state.detail.distance">, {{ state.detail.distance }}</template>
                     </p>
                     <div v-if="state.detail.company.length" class="who-company">
