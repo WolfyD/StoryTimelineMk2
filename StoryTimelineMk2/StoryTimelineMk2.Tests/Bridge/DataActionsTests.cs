@@ -14,52 +14,15 @@ namespace StoryTimelineMk2.Tests.Bridge;
 [Collection("Database")]
 public class DataActionsTests
 {
-    /// <summary>The actions that moved into StoryTimeline.Data. Spelled out on purpose: this is
-    /// the list a future edit to the switch has to keep honest.</summary>
-    private static readonly string[] DataActionNames =
-    {
-        "GetTimelineData", "CreateProject", "GetAllTimelines", "GetItemForEdit", "SearchTags",
-        "GetTopTags", "GetTagList", "RenameTag", "DeleteTag", "GetTimelineCharacters",
-        "GetAllStories", "SearchBooks", "GetBookChapters", "GetLayoutSettingsList",
-        "RemoveImageFromItem", "GetAllPictures", "LinkImageToItem", "DeleteTimeline",
-        "DuplicateTimeline", "SaveTimelineInfo", "GetCalendarList", "GetLayoutSettingsById", "GetTimelineLayout",
-        "CreateLayoutPreset", "SaveLayoutSettings", "GetCalendarById", "SaveCalendar",
-        "DeleteCalendar", "GetItemsForYear", "DeleteItem", "SaveNote",
-        "DeleteNote", "SaveHiddenRange", "DeleteHiddenRange",
-        "ShiftTimelineItems", "SetTimelineItemsLodMask", "ResetLayoutPreset", "GetAppConfig",
-        "SavePerformantPanning", "SetDataRoot", "MoveDataFolder", "CreateBackup",
-        "GetBackupSettings", "SaveBackupSettings", "ImportTimeline", "GetFilterRules",
-        "SaveFilterRule", "DeleteFilterRule", "GetFilterPresets", "SaveFilterPreset",
-        "DeleteFilterPreset", "GetMiscSetting", "SetMiscSetting", "SaveNotificationSettings",
-        "SaveTimelineMinimised",
-        // BL-33: the dialog-free half of the session change file.
-        "GetSessionChanges", "PreviewSessionChanges", "ApplySessionChanges",
-        // Phase 3: app-level actions that needed no window, or only a hook back into one.
-        "SaveItem", "SaveSettings", "ToggleFullscreen", "ToggleCustomScaling", "SaveChromeTheme",
-        "SaveAppThemes", "TriggerTestAchievement", "TriggerRandomAchievement", "TriggerRandomMilestone",
-        "ListAchievementKeys", "SkipVersion", "ExecuteImportDB",
-        // Phase 3: the dialog-free half of a file action — the host picks, this one reads.
-        "PreviewImportDb", "PreviewTimelineImport", "ImportCalendarFile", "AddImagesToItem",
-        "SetCharacterPortraitFromPath", "SetMapPictureFromPath",
-        // BL-88: the Archive's bulk edit and session tidying.
-        "BulkEditItems", "GetSessionHistory", "PruneSessionDays", "MergeSessionDays", "BulkRelate", "BulkEditPlaces", "BulkEditMedia",
-        // "CheckForUpdates" is dispatched here too, but stays out of the sweep: it hands off to
-        // a background task that calls GitHub, and a test suite has no business doing that.
-    };
+    /// <summary>Every DataActions case, read from the source (<see cref="BridgeSource"/>): the hand
+    /// list this replaced had drifted some forty actions behind the switch. CheckForUpdates stays
+    /// out of the sweep: it hands off to a background task that calls GitHub, and a test suite has
+    /// no business doing that.</summary>
+    private static IEnumerable<string> DataActionNames => BridgeSource.DataCases.Where(a => a != "CheckForUpdates");
 
     /// <summary>Everything still in MessageRouter: it needs a window, a file dialog or a shell.
     /// DataActions must refuse all of it so the host switch still sees it.</summary>
-    private static readonly string[] HostActionNames =
-    {
-        "OpenAddEditItemWindow", "OpenTimeline", "AddImageToItem", "ExportTimeline",
-        "GetSystemFonts", "WindowMinimize", "WindowMaximizeRestore", "WindowGetMaximized",
-        "WindowClose", "WindowStartDrag", "WindowGetTopMost", "WindowSetTopMost",
-        "ExportCalendar", "ImportCalendar", "OpenCalendarEditorWindow", "OpenYearCalendarWindow", "OpenFamilyTreeWindow",
-        "SetCalendarYear", "BrowseDataFolder", "OpenDataFolder", "ExportFullDB",
-        "BrowseAndPreviewImport", "OpenBackupsFolder", "BrowseAndPreviewTimelineImport",
-        "OpenExternalUrl", "ExportSessionChanges", "BrowseAndPreviewSessionChanges",
-        "SetCharacterPortrait", "SetMapPicture",
-    };
+    private static IEnumerable<string> HostActionNames => BridgeSource.HostCases;
 
     private const int TestMessageId = 7;
 
@@ -78,8 +41,8 @@ public class DataActionsTests
         {
             bool handled;
             // An empty payload makes most handlers throw on a missing property — which still
-            // proves the case is wired, and is the only way to sweep all 57 without inventing
-            // 57 valid payloads.
+            // proves the case is wired, and is the only way to sweep them all without inventing
+            // a valid payload for each.
             try { handled = data.TryHandle(Msg(action)); }
             catch { handled = true; }
             Assert.True(handled, $"DataActions no longer dispatches '{action}'");
