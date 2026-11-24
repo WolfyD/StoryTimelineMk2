@@ -26,6 +26,7 @@ import {
 } from '@phosphor-icons/vue'
 import type { CharacterItem, CharacterRelationship, RelationshipType } from '@/types/models'
 import { loadGroupColours } from '@/utils/timelinePrefs'
+import { plural } from '@/utils/plural'
 
 const params = new URLSearchParams(location.search)
 // A ref, not a const: the host pre-navigates this page before it knows which timeline to show,
@@ -307,15 +308,11 @@ const chordPickLabel = computed(() => {
     const m = chordMatrix.value
     if (!pick) return ''
     const a = m.names[pick.a] ?? ''
-    const what = m.by === 'kind' ? 'characters' : 'ties'
-    if (pick.b === null) return `${a} — ${chordRows.value.length} ${what}`
-    if (pick.a === pick.b) {
-        return m.by === 'kind'
-            ? `${a} only — ${chordRows.value.length} characters`
-            : `Inside ${a} — ${chordRows.value.length} ties`
-    }
+    const what = plural(chordRows.value.length, m.by === 'kind' ? 'character' : 'tie')
+    if (pick.b === null) return `${a} — ${what}`
+    if (pick.a === pick.b) return m.by === 'kind' ? `${a} only — ${what}` : `Inside ${a} — ${what}`
     const joiner = m.by === 'kind' ? 'and' : '↔'
-    return `${a} ${joiner} ${m.names[pick.b] ?? ''} — ${chordRows.value.length} ${what}`
+    return `${a} ${joiner} ${m.names[pick.b] ?? ''} — ${what}`
 })
 
 const modeHint = computed(() => MODE_HINTS[mode.value])
@@ -481,23 +478,29 @@ function savePinnedSoon() {
  */
 function rememberedSlider(key: string, what: string, fallback = 50) {
     let timer = 0
+    /** What is stored, so putting it back on opening, or moving away and back inside the wait,
+     *  writes nothing. After a failed read it is the fallback, so that is not written over the
+     *  setting that could not be read either. */
+    let stored = fallback
     return {
         async load(): Promise<number> {
             try {
                 const res = await BackendAPI.GetMiscSetting(key, timelineId.value)
                 const n = res?.value ? Number(res.value) : NaN
-                return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : fallback
+                stored = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : fallback
             } catch (ex) {
                 // Same reasoning as the pinned positions: a forgotten slider is not a dialog.
                 void logError(`RelationsApp: ${what} unreadable, starting at ${fallback}`, ex)
                 error.value = `Could not read the ${what}, so it starts at ${fallback}: ${ex instanceof Error ? ex.message : String(ex)}`
-                return fallback
+                stored = fallback
             }
+            return stored
         },
         saveSoon(value: number) {
             window.clearTimeout(timer)
+            if (value === stored) return
             timer = window.setTimeout(() => {
-                BackendAPI.SetMiscSetting(key, String(value), timelineId.value).catch(ex => {
+                BackendAPI.SetMiscSetting(key, String(value), timelineId.value).then(() => { stored = value }).catch(ex => {
                     error.value = `Could not remember the ${what}: ${ex instanceof Error ? ex.message : String(ex)}`
                     void logError(`RelationsApp: saving ${what} failed`, ex)
                 })
@@ -755,7 +758,7 @@ function buildNode(c: CharacterItem, draggable: boolean): Konva.Group {
     group.on('dblclick dbltap', evt => {
         evt.cancelBubble = true
         BackendAPI.OpenCharactersWindow(timelineId.value, c.Id).catch(ex => {
-            error.value = `Could not open the characters window: ${ex}`
+            error.value = `Could not open the characters window: ${ex instanceof Error ? ex.message : String(ex)}`
             void logError('RelationsApp: OpenCharactersWindow failed', ex)
         })
     })
@@ -2286,7 +2289,7 @@ function openTheirTimeline(id: string) {
 function openInCharacters(id: string) {
     menu.value = null
     BackendAPI.OpenCharactersWindow(timelineId.value, id).catch(ex => {
-        error.value = `Could not open the characters window: ${ex}`
+        error.value = `Could not open the characters window: ${ex instanceof Error ? ex.message : String(ex)}`
         void logError('RelationsApp: OpenCharactersWindow failed', ex)
     })
 }
