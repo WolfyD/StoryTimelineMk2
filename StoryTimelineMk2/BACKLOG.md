@@ -1318,9 +1318,11 @@ Phase 2 (same day):
 - **Deferred:** merging stories. The user's words: "maybe let's not merge stories just yet".
   Rename is in.
 - **Known gaps:**
-  - `story_locations` doesn't survive `.stlm` export/import, because maps aren't exported.
-  - Importing a pre-step-27 `.stlm` with ids blanks the new details of the stories it carries.
-    The stories table takes `INSERT OR REPLACE`, and the old file has none of the columns.
+  - ~~`story_locations` doesn't survive `.stlm` export/import, because maps aren't exported.~~
+    Fixed 2026-11-24 (audit I-3): `.stlm` 2.0 carries maps, places and story places.
+  - ~~Importing a pre-step-27 `.stlm` with ids blanks the new details of the stories it carries.
+    The stories table takes `INSERT OR REPLACE`, and the old file has none of the columns.~~ Fixed
+    2026-11-24: shared rows are upserted with only the columns the file has.
 
 Phase 2 follow-up (same day):
 
@@ -1329,7 +1331,8 @@ Phase 2 follow-up (same day):
   whole book. `SaveStory` keeps only chapters of the story's books, and chapter/book deletes clean
   up. In the Books tab each chapter lists its stories as chips that open the story in the Stories
   tab. Stories linked to a whole book are not shown in the Books tab. `.stlm` carries no books, so
-  no chapter links either; the full-database import does.
+  no chapter links either; the full-database import does. (2026-11-24: `.stlm` 2.0 carries the books
+  and chapters its items cite, but still not `book_stories` or `story_chapters`.)
 - **Unsaved edits.** The Stories and Books tabs track their open draft. Closing the Archive asks
   "Discard changes?" before the trash question, and so does opening another story or book, or
   starting a new one, over an edited draft. In the browser, `beforeunload` covers drafts too.
@@ -1531,10 +1534,12 @@ Known gaps from the review:
 
 - Closing the timeline closes the Archive without asking, and any open draft goes with it, the same
   as the trash queue (see Decisions).
-- A replace import of a `.stlm` deletes the timeline's maps and places. The timeline delete
+- ~~A replace import of a `.stlm` deletes the timeline's maps and places. The timeline delete
   cascades to `maps`, and a `.stlm` carries none. This predates BL-88 and ships with the map
-  feature in 1.2.0.
+  feature in 1.2.0.~~ Fixed 2026-11-24 (audit I-3): the file carries them, and an older file that
+  does not keeps the ones in the database.
 - A replace import writes `stories` and `tags` with `INSERT OR REPLACE` while foreign keys are on.
+  (2026-11-24: the `.stlm` import no longer does; the full-database import still does, audit I-18.)
   Per the review, the delete half cascades to other timelines' `item_story_refs`, `book_stories`
   and `item_tags`. This is not confirmed by a test. It is also why an old `.stlm` blanks the new
   story details (phase 2 gap). The fix is an `ON CONFLICT DO UPDATE` upsert in both importers.

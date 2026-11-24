@@ -510,6 +510,57 @@ public class CharacterRepoTests
         Assert.Empty(repo.DeleteCharacter(Guid.NewGuid().ToString()));   // a stale id is a no-op, not a throw
     }
 
+    /// <summary>A portrait can be a picture an item, a map or another character also shows. Only the
+    /// last use takes the picture out of the library.</summary>
+    [Fact]
+    public void DeleteCharacter_KeepsAPortraitSomethingElseStillShows()
+    {
+        using var ctx = new DbTestContext();
+        int tlId = InsertTimeline(ctx);
+        using (var db = ctx.OpenConnection())
+        {
+            db.Execute(@"INSERT INTO items
+                (id, title, description, type_id, year, end_year, absolute_start, absolute_end,
+                 timeline_id, item_index, show_in_notes, importance, min_lod_level)
+                VALUES ('scene', 'Scene', '', 1, 1000, 1000, 1000.0, 1000.0, @Tl, 0, 1, 5, 3)", new { Tl = tlId });
+            db.Execute("INSERT INTO pictures (id, file_path, file_name) VALUES ('pic-1', 'pic-1.png', 'x.png')");
+            db.Execute("INSERT INTO item_pictures (item_id, picture_id) VALUES ('scene', 'pic-1')");
+        }
+        var repo = new CharacterRepo();
+        var character = MakeCharacter(tlId);
+        repo.SaveCharacter(character);
+        repo.SetPortrait(character.Id, "pic-1");
+
+        repo.DeleteCharacter(character.Id);
+
+        using var check = ctx.OpenConnection();
+        Assert.Equal(1, check.QuerySingle<int>("SELECT COUNT(*) FROM item_pictures WHERE picture_id = 'pic-1'"));
+    }
+
+    [Fact]
+    public void ImportPortrait_KeepsTheReplacedPictureWhenSomethingElseStillShowsIt()
+    {
+        using var ctx = new DbTestContext();
+        int tlId = InsertTimeline(ctx);
+        var repo = new CharacterRepo();
+        var alice = MakeCharacter(tlId, "Alice");
+        var bob = MakeCharacter(tlId, "Bob");
+        repo.SaveCharacter(alice);
+        repo.SaveCharacter(bob);
+        using (var db = ctx.OpenConnection())
+            db.Execute("INSERT INTO pictures (id, file_path, file_name) VALUES ('pic-1', 'pic-1.png', 'x.png')");
+        repo.SetPortrait(alice.Id, "pic-1");
+        repo.SetPortrait(bob.Id, "pic-1");   // the same face for both, chosen from the library
+        string file = Path.Combine(ctx.TempDir, "new.png");
+        File.WriteAllBytes(file, new byte[] { 1 });
+
+        StoryTimelineMk2.Bridge.DataActions.ImportPortrait(alice.Id, file);
+
+        using var check = ctx.OpenConnection();
+        Assert.Equal(1, check.QuerySingle<int>("SELECT COUNT(*) FROM pictures WHERE id = 'pic-1'"));
+        Assert.Equal("pic-1", repo.GetCharacter(bob.Id)!.PortraitPictureId);
+    }
+
     // ── GetNetwork (BFS) ──────────────────────────────────────────────────────
 
     [Fact]

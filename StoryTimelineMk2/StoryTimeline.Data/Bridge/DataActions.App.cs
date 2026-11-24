@@ -339,7 +339,7 @@ namespace StoryTimelineMk2.Bridge
             var mediaRepo = new MediaRepo();
             var picture = mediaRepo.ImportAndSaveMedia(filePath, Path.GetFileNameWithoutExtension(filePath), "");
             string? replaced = new CharacterRepo().SetPortrait(characterId, picture.Id);
-            if (replaced != null) mediaRepo.DeleteMedia(replaced);
+            if (replaced != null) mediaRepo.DeleteIfUnused(replaced);   // another character, an item or a map may still show it
             return picture;
         }
 

@@ -397,16 +397,28 @@ namespace StoryTimelineMk2.Database
             using var db = new SqliteConnection(_connString);
             db.Execute("DELETE FROM item_pictures WHERE picture_id = @pictureId AND item_id = @itemId",
                 new { pictureId, itemId });
+            DeleteIfUnused(pictureId);
+        }
 
-            // Every other use counts, not just item links: the library picker offers map images and
-            // portraits too, and pruning one of those took the map's or the character's picture with it.
-            int remaining = db.QuerySingle<int>(@"
-                SELECT (SELECT COUNT(*) FROM item_pictures WHERE picture_id = @Id)
-                     + (SELECT COUNT(*) FROM maps WHERE picture_id = @Id)
-                     + (SELECT COUNT(*) FROM characters WHERE portrait_picture_id = @Id)", new { Id = pictureId });
-            if (remaining == 0)
+        /// <summary>Deletes the picture once nothing shows it any more.</summary>
+        public void DeleteIfUnused(string pictureId)
+        {
+            using var db = new SqliteConnection(_connString);
+            db.Open();
+            if (Uses(db, null, pictureId) == 0)
                 DeleteMedia(pictureId);
         }
+
+        /// <summary>
+        /// How many things show the picture. Every use counts, not just item links: the library
+        /// picker offers map images and portraits too, and a Duplicate shares them all — pruning by
+        /// item links alone took the map's or the character's picture with it.
+        /// </summary>
+        internal static int Uses(SqliteConnection db, SqliteTransaction? tx, string pictureId) =>
+            db.QuerySingle<int>(@"
+                SELECT (SELECT COUNT(*) FROM item_pictures WHERE picture_id = @Id)
+                     + (SELECT COUNT(*) FROM maps WHERE picture_id = @Id)
+                     + (SELECT COUNT(*) FROM characters WHERE portrait_picture_id = @Id)", new { Id = pictureId }, tx);
 
         public string GetFullPath(string fileNameOrPath) => ResolvePath(fileNameOrPath);
 

@@ -58,6 +58,21 @@ public class TimelineExporterTests
         Assert.True(File.Exists(zip));
     }
 
+    /// <summary>The save dialog has already asked "replace it?" — a yes must not end in "the file already exists".</summary>
+    [Fact]
+    public void ExportToZip_OverAnExistingFile_ReplacesIt()
+    {
+        using var ctx = new DbTestContext();
+        int tlId   = InsertTimeline(ctx);
+        string zip = Path.Combine(ctx.TempDir, "again.stlm");
+        File.WriteAllText(zip, "last week's export");
+
+        TimelineExporter.ExportToZip(tlId, zip, includeIds: true, includeMedia: false);
+
+        using var zf = ZipFile.OpenRead(zip);
+        Assert.Contains(zf.Entries, e => e.FullName == "manifest.json");
+    }
+
     [Fact]
     public void ExportToZip_ContainsManifestJson()
     {

@@ -145,8 +145,8 @@ namespace StoryTimelineMk2.Database
                     var (row, tags, appearances, storyIds, chapterIds) = MergeGenerated(db, tx, items, item, character, kind);
                     items.SaveItemFull(db, tx, row, tags, appearances, storyIds, chapterIds);
 
-                    // The character's face belongs on the items they own. Idempotent, and a replaced
-                    // portrait is deleted outright, so the old link cascades away with the picture row.
+                    // The character's face belongs on the items they own. Idempotent; SetPortrait
+                    // takes a replaced face off them.
                     if (!string.IsNullOrEmpty(character.PortraitPictureId))
                         MediaRepo.LinkPictureToItem(db, tx, character.PortraitPictureId, itemId);
                 }
@@ -245,18 +245,20 @@ namespace StoryTimelineMk2.Database
 
         /// <summary>
         /// Points a character at a picture, and hands back the one it replaced so the caller can
-        /// delete that file. A portrait is never shared — each pick imports its own copy — so the old
-        /// row is an orphan the moment it is replaced, and MediaRepo.UnlinkAndPruneImage only knows
-        /// how to prune item links.
+        /// prune it (<see cref="MediaRepo.DeleteIfUnused"/>). The old face comes off the birth and
+        /// death items the character owns, as it went on in <see cref="SaveCharacterFull"/>. It may
+        /// still be shown elsewhere — the library picker and a Duplicate both share portraits.
         /// </summary>
         public string? SetPortrait(string characterId, string? pictureId)
         {
             using var db = new SqliteConnection(_connString);
-            string? replaced = db.QuerySingleOrDefault<string>(
-                "SELECT portrait_picture_id FROM characters WHERE id = @Id", new { Id = characterId });
+            var c = db.QuerySingleOrDefault<(string? Portrait, string? Birth, string? Death)>(
+                "SELECT portrait_picture_id, birth_item_id, death_item_id FROM characters WHERE id = @Id", new { Id = characterId });
             db.Execute(@"UPDATE characters SET portrait_picture_id = @PictureId, updated_at = CURRENT_TIMESTAMP
                          WHERE id = @Id", new { Id = characterId, PictureId = pictureId });
-            return replaced == pictureId ? null : replaced;
+            if (c.Portrait == pictureId) return null;
+            db.Execute("DELETE FROM item_pictures WHERE picture_id = @Portrait AND item_id IN (@Birth, @Death)", new { c.Portrait, c.Birth, c.Death });
+            return c.Portrait;
         }
 
         /// <summary>One item a character appears in: enough to list it, color it and jump to it.</summary>
@@ -553,13 +555,15 @@ namespace StoryTimelineMk2.Database
 
             db.Execute("DELETE FROM characters WHERE id = @Id", new { Id = id }, tx);
             foreach (string itemId in owned) items.DeleteItem(db, tx, itemId);
-            if (!string.IsNullOrEmpty(character.PortraitPictureId))
-                portraitFile = media.DeleteMediaRow(db, tx, character.PortraitPictureId);
+            // The portrait only if nothing else shows it: an item, a map or another character can.
+            bool prune = !string.IsNullOrEmpty(character.PortraitPictureId) && MediaRepo.Uses(db, tx, character.PortraitPictureId) == 0;
+            if (prune)
+                portraitFile = media.DeleteMediaRow(db, tx, character.PortraitPictureId!);
             tx.Commit();
 
             // The file only after the commit: a delete that rolled back must still have its portrait.
-            if (!string.IsNullOrEmpty(character.PortraitPictureId))
-                media.DeleteMediaFiles(character.PortraitPictureId, portraitFile);
+            if (prune)
+                media.DeleteMediaFiles(character.PortraitPictureId!, portraitFile);
             return owned;
         }
     }

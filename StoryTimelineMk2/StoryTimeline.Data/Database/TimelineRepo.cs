@@ -126,136 +126,20 @@ namespace StoryTimelineMk2.Database
                 new { PresetId = layoutPresetId, Id = timelineId });
         }
 
+        /// <summary>
+        /// A new timeline with everything the original holds, under new ids — see
+        /// <see cref="TimelineCopy"/>. Shared characters (BL-75) stay one person; the pictures stay
+        /// one library. One transaction: a taken title leaves nothing behind.
+        /// </summary>
         public int DuplicateTimeline(int originalId, string newTitle)
         {
             using var db = new SqliteConnection(_connString);
             db.Open();
             using var tx = db.BeginTransaction();
-            try
-            {
-                // 1. Clone timeline row
-                db.Execute(@"
-                    INSERT INTO timelines (title, author, description, start_year, calendar_id, layout_settings_id, color)
-                    SELECT @NewTitle, author, description, start_year, calendar_id, layout_settings_id, color
-                    FROM timelines WHERE id = @OriginalId",
-                    new { NewTitle = newTitle, OriginalId = originalId }, tx);
-                int newId = db.QuerySingle<int>("SELECT last_insert_rowid()", null, tx);
-
-                // 2. Clone settings
-                db.Execute(@"
-                    INSERT INTO settings (timeline_id, font, font_size_scale, pixels_per_subtick, custom_css,
-                        use_custom_css, is_fullscreen, show_guides, window_size_x, window_size_y,
-                        window_position_x, window_position_y, use_custom_scaling, custom_scale,
-                        display_radius, canvas_settings, default_layout_settings_id)
-                    SELECT @NewId, font, font_size_scale, pixels_per_subtick, custom_css,
-                        use_custom_css, is_fullscreen, show_guides, window_size_x, window_size_y,
-                        window_position_x, window_position_y, use_custom_scaling, custom_scale,
-                        display_radius, canvas_settings, default_layout_settings_id
-                    FROM settings WHERE timeline_id = @OriginalId",
-                    new { NewId = newId, OriginalId = originalId }, tx);
-
-                // 3. Clone characters (timeline-scoped), track old→new ID map
-                var chars = db.Query("SELECT * FROM characters WHERE timeline_id = @Id", new { Id = originalId }, tx).ToList();
-                var charMap = new Dictionary<string, string>();
-                foreach (var ch in chars)
-                {
-                    string newCharId = Guid.NewGuid().ToString();
-                    charMap[(string)ch.id] = newCharId;
-                    db.Execute(@"
-                        INSERT INTO characters (id, name, nicknames, aliases, race, description, notes,
-                            birth_year, birth_date, birth_alternative_year, birth_granularity,
-                            death_year, death_date, death_alternative_year, death_granularity,
-                            absolute_start, absolute_end,
-                            importance, color, timeline_id)
-                        VALUES (@NewId, @name, @nicknames, @aliases, @race, @description, @notes,
-                            @birth_year, @birth_date, @birth_alternative_year, @birth_granularity,
-                            @death_year, @death_date, @death_alternative_year, @death_granularity,
-                            @absolute_start, @absolute_end,
-                            @importance, @color, @NewTimelineId)",
-                        new {
-                            NewId = newCharId, ch.name, ch.nicknames, ch.aliases, ch.race,
-                            ch.description, ch.notes, ch.birth_year, ch.birth_date,
-                            ch.birth_alternative_year, ch.birth_granularity, ch.death_year, ch.death_date,
-                            ch.death_alternative_year, ch.death_granularity,
-                            ch.absolute_start, ch.absolute_end,
-                            ch.importance, ch.color, NewTimelineId = newId
-                        }, tx);
-                }
-
-                // 4. Clone items, track old→new ID map
-                var items = db.Query("SELECT * FROM items WHERE timeline_id = @Id", new { Id = originalId }, tx).ToList();
-                var itemMap = new Dictionary<string, string>();
-                foreach (var item in items)
-                {
-                    string newItemId = Guid.NewGuid().ToString();
-                    itemMap[(string)item.id] = newItemId;
-                    db.Execute(@"
-                        INSERT INTO items (id, title, description, content, story_id, type_id,
-                            year, end_year, absolute_start, absolute_end,
-                            book_title, chapter, page, color,
-                            creation_granularity, timeline_id, item_index, show_in_notes, importance, min_lod_level, lod_visibility_mask, placement, centered, show_title, item_notes)
-                        VALUES (@NewId, @title, @description, @content, @story_id, @type_id,
-                            @year, @end_year, @absolute_start, @absolute_end,
-                            @book_title, @chapter, @page, @color,
-                            @creation_granularity, @NewTimelineId, @item_index, @show_in_notes, @importance, @min_lod_level, @lod_visibility_mask, @placement, @centered, @show_title, @item_notes)",
-                        new {
-                            NewId = newItemId, item.title, item.description, item.content, item.story_id,
-                            item.type_id, item.year, item.end_year, item.absolute_start, item.absolute_end,
-                            item.book_title, item.chapter, item.page, item.color, item.creation_granularity,
-                            NewTimelineId = newId, item.item_index, item.show_in_notes, item.importance, item.min_lod_level, item.lod_visibility_mask, item.placement, item.centered, item.show_title, item.item_notes
-                        }, tx);
-                }
-
-                // 5. Clone junctions (tags, character appearances, story refs, chapters)
-                foreach (var (oldItemId, newItemId) in itemMap)
-                {
-                    var tags = db.Query("SELECT tag_id FROM item_tags WHERE item_id = @Id", new { Id = oldItemId }, tx);
-                    foreach (var t in tags)
-                        db.Execute("INSERT OR IGNORE INTO item_tags (item_id, tag_id) VALUES (@ItemId, @TagId)",
-                            new { ItemId = newItemId, TagId = (long)t.tag_id }, tx);
-
-                    var appearances = db.Query("SELECT character_id, role FROM item_character_appearances WHERE item_id = @Id", new { Id = oldItemId }, tx);
-                    foreach (var a in appearances)
-                    {
-                        string newCharId = charMap.TryGetValue((string)a.character_id, out var mapped) ? mapped : (string)a.character_id;
-                        db.Execute("INSERT OR IGNORE INTO item_character_appearances (item_id, character_id, role) VALUES (@ItemId, @CharId, @Role)",
-                            new { ItemId = newItemId, CharId = newCharId, Role = (string?)a.role }, tx);
-                    }
-
-                    var storyRefs = db.Query("SELECT story_id FROM item_story_refs WHERE item_id = @Id", new { Id = oldItemId }, tx);
-                    foreach (var s in storyRefs)
-                        db.Execute("INSERT OR IGNORE INTO item_story_refs (item_id, story_id) VALUES (@ItemId, @StoryId)",
-                            new { ItemId = newItemId, StoryId = (string)s.story_id }, tx);
-
-                    var chapters = db.Query("SELECT chapter_id FROM item_chapters WHERE item_id = @Id", new { Id = oldItemId }, tx);
-                    foreach (var c in chapters)
-                        db.Execute("INSERT OR IGNORE INTO item_chapters (item_id, chapter_id) VALUES (@ItemId, @ChapterId)",
-                            new { ItemId = newItemId, ChapterId = (string)c.chapter_id }, tx);
-                }
-
-                // 6. Clone notes
-                var notes = db.Query("SELECT * FROM notes WHERE timeline_id = @Id", new { Id = originalId }, tx);
-                foreach (var note in notes)
-                {
-                    string? newConnectedId = null;
-                    string? rawConnectedId = (string?)note.connected_item_id;
-                    if (rawConnectedId != null)
-                        itemMap.TryGetValue(rawConnectedId, out newConnectedId);
-                    db.Execute(@"
-                        INSERT INTO notes (id, note_contents, timeline_id, connected_item_id, nearest_year, absolute_time)
-                        VALUES (@Id, @NoteContents, @TimelineId, @ConnectedItemId, @NearestYear, @AbsoluteTime)",
-                        new { Id = Guid.NewGuid().ToString(), NoteContents = note.note_contents, TimelineId = newId, ConnectedItemId = newConnectedId, NearestYear = (long?)note.nearest_year, AbsoluteTime = note.absolute_time }, tx);
-                }
-
-
-                tx.Commit();
-                return newId;
-            }
-            catch
-            {
-                tx.Rollback();
-                throw;
-            }
+            int newId = TimelineCopy.Write(db, tx, TimelineCopy.Read(db, tx, originalId, forDuplicate: true),
+                                           TimelineCopy.Mode.Duplicate, newTitle);
+            tx.Commit();
+            return newId;
         }
     }
 }
