@@ -115,7 +115,12 @@ function memDayDescription(d: MemDay): string {
     if (d.type === 'weekly') {
         return d.weekDays.map(i => dayNames.value[i] ?? `Day ${i + 1}`).join(', ') || '—'
     }
-    try { return describeRule(d.rule, memDayDescribeCtx.value) } catch { return '—' }
+    try {
+        return describeRule(d.rule, memDayDescribeCtx.value)
+    } catch (ex) {
+        void logError('CalendarViewModal: rule could not be read', ex)
+        return '(rule could not be read)'
+    }
 }
 </script>
 

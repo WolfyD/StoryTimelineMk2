@@ -58,6 +58,18 @@ describe('CalendarViewModal', () => {
     expect(wrapper.find('.state-msg.error').text()).toMatch(/^Failed to load calendar: /)
   })
 
+  it('logs and says so when a memorable day\'s rule cannot be read', async () => {
+    const yd = JSON.parse(GOOD.YearDefinition)
+    yd.memorable_days = [{ id: 'm1', name: 'Lithe', color: '#fff', type: 'relative' }]   // no rule
+    getCalendar.mockResolvedValue({ ...GOOD, YearDefinition: JSON.stringify(yd) })
+    const wrapper = mountModal()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Lithe')
+    expect(wrapper.text()).toContain('(rule could not be read)')
+    expect(logError).toHaveBeenCalledWith('CalendarViewModal: rule could not be read', expect.any(TypeError))
+  })
+
   it('logs and shows a failed request with its reason', async () => {
     getCalendar.mockRejectedValue(new Error('db locked'))
     const wrapper = mountModal()

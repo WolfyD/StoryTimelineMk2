@@ -1,5 +1,6 @@
 import { test, expect, findPageByRole, openTimelinePage } from './fixtures'
 import type { Page } from '@playwright/test'
+import { jumpToYear } from '../ruler-probe'
 
 /** Return the center point of the main timeline canvas. */
 async function getCanvasCenter(tl: Page): Promise<{ x: number; y: number }> {
@@ -175,53 +176,35 @@ test.describe('Timeline canvas interactions — real backend', () => {
     await expect(tl.locator('#timeline-overview')).toBeVisible()
   })
 
-  test('clicking on the minimap pans the main canvas', async ({ appContext }) => {
+  test('clicking the minimap takes the view to the year under the pointer', async ({ appContext }) => {
+    // The overview has no drag: a click jumps (TimelineMinimap's stage click). These used to
+    // assert only `typeof text === 'string'`, which passed whatever happened.
     const tl = findPageByRole(appContext, 'timeline')!
-
-    const infoLeft = tl.locator('#timeline-info-left')
-
-    const minimap = tl.locator('#timeline-overview')
-    const box = await minimap.boundingBox()
-    if (!box) {
-      // Minimap may be hidden at current zoom — skip
-      return
+    const start = await yearBox(tl)
+    const box = (await tl.locator('#timeline-overview').boundingBox())!
+    const yearAfterClickAt = async (fraction: number) => {
+      // Off the axis line, where the bookmark markers (which jump to themselves) are not.
+      await tl.mouse.click(box.x + box.width * fraction, box.y + box.height - 4)
+      // The jump may animate (TimelineAnimateOnJumpToYear): read once the box stops moving.
+      let prev = ''
+      for (let i = 0; i < 40; i++) {
+        await tl.waitForTimeout(150)
+        const now = await yearBox(tl)
+        if (now !== '' && now === prev) return Number(now)
+        prev = now
+      }
+      throw new Error('the year never settled after the jump')
     }
 
-    // Click the far-left edge of the minimap (should jump to start of timeline)
-    await tl.mouse.click(box.x + 10, box.y + box.height / 2)
-    await tl.waitForTimeout(600)
-
-    await expect(tl.locator('#timeline-workspace')).toBeVisible()
-    const afterText = await infoLeft.textContent()
-    // Year may or may not have changed depending on current position
-    expect(typeof afterText).toBe('string')
-  })
-
-  test('dragging the minimap viewport scrolls the main canvas', async ({ appContext }) => {
-    const tl = findPageByRole(appContext, 'timeline')!
-
-    const minimap = tl.locator('#timeline-overview')
-    await expect(minimap).toBeVisible()
-
-    const box = await minimap.boundingBox()
-    if (!box) return
-
-    const infoLeft = tl.locator('#timeline-info-left')
-
-    // Drag from center of minimap to the right
-    const mx = box.x + box.width / 2
-    const my = box.y + box.height / 2
-    await tl.mouse.move(mx, my)
-    await tl.mouse.down()
-    await tl.mouse.move(mx + 60, my, { steps: 10 })
-    await tl.mouse.up()
-    await tl.waitForTimeout(600)
-
-    await expect(tl.locator('#timeline-workspace')).toBeVisible()
-    const afterText = await infoLeft.textContent()
-    expect(typeof afterText).toBe('string')
-    // If the year changed, the minimap drag is working
-    // If not, we're at the boundary — either is OK as long as no crash
+    try {
+      const left = await yearAfterClickAt(0.25)
+      const right = await yearAfterClickAt(0.75)
+      expect(right, 'further right on the overview is later in the story').toBeGreaterThan(left)
+      expect(await yearAfterClickAt(0.25), 'the same spot is the same year').toBe(left)
+    } finally {
+      await jumpToYear(tl, Number(start))       // the timeline saves where it was left
+      await tl.waitForTimeout(1500)
+    }
   })
 
   // ── Pan + zoom combined ───────────────────────────────────────────────────

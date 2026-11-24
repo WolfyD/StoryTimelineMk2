@@ -26,6 +26,20 @@ public class DbInitializerTests
         "idx_characters_timeline_id", "idx_notes_timeline_id"
     ];
 
+    /// <summary>
+    /// Every cascade (deleting a timeline, a character, an item) relies on foreign keys being on, and
+    /// no repo sets the pragma: the bundled SQLite turns them on by default. Pins that default, so a
+    /// package update cannot quietly turn every cascade into orphaned rows.
+    /// </summary>
+    [Fact]
+    public void ARepoConnection_HasForeignKeysOn_WithoutAskingForThem()
+    {
+        using var ctx = new DbTestContext();
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection(DbInitializer.GetConnectionString());
+
+        Assert.Equal(1, db.ExecuteScalar<int>("PRAGMA foreign_keys"));
+    }
+
     [Fact]
     public void Initialize_CreatesAllExpectedTables()
     {

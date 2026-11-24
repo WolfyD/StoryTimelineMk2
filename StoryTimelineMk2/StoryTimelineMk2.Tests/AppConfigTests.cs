@@ -3,8 +3,8 @@ using System.Text.Json;
 namespace StoryTimelineMk2.Tests;
 
 /// <summary>
-/// The config path is static, so these join the serial Database collection and point it at a temp
-/// folder. dotnet test has no isolated root, so the default path is the user's real config.json.
+/// The config path is static, so these join the serial Database collection and point it at a
+/// folder of their own (TestIsolation already keeps the run as a whole off the real config.json).
 /// </summary>
 [Collection("Database")]
 public class AppConfigTests : IDisposable
@@ -46,5 +46,14 @@ public class AppConfigTests : IDisposable
         Assert.ThrowsAny<Exception>(() => new AppConfig { DataRoot = @"E:\Elsewhere" }.Save());
 
         Assert.Equal(@"D:\Stories", DataRootOnDisk());
+    }
+
+    [Fact]
+    public void TheTestRunNeverTouchesTheUsersOwnSettingsOrLog()
+    {
+        // Before TestIsolation every config save in a test wrote %APPDATA%\StoryTimelineMk2\config.json
+        // and every logged error went into the user's own app.log.
+        Assert.StartsWith(TestIsolation.Root, _saved);
+        Assert.StartsWith(TestIsolation.Root, Logger.LogPath);
     }
 }

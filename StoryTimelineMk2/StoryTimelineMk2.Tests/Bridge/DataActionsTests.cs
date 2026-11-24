@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dapper;
+using Microsoft.Data.Sqlite;
 using StoryTimelineMk2.Bridge;
 using StoryTimelineMk2.Database;
 using StoryTimelineMk2.Tests.Database;
@@ -71,31 +72,17 @@ public class DataActionsTests
     {
         using var ctx = new DbTestContext();
 
-        // A few of these persist AppConfig, whose file lives in the real %APPDATA% rather than
-        // the test's temp DataRoot. Put it back byte for byte afterwards.
-        string configPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "StoryTimelineMk2", "config.json");
-        byte[]? configBefore = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
-
-        try
+        // A few of these persist AppConfig; TestIsolation keeps that off the real config.json.
+        var data = new DataActions(new FakeChannel());
+        foreach (string action in DataActionNames)
         {
-            var data = new DataActions(new FakeChannel());
-            foreach (string action in DataActionNames)
-            {
-                bool handled;
-                // An empty payload makes most handlers throw on a missing property — which still
-                // proves the case is wired, and is the only way to sweep all 57 without inventing
-                // 57 valid payloads.
-                try { handled = data.TryHandle(Msg(action)); }
-                catch { handled = true; }
-                Assert.True(handled, $"DataActions no longer dispatches '{action}'");
-            }
-        }
-        finally
-        {
-            if (configBefore != null) File.WriteAllBytes(configPath, configBefore);
-            else if (File.Exists(configPath)) File.Delete(configPath);
+            bool handled;
+            // An empty payload makes most handlers throw on a missing property — which still
+            // proves the case is wired, and is the only way to sweep all 57 without inventing
+            // 57 valid payloads.
+            try { handled = data.TryHandle(Msg(action)); }
+            catch { handled = true; }
+            Assert.True(handled, $"DataActions no longer dispatches '{action}'");
         }
     }
 
@@ -275,10 +262,56 @@ public class DataActionsTests
     }
 
     [Fact]
+    public void MoveDataFolderYesCopiesTheTimelinesOverAndRemembersTheFolder()
+    {
+        using var ctx = new DbTestContext();
+        int id = new TimelineRepo().CreateTimeline("Moves with me");
+        string other = Path.Combine(Path.GetTempPath(), "StoryTimelineTests_other_" + Guid.NewGuid());
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(other, "timeline.sqlite"), "someone else's data");
+        try
+        {
+            var channel = new FakeChannel();
+            Assert.True(new DataActions(channel).TryHandle(Msg("MoveDataFolder",
+                JsonSerializer.Serialize(new { path = other, overwrite = true }))));
+
+            Assert.Equal("ok", channel.LastPayload.GetProperty("status").GetString());
+            Assert.Equal(other, AppConfig.Instance.DataRoot);
+            // Saved, so the next start opens the new folder.
+            Assert.Equal(other, JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(AppConfig.ConfigPath))!.DataRoot);
+            Assert.Contains(new TimelineRepo().GetAll(), t => t.Id == id && t.Title == "Moves with me");
+        }
+        finally
+        {
+            AppConfig.Instance.DataRoot = ctx.TempDir;
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(other, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveAppThemesKeepsTheNamedThemesAndWhichOneIsOn()
+    {
+        var cfg = AppConfig.Instance;
+        var (themesBefore, activeBefore) = (cfg.Themes, cfg.ActiveThemeId);
+        try
+        {
+            var channel = new FakeChannel();
+            Assert.True(new DataActions(channel).TryHandle(Msg("SaveAppThemes",
+                """{"themes":[{"id":"t1","name":"Dusk","theme":{}}],"activeThemeId":"t1"}""")));
+
+            Assert.Equal("ok", channel.LastPayload.GetProperty("status").GetString());
+            var saved = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(AppConfig.ConfigPath))!;
+            Assert.Equal("Dusk", Assert.Single(saved.Themes).Name);
+            Assert.Equal("t1", saved.ActiveThemeId);
+        }
+        finally { (cfg.Themes, cfg.ActiveThemeId) = (themesBefore, activeBefore); }
+    }
+
+    [Fact]
     public void MoveDataFolderAsksBeforeCopyingOverAnotherDatabase()
     {
-        // Only the question is tested. The yes goes on to AppConfig.Save(), which writes the real
-        // config.json; replacing the file itself is VacuumInto's test in ItemRepoTests.
+        // The yes is the test above; replacing the file itself is VacuumInto's test in ItemRepoTests.
         using var ctx = new DbTestContext();
         string other = Path.Combine(Path.GetTempPath(), "StoryTimelineTests_other_" + Guid.NewGuid());
         string otherDb = Path.Combine(other, "timeline.sqlite");
@@ -330,9 +363,7 @@ public class DataActionsTests
     [Fact]
     public void SaveAppThemesRefusesANamelessThemeBeforeWritingAnything()
     {
-        // A theme with no name is a card nobody can tell apart. The refusal also has to come before
-        // AppConfig.Save(), which writes the real %APPDATA% config.json; a passing save is not tested
-        // here for that reason.
+        // A theme with no name is a card nobody can tell apart.
         var channel = new FakeChannel();
         Assert.True(new DataActions(channel).TryHandle(Msg("SaveAppThemes",
             """{"themes":[{"id":"t1","name":"  ","theme":{}}],"activeThemeId":"t1"}""")));

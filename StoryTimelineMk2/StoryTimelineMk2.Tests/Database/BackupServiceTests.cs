@@ -242,17 +242,13 @@ public class BackupServiceTests
 
     // ── CheckAndAutoBackup ────────────────────────────────────────────────────
 
-    private static readonly string ConfigPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StoryTimelineMk2", "config.json");
-
-    // CheckAndAutoBackup calls AppConfig.Save(), which writes the user's real config.json.
-    // Snapshot the singleton fields and the file, and put both back afterwards.
+    // CheckAndAutoBackup calls AppConfig.Save() (TestIsolation keeps that off the real file).
+    // The singleton is shared by every test, so put its fields back afterwards.
     private static void WithAutoBackupConfig(string interval, int? lastBackupHoursAgo, Action body)
     {
         var cfg = AppConfig.Instance;
         string savedInterval = cfg.BackupInterval;
         DateTime? savedLast = cfg.LastAutoBackupAt;
-        byte[]? savedFile = File.Exists(ConfigPath) ? File.ReadAllBytes(ConfigPath) : null;
         try
         {
             cfg.BackupInterval = interval;
@@ -263,8 +259,6 @@ public class BackupServiceTests
         {
             cfg.BackupInterval = savedInterval;
             cfg.LastAutoBackupAt = savedLast;
-            if (savedFile != null) File.WriteAllBytes(ConfigPath, savedFile);
-            else if (File.Exists(ConfigPath)) File.Delete(ConfigPath);
         }
     }
 
