@@ -47,10 +47,13 @@ const inRangeItems = computed<TimelineItem[]>(() =>
 
 // Reload pictures whenever in-range items change (debounced to avoid hammering backend during drag)
 let _galleryTimer: ReturnType<typeof setTimeout> | null = null;
+// A pan can start a new walk while an old one still waits on a slow item; only the newest may land.
+let _galleryRun = 0;
 watch(inRangeItems, (items) => {
     if (_galleryTimer) clearTimeout(_galleryTimer);
     _galleryTimer = setTimeout(async () => {
         _galleryTimer = null;
+        const run = ++_galleryRun;
         const fetched: GalleryEntry[] = [];
         // One picture can hang off several items -- a painting pinned as a Picture item and also
         // attached to the event it illustrates -- and the panel lists pictures, not items, so each
@@ -58,6 +61,7 @@ watch(inRangeItems, (items) => {
         const seen = new Set<string>();
         for (const item of items) {
             const data = await getItemDetails(item);
+            if (run !== _galleryRun) return;
             for (const pic of data?.Pictures ?? []) {
                 if (seen.has(pic.Id)) continue;
                 seen.add(pic.Id);

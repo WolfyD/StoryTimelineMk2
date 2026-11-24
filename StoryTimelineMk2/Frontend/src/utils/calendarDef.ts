@@ -8,7 +8,11 @@
  * So the store's version lives here now and `parseCalendarDef` is derived from it.
  */
 import { DEFAULT_CALENDAR_CONFIG, type CalendarFormatConfig } from '@/utils/timelineLayout'
+import { logError } from '@/bridge/api'
 import type { MemDayMarker } from '@/types/models'
+
+// ponytail: one log per broken text, not per read -- every computed that parses it would repeat it.
+const reported = new Set<string>()
 
 export interface CalendarDef {
 	monthNames: string[]
@@ -66,7 +70,11 @@ export function parseCalendarConfig(yearDefinition: string | null | undefined): 
 			seasons,
 			memorableDays,
 		}
-	} catch {
+	} catch (e) {
+		if (!reported.has(yearDefinition)) {
+			reported.add(yearDefinition)
+			void logError('calendarDef: the calendar definition could not be read; the default calendar is used', e)
+		}
 		return DEFAULT_CALENDAR_CONFIG
 	}
 }
