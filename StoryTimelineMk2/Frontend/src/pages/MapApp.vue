@@ -270,12 +270,15 @@ function enterRow(row: MapTreeRow) {
 
 // ── Loading ───────────────────────────────────────────────────────────────────
 
+/** The trail down to a map from its top-level one: the crumbs and the way out, however the window got there. */
+const pathTo = (id: string) => pathToMap(parentMapIds(maps.value), id)
+
 async function reload(keepId = currentId.value) {
     maps.value = await BackendAPI.GetMaps(timelineId) ?? []
     const wanted = maps.value.find(m => m.Id === keepId) ?? rootMaps.value[0] ?? maps.value[0]
     if (wanted && wanted.Id !== currentId.value) {
         currentId.value = wanted.Id
-        trail.value = [wanted.Id]
+        trail.value = pathTo(wanted.Id)
     } else if (wanted) {
         currentId.value = wanted.Id
     } else {
@@ -388,7 +391,7 @@ onMounted(async () => {
         if (focusId.value && span.value) timeOn.value = true
         const first = maps.value.find(m => m.Id === openOnMapId) ?? rootMaps.value[0] ?? maps.value[0]
         if (first) {
-            trail.value = [first.Id]
+            trail.value = pathTo(first.Id)
             await show(first.Id, { keepTrail: true })
             // Sent here to look at one place: select it and put it in the middle.
             if (openOnLocId) await goTo(first.Id, openOnLocId)
@@ -412,8 +415,8 @@ function onBridgeMessage(data: BridgeMessage) {
     const mapId = data.payload?.MapId
     if (typeof mapId !== 'string' || !mapId) return
     const locId = data.payload.LocationId
-    trail.value = []
-    void show(mapId).then(() => typeof locId === 'string' && locId ? goTo(mapId, locId) : undefined)
+    trail.value = pathTo(mapId)
+    void show(mapId, { keepTrail: true }).then(() => typeof locId === 'string' && locId ? goTo(mapId, locId) : undefined)
 }
 
 onBeforeUnmount(() => {
@@ -4049,7 +4052,6 @@ async function newMap() {
     const saved = await BackendAPI.SaveMap({ TimelineId: timelineId, Name: 'New map' })
     if (!saved?.map) return
     await reload(saved.map.Id)
-    trail.value = [saved.map.Id]
 }
 
 /** What the map editor came back with. Closing it is the modal's own Cancel, not this. */
@@ -4116,7 +4118,6 @@ async function doDelete() {
         await BackendAPI.DeleteMap(map.Id)
         // Back up the trail if there is one, otherwise to whatever root is left.
         const up = trail.value[trail.value.indexOf(map.Id) - 1]
-        trail.value = trail.value.filter(id => id !== map.Id)
         await reload(up ?? '')
     }
 }

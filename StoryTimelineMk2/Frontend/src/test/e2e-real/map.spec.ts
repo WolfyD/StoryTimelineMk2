@@ -32,6 +32,28 @@ async function deleteMap(map: Page, name: string): Promise<void> {
   await expect(row(map, name)).toHaveCount(0, { timeout: 8000 })
 }
 
+/**
+ * One bridge call from inside a page, answered the way the page's own calls are: for setting up what
+ * the UI cannot make without a picture, such as a place that opens into another map.
+ */
+async function call<T>(page: Page, action: string, payload: unknown): Promise<T> {
+  return page.evaluate(({ action, payload }) => new Promise<T>((resolve, reject) => {
+    const id = 990100 + Math.floor(Math.random() * 9000)
+    const wv = window.chrome!.webview!
+    const on = (e: MessageEvent) => {
+      const d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data
+      if (d?.messageId !== id) return
+      wv.removeEventListener('message', on as never)
+      if (d.payload?.status === 'error') reject(new Error(d.payload.message))
+      else resolve(d.payload)
+    }
+    wv.addEventListener('message', on as never)
+    wv.postMessage({ action, payload, messageId: id })
+  }), { action, payload })
+}
+
+const crumbs = (map: Page) => map.locator('.crumbs .crumb')
+
 test.describe('Map window — real backend', () => {
   let tl: Page
   let map: Page
@@ -96,6 +118,37 @@ test.describe('Map window — real backend', () => {
     await map.locator('.search-row [aria-label="Clear"]').click()
     await expect(search).toHaveValue('')
     await expect(row(map, NAME)).toHaveCount(1)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('sent to a map inside another, the trail runs from the top and a delete goes back up one', async ({ appContext, pageErrors }) => {
+    const timelineId = Number(new URL(map.url()).searchParams.get('timelineId'))
+    const outer = (await call<{ map: { Id: string } }>(map, 'SaveMap', { TimelineId: timelineId, Name: 'E2E Outer' })).map
+    const inner = (await call<{ map: { Id: string } }>(map, 'SaveMap', { TimelineId: timelineId, Name: 'E2E Inner' })).map
+    try {
+      await call(map, 'SaveLocation', { MapId: outer.Id, Name: 'E2E Gate', X: 0.5, Y: 0.5, ChildMapId: inner.Id })
+
+      // Opened straight onto the inner map, the way Show on map opens it.
+      await closeWindow(map)
+      await call(tl, 'OpenMapWindow', { timelineId, mapId: inner.Id })
+      map = await waitForNewPage(appContext, 'map', 15_000, pageErrors)
+      await expect(crumbs(map)).toHaveText(['E2E Outer', 'E2E Inner'], { timeout: 15_000 })
+      await expect(map.locator('.exit-up')).toContainText('E2E Outer')
+
+      // Out by the way up, then pointed back in while the window is open.
+      await map.locator('.exit-up').click()
+      await expect(crumbs(map)).toHaveText(['E2E Outer'])
+      await call(tl, 'OpenMapWindow', { timelineId, mapId: inner.Id })
+      await expect(crumbs(map)).toHaveText(['E2E Outer', 'E2E Inner'])
+
+      // Deleting the inner map lands on the one it was in.
+      await map.locator('.edit-btn', { hasText: 'Edit map' }).click()
+      await map.locator('.bm-panel .act.danger').click()
+      await map.locator('.bm-panel', { hasText: 'Delete this map?' }).locator('[data-primary]').click()
+      await expect(crumbs(map)).toHaveText(['E2E Outer'], { timeout: 8000 })
+    } finally {
+      for (const id of [inner.Id, outer.Id]) await call(map, 'DeleteMap', { mapId: id }).catch(() => {})
+    }
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 
