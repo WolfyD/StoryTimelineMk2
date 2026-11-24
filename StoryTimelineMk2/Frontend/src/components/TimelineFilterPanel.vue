@@ -3,12 +3,13 @@ import { computed, ref, onMounted } from 'vue'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { PhGear, PhX, PhFloppyDisk, PhFolderOpen, PhTrash } from '@phosphor-icons/vue'
 import type { FilterRule, FilterState } from '@/types/models'
+import { paramsOf } from '@/utils/filterMatcher'
 
 // setupOpen: while the filter setup modal is open the chip X removes the rule instead of deactivating it.
 const props = withDefaults(defineProps<{ flashedRuleId?: string | null; setupOpen?: boolean }>(), { flashedRuleId: null, setupOpen: false })
 
 function colorFromRule(rule: FilterRule): string {
-    try { return (JSON.parse(rule.ParamsJson) as { hex?: string }).hex ?? '#888888' } catch { return '#888888' }
+    return paramsOf(rule)?.hex ?? '#888888'
 }
 
 const emit = defineEmits<{ openSetup: [] }>()
@@ -38,10 +39,14 @@ async function onSavePreset() {
     const name = newPresetName.value.trim()
     if (!name) return
     savingPreset.value = true
-    await store.saveFilterPreset(name)
-    newPresetName.value = ''
-    savingPreset.value = false
-    showPresetPanel.value = false
+    // A failure goes on to the app's error handler, which logs and shows it; it used to leave Save disabled too.
+    try {
+        await store.saveFilterPreset(name)
+        newPresetName.value = ''
+        showPresetPanel.value = false
+    } finally {
+        savingPreset.value = false
+    }
 }
 
 async function onLoadPreset(presetId: string) {

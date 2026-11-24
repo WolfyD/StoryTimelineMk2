@@ -95,8 +95,17 @@ function onMonthChange(e: Event) {
   }
 }
 
+/** A typed number clamped to [1, max], written back so the field shows what was kept. The input's
+ *  min/max only bind the spinner: a typed 40 in a 28-day month used to land in the next month. */
+function clamped(e: Event, max: number) {
+  const el = e.target as HTMLInputElement
+  const n = Math.min(Math.max(1, parseInt(el.value) || 1), Math.max(1, max))
+  el.value = String(n)
+  return n
+}
+
 function onDayChange(e: Event) {
-  const newDay = parseInt((e.target as HTMLInputElement).value) || 1
+  const newDay = clamped(e, daysInSelectedMonth.value)
   let doy = 0
   for (let i = 0; i < monthFromSubtick.value; i++) doy += props.monthLengths[i] ?? 0
   emit('update:subtick', doy + newDay - 1)
@@ -104,7 +113,7 @@ function onDayChange(e: Event) {
 
 function onWeekChange(e: Event) {
   // subtick for WEEKS is 0-based week index
-  emit('update:subtick', Math.max(0, parseInt((e.target as HTMLInputElement).value) - 1) || 0)
+  emit('update:subtick', clamped(e, props.weekCount) - 1)
 }
 </script>
 

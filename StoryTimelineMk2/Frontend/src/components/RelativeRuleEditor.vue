@@ -18,6 +18,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{ 'update:modelValue': [RelativeRule] }>()
 
+/** A typed day count as a whole number: a typed 2.5 used to read "2.5 days after". */
+const wholeDays = (e: Event) => Math.round(Number((e.target as HTMLInputElement).value)) || 0
+
 function patch(changes: Partial<RelativeRule>) {
     emit('update:modelValue', { ...props.modelValue, ...changes })
 }
@@ -158,7 +161,7 @@ const ORDINALS = [
                 type="number"
                 class="rule-num"
                 :value="modelValue.offsetDays"
-                @input="patch({ offsetDays: Number(($event.target as HTMLInputElement).value) })"
+                @input="patch({ offsetDays: wholeDays($event) })"
             />
             <span class="rule-hint">days &nbsp;(negative = before)</span>
         </div>
@@ -200,7 +203,7 @@ const ORDINALS = [
                 class="rule-num"
                 min="1"
                 :value="modelValue.span"
-                @input="patch({ span: Math.max(1, Number(($event.target as HTMLInputElement).value)) })"
+                @input="patch({ span: Math.max(1, wholeDays($event)) })"
             />
             <span class="rule-hint">day(s)</span>
         </div>

@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { PhX, PhPlus } from '@phosphor-icons/vue'
 import { useTimelineStore } from '@/stores/timelineStore'
 import type { FilterRule } from '@/types/models'
+import { paramsOf } from '@/utils/filterMatcher'
 
 const emit = defineEmits<{ close: []; 'already-exists': [id: string] }>()
 const store = useTimelineStore()
@@ -29,16 +30,15 @@ const usedTypeIds = computed(() =>
 )
 
 // ── already-in-filters sets ──────────────────────────────────────────────────
-function parseRuleParams<T>(json: string): T | null {
-    try { return JSON.parse(json) as T } catch { return null }
-}
+/** v-model.number leaves '' in an emptied field; saved, it made a rule that compared against 0. */
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 const inFilters = computed(() => {
     const types = new Set<number>(), tags = new Set<number>()
     const chars = new Set<string>(), stories = new Set<string>()
     const bools = new Set<string>(), lods = new Set<number>()
     for (const r of store.filterRules) {
-        const p = parseRuleParams<Record<string, unknown>>(r.ParamsJson)
+        const p = paramsOf(r)
         if (!p) continue
         switch (r.Dimension) {
             case 'type':      types.add(p.typeId as number);        break
@@ -65,10 +65,11 @@ const BOOL_FIELDS = [
 ]
 const availableBoolFields = computed(() => BOOL_FIELDS.filter(f => !inFilters.value.bools.has(f.value)))
 
-// auto-reset selects when their current value gets filtered out
-watch(availableTypeIds,   (ids)    => { if (!ids.includes(typeForm.value.typeId))          typeForm.value.typeId    = ids[0] ?? 1 })
-watch(availableLodLevels, (levels) => { if (!levels.find(l => l.index === lodForm.value.lodIndex)) lodForm.value.lodIndex = levels[0]?.index ?? 0 })
-watch(availableBoolFields,(fields) => { if (!fields.find(f => f.value === boolForm.value.field))   boolForm.value.field   = fields[0]?.value ?? '' })
+// auto-reset selects when their current value gets filtered out — on opening too: a flag already in
+// the filters used to stay picked, and + added it a second time
+watch(availableTypeIds,   (ids)    => { if (!ids.includes(typeForm.value.typeId))          typeForm.value.typeId    = ids[0] ?? 1 }, { immediate: true })
+watch(availableLodLevels, (levels) => { if (!levels.find(l => l.index === lodForm.value.lodIndex)) lodForm.value.lodIndex = levels[0]?.index ?? 0 }, { immediate: true })
+watch(availableBoolFields,(fields) => { if (!fields.find(f => f.value === boolForm.value.field))   boolForm.value.field   = fields[0]?.value ?? '' }, { immediate: true })
 
 // ── duplicate detection for dynamic rules ────────────────────────────────────
 const duplicateRuleId = ref<string | null>(null)
@@ -77,7 +78,7 @@ let _dupTimer = 0
 function findDuplicate(dimension: string, params: Record<string, unknown>): string | null {
     const match = store.filterRules.find(r => {
         if (r.Dimension !== dimension) return false
-        const p = parseRuleParams<Record<string, unknown>>(r.ParamsJson)
+        const p = paramsOf(r)
         return p ? Object.keys(params).every(k => p[k] === params[k]) : false
     })
     return match?.Id ?? null
@@ -140,6 +141,7 @@ function addKeyword() {
 
 function addImportance() {
     const { op, value } = impForm.value
+    if (!isNum(value)) return
     const dup = findDuplicate('importance', { op, value })
     if (dup) { alertDuplicate(dup); return }
     const opLabel = op === '>' ? '>' : op === '<' ? '<' : '='
@@ -147,9 +149,12 @@ function addImportance() {
 }
 
 function addTimeRange() {
-    const { op, year, year2 } = timeForm.value
+    const { op } = timeForm.value
+    let { year, year2 } = timeForm.value
+    if (!isNum(year)) return
+    if (op === 'between' && isNum(year2) && year2 < year) [year, year2] = [year2, year]   // typed back to front
     const params: any = { op, year }
-    if (op === 'between') params.year2 = year2
+    if (op === 'between') params.year2 = isNum(year2) ? year2 : null
     const dup = findDuplicate('time_range', params)
     if (dup) { alertDuplicate(dup); return }
     let label = ''
@@ -171,6 +176,7 @@ function addLod() {
 
 function addColor() {
     const { hex, tolerance } = colorForm.value
+    if (!isNum(tolerance)) return
     const dup = findDuplicate('color', { hex, tolerance })
     if (dup) { alertDuplicate(dup); return }
     addRule('color', { hex, tolerance }, `Color ±${tolerance}`)
@@ -297,7 +303,7 @@ function selectColorFromPalette(hex: string) {
                                     <option value="=">Equal to</option>
                                 </select>
                                 <input class="fs-input fs-input--narrow" type="number" min="1" max="10" v-model.number="impForm.value" />
-                                <button class="add-btn" @click="addImportance"><PhPlus :size="12" /></button>
+                                <button class="add-btn" :disabled="!isNum(impForm.value)" @click="addImportance"><PhPlus :size="12" /></button>
                             </div>
                         </div>
 
@@ -316,7 +322,7 @@ function selectColorFromPalette(hex: string) {
                                     <span class="range-sep">–</span>
                                     <input class="fs-input fs-input--narrow" type="number" v-model.number="timeForm.year2" placeholder="Year 2" />
                                 </template>
-                                <button class="add-btn" @click="addTimeRange"><PhPlus :size="12" /></button>
+                                <button class="add-btn" :disabled="!isNum(timeForm.year)" @click="addTimeRange"><PhPlus :size="12" /></button>
                             </div>
                         </div>
 
@@ -350,7 +356,7 @@ function selectColorFromPalette(hex: string) {
                                 <span class="color-hex">{{ colorForm.hex }}</span>
                                 <span class="range-sep">±</span>
                                 <input class="fs-input fs-input--narrow" type="number" min="0" max="255" v-model.number="colorForm.tolerance" />
-                                <button class="add-btn" @click="addColor"><PhPlus :size="12" /></button>
+                                <button class="add-btn" :disabled="!isNum(colorForm.tolerance)" @click="addColor"><PhPlus :size="12" /></button>
                             </div>
                             <!-- palette from items in this timeline -->
                             <div class="color-palette" v-if="store.allTimelineColors.length > 0">

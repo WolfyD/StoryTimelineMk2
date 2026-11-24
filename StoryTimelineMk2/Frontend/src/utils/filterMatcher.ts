@@ -28,7 +28,7 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
  */
 const parsedParams = new Map<string, Record<string, any> | null>();
 
-function paramsOf(rule: FilterRule): Record<string, any> | null {
+export function paramsOf(rule: FilterRule): Record<string, any> | null {
     if (parsedParams.has(rule.ParamsJson)) return parsedParams.get(rule.ParamsJson)!;
     let params: Record<string, any> | null = null;
     try {
