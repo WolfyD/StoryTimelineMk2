@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { PhWarningCircle } from '@phosphor-icons/vue'
 import BaseModal from './BaseModal.vue'
-import { BackendAPI } from '@/bridge/api'
+import { BackendAPI, logError } from '@/bridge/api'
 
 defineEmits<{ close: [] }>()
 
 const version = __APP_VERSION__
 
-type CheckState = 'idle' | 'checking' | 'up-to-date' | 'update-found'
+type CheckState = 'idle' | 'checking' | 'up-to-date' | 'update-found' | 'failed'
 const checkState = ref<CheckState>('idle')
 const foundVersion = ref<string | null>(null)
 const foundUrl     = ref<string | null>(null)
+const checkError   = ref('')
 
 async function checkForUpdates() {
     checkState.value = 'checking'
@@ -18,15 +20,17 @@ async function checkForUpdates() {
     foundUrl.value = null
     try {
         const res = await BackendAPI.CheckForUpdates()
-        if (res?.updateAvailable && res.version && res.url) {
+        if (res?.status !== 'ok') throw new Error((res as { message?: string } | null)?.message ?? 'No answer from the update check.')
+        if (res.updateAvailable && res.version && res.url) {
             foundVersion.value = res.version
             foundUrl.value     = res.url
             checkState.value   = 'update-found'
         } else {
             checkState.value = 'up-to-date'
         }
-    } catch {
-        checkState.value = 'up-to-date'
+    } catch (ex) {
+        checkError.value = await logError('AboutModal: Could not check for updates', ex)
+        checkState.value = 'failed'
     }
 }
 
@@ -119,6 +123,9 @@ const DEPENDENCIES: { group: string; items: { name: string; license: string }[] 
                     <i class="ri-alert-line"></i>
                     Version <strong>{{ foundVersion }}</strong> is available.
                     <button class="download-link" @click="openUrl">Download</button>
+                </div>
+                <div v-if="checkState === 'failed'" class="check-result failed">
+                    <PhWarningCircle :size="14" /> Could not check for updates: {{ checkError }}
                 </div>
             </div>
         </div>
@@ -295,6 +302,7 @@ const DEPENDENCIES: { group: string; items: { name: string; license: string }[] 
     font-size: 12px;
     &.ok   { color: #4ade80; }
     &.found { color: var(--app-accent-hover, #818cf8); }
+    &.failed { color: var(--app-danger, #f87171); }
 }
 
 .source-link {

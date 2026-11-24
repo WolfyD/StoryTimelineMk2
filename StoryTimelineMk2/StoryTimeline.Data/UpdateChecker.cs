@@ -69,7 +69,8 @@ public static class UpdateChecker
             _sessionResult = new UpdateInfo(version, htmlUrl, notes);
             return _sessionResult;
         }
-        catch (Exception ex)
+        // The startup check stays quiet; the one the writer asked for has to say it could not get through.
+        catch (Exception ex) when (!forceCheck)
         {
             Logger.Warn("UpdateChecker", $"Check failed (non-fatal): {ex.Message}");
             _sessionChecked = true;
