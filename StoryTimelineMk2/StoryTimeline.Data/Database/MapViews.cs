@@ -39,7 +39,15 @@ namespace StoryTimelineMk2.Database
         /// </summary>
         private const int Quality = 90;
 
-        private static readonly ConcurrentDictionary<string, byte> _inFlight = new();
+        // One lock per picture, so a second caller waits for the copies the first is writing and then
+        // finds them on disk. It used to take what was there — nothing — and the map opened blank.
+        // ponytail: one small object per picture id seen this run, never released; fine for a writer's maps.
+        private static readonly ConcurrentDictionary<string, object> _writing = new();
+
+        private static void Generate(MapItem map)
+        {
+            lock (_writing.GetOrAdd(map.PictureId ?? "", _ => new object())) Resolve(map, generate: true);
+        }
 
         /// <summary>
         /// Points each map at the views it can be drawn from, and starts writing the ones that are
@@ -58,12 +66,7 @@ namespace StoryTimelineMk2.Database
             // it needs. Add a MapViewsReady broadcast if a map tree ever shows every map at once.
             _ = Task.Run(() =>
             {
-                foreach (var map in pending)
-                {
-                    if (!_inFlight.TryAdd(map.PictureId!, 0)) continue;
-                    try { Resolve(map, generate: true); }
-                    finally { _inFlight.TryRemove(map.PictureId!, out _); }
-                }
+                foreach (var map in pending) Generate(map);
             });
         }
 
@@ -72,17 +75,7 @@ namespace StoryTimelineMk2.Database
         /// picture that cannot be reduced leaves its paths null and the screen says so, which is far
         /// better than handing the canvas a 1.6 GB original and losing the tab.
         /// </summary>
-        internal static void Ensure(MapItem map)
-        {
-            if (_inFlight.TryAdd(map.PictureId ?? "", 0))
-            {
-                try { Resolve(map, generate: true); }
-                finally { _inFlight.TryRemove(map.PictureId ?? "", out _); }
-                return;
-            }
-            // Another thread is already on it; take whatever is on disk now.
-            Resolve(map, generate: false);
-        }
+        internal static void Ensure(MapItem map) => Generate(map);
 
         /// <summary>
         /// Fills <see cref="MapItem.OverviewPath"/> and <see cref="MapItem.DetailPath"/>. Returns

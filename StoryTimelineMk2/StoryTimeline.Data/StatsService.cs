@@ -168,7 +168,9 @@ namespace StoryTimelineMk2
                 string mime = ext is "jpg" or "jpeg" ? "image/jpeg" : "image/png";
                 return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
             }
-            catch { return null; }
+            // The toast still goes out, without its picture; logged only — a missing portrait is not
+            // worth interrupting the writer for.
+            catch (Exception ex) { Logger.Error("StatsService/LoadImage", ex); return null; }
         }
     }
 }

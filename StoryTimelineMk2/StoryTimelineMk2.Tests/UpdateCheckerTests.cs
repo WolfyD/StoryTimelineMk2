@@ -112,3 +112,131 @@ public class UpdateCheckerTests
         return cfg;
     }
 }
+
+/// <summary>
+/// CheckAsync against a stub instead of GitHub. AppConfig.Instance and the session cache are
+/// shared statics, hence the serial collection and the put-back in Dispose.
+/// </summary>
+[Collection("Database")]
+public class UpdateCheckerCheckTests : IDisposable
+{
+    private sealed class Stub(Func<HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(answer());
+        }
+    }
+
+    private readonly HttpClient _saved = UpdateChecker._http;
+    private readonly AppConfig _cfg = AppConfig.Instance;
+    private readonly (bool, DateTime?, string?) _savedCfg;
+
+    public UpdateCheckerCheckTests()
+    {
+        _savedCfg = (_cfg.AutoCheckUpdates, _cfg.LastUpdateCheck, _cfg.SkippedVersion);
+        (_cfg.AutoCheckUpdates, _cfg.LastUpdateCheck, _cfg.SkippedVersion) = (true, null, null);
+        UpdateChecker.ResetSession();
+    }
+
+    public void Dispose()
+    {
+        UpdateChecker._http = _saved;
+        (_cfg.AutoCheckUpdates, _cfg.LastUpdateCheck, _cfg.SkippedVersion) = _savedCfg;
+        UpdateChecker.ResetSession();
+    }
+
+    private Stub Answer(string json, System.Net.HttpStatusCode code = System.Net.HttpStatusCode.OK)
+    {
+        var stub = new Stub(() => new HttpResponseMessage(code) { Content = new StringContent(json) });
+        UpdateChecker._http = new HttpClient(stub);
+        return stub;
+    }
+
+    private static string Release(string tag) =>
+        $$"""{"tag_name":"{{tag}}","html_url":"https://example.test/r/{{tag}}","body":"What changed"}""";
+
+    [Fact]
+    public async Task ANewerReleaseIsOfferedWithItsPageAndNotes_AndTheCheckIsRemembered()
+    {
+        Answer(Release("v99.0.0"));
+
+        var info = await UpdateChecker.CheckAsync();
+
+        Assert.Equal(new UpdateInfo("99.0.0", "https://example.test/r/v99.0.0", "What changed"), info);
+        Assert.NotNull(_cfg.LastUpdateCheck);
+    }
+
+    [Fact]
+    public async Task TheSameOrAnOlderReleaseIsNothing()
+    {
+        Answer(Release("v" + UpdateChecker.CurrentVersion));
+        Assert.Null(await UpdateChecker.CheckAsync(forceCheck: true));
+        Answer(Release("v0.0.1"));
+        Assert.Null(await UpdateChecker.CheckAsync(forceCheck: true));
+    }
+
+    [Fact]
+    public async Task ASkippedVersionStaysQuietAtStartup_ButCheckingByHandStillShowsIt()
+    {
+        _cfg.SkippedVersion = "99.0.0";
+        Answer(Release("v99.0.0"));
+
+        Assert.Null(await UpdateChecker.CheckAsync());
+        Assert.Equal("99.0.0", (await UpdateChecker.CheckAsync(forceCheck: true))?.Version);
+    }
+
+    [Fact]
+    public async Task OneSessionAsksGitHubOnce_UnlessAskedByHand()
+    {
+        var stub = Answer(Release("v99.0.0"));
+
+        var first = await UpdateChecker.CheckAsync();
+        var again = await UpdateChecker.CheckAsync();
+        Assert.Same(first, again);
+        Assert.Equal(1, stub.Calls);
+
+        await UpdateChecker.CheckAsync(forceCheck: true);
+        Assert.Equal(2, stub.Calls);
+    }
+
+    [Fact]
+    public async Task WithAutomaticChecksOffOrARecentCheck_StartupAsksNothing()
+    {
+        var stub = Answer(Release("v99.0.0"));
+        _cfg.AutoCheckUpdates = false;
+        Assert.Null(await UpdateChecker.CheckAsync());
+
+        (_cfg.AutoCheckUpdates, _cfg.LastUpdateCheck) = (true, DateTime.UtcNow.AddHours(-1));
+        Assert.Null(await UpdateChecker.CheckAsync());
+        Assert.Equal(0, stub.Calls);
+    }
+
+    [Fact]
+    public async Task SkippingClearsWhatThisSessionFound_AndIsSaved()
+    {
+        Answer(Release("v99.0.0"));
+        Assert.NotNull(await UpdateChecker.CheckAsync());
+
+        UpdateChecker.SkipVersion("99.0.0");
+
+        Assert.Null(await UpdateChecker.CheckAsync());
+        Assert.Equal("99.0.0", _cfg.SkippedVersion);
+    }
+
+    [Theory]
+    [InlineData("""{"message":"Not Found"}""", System.Net.HttpStatusCode.NotFound)]   // no release yet
+    [InlineData("<html>rate limited</html>", System.Net.HttpStatusCode.OK)]            // not JSON
+    [InlineData("""{"html_url":"x"}""", System.Net.HttpStatusCode.OK)]                 // no tag
+    public async Task AFailedCheckIsQuietAtStartup_ButSaysSoWhenAskedByHand(string body, System.Net.HttpStatusCode code)
+    {
+        Answer(body, code);
+
+        Assert.Null(await UpdateChecker.CheckAsync());
+        await Assert.ThrowsAnyAsync<Exception>(() => UpdateChecker.CheckAsync(forceCheck: true));
+        // A failed check is not a check: the next startup tries again.
+        Assert.Null(_cfg.LastUpdateCheck);
+    }
+}

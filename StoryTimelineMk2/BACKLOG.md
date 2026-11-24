@@ -2503,7 +2503,7 @@ Replace/supplement the current manual full-copy backup with a more granular chan
 
 ## [BL-12] Usage statistics and milestones
 
-**Status:** Framework done. Content pending. Deferred — collaborative effort required for achievement definitions, character tier content, and portrait assets.
+**Status:** Framework done. Content pending. Deferred — collaborative effort required for achievement definitions, character tier content, and portrait assets. Not yet wired: nothing calls `StatsService.RecordItemEvent`/`RecordActivityEvent`, so no events are recorded and no tier is ever reached in use (found 2026-11-24, covered by `StatsServiceTests`).
 
 Stats DB (`usage.sqlite` next to exe), session tracking, fire-and-forget item/activity event recording, DB-driven achievement definitions, character progression tables, achievement/milestone toast system (Steam-style lower-right + shimmer top-center), Web Audio chimes, DevTools console helpers (`window.__stl`), app settings toggles, and Vitest coverage all in place.
 

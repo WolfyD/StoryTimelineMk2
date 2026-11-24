@@ -16,7 +16,8 @@ public static class UpdateChecker
 
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(24);
 
-    private static readonly HttpClient _http = new()
+    // Not readonly: the tests swap in one over a stub handler, so the check is tested without GitHub.
+    internal static HttpClient _http = new()
     {
         Timeout = TimeSpan.FromSeconds(10),
     };
