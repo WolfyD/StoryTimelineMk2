@@ -81,7 +81,8 @@ function parseYD(json: string) {
 }
 
 // ── Current year + items ──────────────────────────────────────────────────────
-const currentYear  = ref(new Date().getFullYear())
+// The year the timeline had in view when it opened this; this year's date only when opened bare.
+const currentYear  = ref(params.has('year') ? parseInt(params.get('year')!, 10) : new Date().getFullYear())
 const items        = ref<TimelineItem[]>([])
 const showItems    = ref(true)
 

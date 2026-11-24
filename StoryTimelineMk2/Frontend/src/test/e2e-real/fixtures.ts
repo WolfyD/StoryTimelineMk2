@@ -65,7 +65,7 @@ export { expect }
 
 // ─────────────────────────── helpers ────────────────────────────────────────
 
-type PageRole = 'main' | 'timeline' | 'editItem' | 'calendar' | 'characters' | 'relations' | 'map' | 'mapCast' | 'archive'
+type PageRole = 'main' | 'timeline' | 'editItem' | 'calendar' | 'characters' | 'relations' | 'map' | 'mapCast' | 'archive' | 'yearCalendar'
 
 function matchesRole(p: Page, role: PageRole): boolean {
   const u = p.url()
@@ -83,6 +83,7 @@ function matchesRole(p: Page, role: PageRole): boolean {
     case 'map': return u.includes('/map.html')
     case 'mapCast': return u.includes('mapCast.html')
     case 'archive': return u.includes('archive.html')
+    case 'yearCalendar': return u.includes('yearCalendar.html')
   }
 }
 
@@ -308,19 +309,22 @@ export async function deleteCharacter(ch: Page, name: string): Promise<void> {
 /**
  * Delete a timeline the test has just made. A new timeline opens as soon as it is made, so its
  * window is waited for and closed first: deleting under a window still loading left it asking
- * for a timeline that was gone ("Sequence contains no elements" in the log).
+ * for a timeline that was gone ("Sequence contains no elements" in the log). A duplicate opens no
+ * window: pass no `ctx` for one.
  */
-export async function deleteTimelineRow(mainPage: Page, title: string, ctx: BrowserContext): Promise<void> {
-  // Another test's timeline window may still be up: the one to close is the one showing this title.
-  let opened: Page | undefined
-  await expect.poll(async () => {
-    for (const p of ctx.pages().filter(p => matchesRole(p, 'timeline'))) {
-      if ((await p.locator('#timeline-header h1').textContent().catch(() => null))?.trim() === title) opened = p
-    }
-    return !!opened
-  }, { message: `the new timeline "${title}" did not open`, timeout: 15_000 }).toBe(true)
-  await closeWindow(opened!)
-  await mainPage.bringToFront()
+export async function deleteTimelineRow(mainPage: Page, title: string, ctx?: BrowserContext): Promise<void> {
+  if (ctx) {
+    // Another test's timeline window may still be up: the one to close is the one showing this title.
+    let opened: Page | undefined
+    await expect.poll(async () => {
+      for (const p of ctx.pages().filter(p => matchesRole(p, 'timeline'))) {
+        if ((await p.locator('#timeline-header h1').textContent().catch(() => null))?.trim() === title) opened = p
+      }
+      return !!opened
+    }, { message: `the new timeline "${title}" did not open`, timeout: 15_000 }).toBe(true)
+    await closeWindow(opened!)
+    await mainPage.bringToFront()
+  }
   await closeModals(mainPage)
   const row = mainPage.locator('.project-timeline-row-container', { hasText: title })
   await expect(row).toBeVisible({ timeout: 8000 })

@@ -577,9 +577,12 @@ namespace StoryTimelineMk2.Bridge
             if (message.Payload.TryGetProperty("calendarId", out var cidProp))
                 calendarId = cidProp.GetString();
 
+            int? year = message.Payload.TryGetProperty("year", out var yProp) && yProp.TryGetInt32(out int y) ? y : null;
+
             _yearCalendarWindow = f_YearCalendar.TakePrewarmed() ?? new f_YearCalendar();
             _yearCalendarWindow.TimelineId = timelineId;
             _yearCalendarWindow.CalendarId = calendarId;
+            _yearCalendarWindow.Year = year;
             _yearCalendarWindow.FormClosed += (_, _) =>
             {
                 _yearCalendarWindow = null;

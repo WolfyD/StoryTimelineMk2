@@ -12,12 +12,17 @@ namespace StoryTimelineMk2.Bridge
     /// </summary>
     internal sealed class WebViewChannel : IBridgeChannel
     {
-        private readonly CoreWebView2 _webView;
+        private readonly Action<string> _post;
         private readonly Control? _ui;
+        // Made where its WebView2 was: the router builds it on the UI thread.
+        private readonly int _uiThread = Environment.CurrentManagedThreadId;
 
-        public WebViewChannel(CoreWebView2 webView, Control? ui = null)
+        public WebViewChannel(CoreWebView2 webView, Control? ui = null) : this(webView.PostWebMessageAsJson, ui) { }
+
+        /// <summary>For tests: a CoreWebView2 cannot be made outside a window.</summary>
+        internal WebViewChannel(Action<string> post, Control? ui = null)
         {
-            _webView = webView;
+            _post = post;
             _ui = ui;
         }
 
@@ -41,9 +46,16 @@ namespace StoryTimelineMk2.Bridge
 
             // Replies run on the UI thread already; achievement broadcasts come off a Task.Run,
             // and PostWebMessageAsJson is UI-thread only.
-            var ui = _ui ?? (Application.OpenForms.Count > 0 ? Application.OpenForms[0] : null);
-            if (ui is { IsDisposed: false, IsHandleCreated: true } && ui.InvokeRequired)
+            if (Environment.CurrentManagedThreadId != _uiThread)
             {
+                var ui = _ui ?? (Application.OpenForms.Count > 0 ? Application.OpenForms[0] : null);
+                // The window closed (its handle goes first) while the pump was still on its last
+                // message. Nobody is left to tell; posting from here anyway threw "UI thread only".
+                if (ui is not { IsDisposed: false, IsHandleCreated: true })
+                {
+                    Logger.Warn("Bridge/Post", "The page has closed; a message to it was dropped.");
+                    return false;
+                }
                 try
                 {
                     ui.BeginInvoke((MethodInvoker)(() => PostCore(json)));
@@ -63,7 +75,7 @@ namespace StoryTimelineMk2.Bridge
         {
             try
             {
-                _webView.PostWebMessageAsJson(json);
+                _post(json);
                 return true;
             }
             catch (Exception ex)

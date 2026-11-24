@@ -70,8 +70,9 @@ describe('windows', () => {
 		const popup = fakeWindow()
 		openSpy.mockReturnValue(popup)
 
-		expect(await browserHost.run('OpenYearCalendarWindow', { timelineId: 1, calendarId: 'c1' }))
+		expect(await browserHost.run('OpenYearCalendarWindow', { timelineId: 1, calendarId: 'c1', year: -40 }))
 			.toEqual({ status: 'opened' })
+		expect(openSpy.mock.calls[0]![0]).toBe('yearCalendar.html?timelineId=1&calendarId=c1&year=-40')
 		expect(await browserHost.run('OpenYearCalendarWindow', { timelineId: 1, calendarId: 'c1' }))
 			.toEqual({ status: 'closed' })
 		expect(popup.close).toHaveBeenCalled()

@@ -168,11 +168,11 @@ describe('BackendAPI', () => {
     it('sends OpenYearCalendarWindow action with timelineId and calendarId', async () => {
       const { BackendAPI } = await import('@/bridge/api')
       postMessageMock.mockClear()
-      BackendAPI.OpenYearCalendarWindow(7, 'cal_gregorian')
+      BackendAPI.OpenYearCalendarWindow(7, 'cal_gregorian', 1455)
       expect(postMessageMock).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'OpenYearCalendarWindow',
-          payload: { timelineId: 7, calendarId: 'cal_gregorian' },
+          payload: { timelineId: 7, calendarId: 'cal_gregorian', year: 1455 },
           messageId: expect.any(Number),
         })
       )

@@ -427,6 +427,7 @@ const handlers: Record<string, (payload: Payload) => unknown> = {
 			`yearCalendar.html${query({
 				timelineId: p.timelineId as number,
 				calendarId: p.calendarId as string | undefined,
+				year: p.year as number | undefined,
 			})}`,
 			1000,
 			800,

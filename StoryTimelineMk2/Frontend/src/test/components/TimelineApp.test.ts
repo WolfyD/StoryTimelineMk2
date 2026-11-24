@@ -681,13 +681,20 @@ describe('TimelineApp', () => {
     store.currentProject = { Id: 42, Title: 'T', Author: '', Description: '', StartYear: 0, Color: null, CalendarId: 'cal_x' } as any
     store.calendar = { Id: 'cal_x', Name: 'Test' } as any
 
+    // Fake timers: the pan below starts SetCalendarYear's 300ms debounce, which outlives the page
+    // and would land in the next test.
+    vi.useFakeTimers()
     const wrapper = mountApp()
     await flushPromises()
+    store.centerAbsoluteTime = 1455.6
 
     await (wrapper.vm as any).toggleYearCalendar()
 
-    expect(BackendAPI.OpenYearCalendarWindow).toHaveBeenCalledWith(42, 'cal_x')
+    // The year in view goes with it: SetCalendarYear only follows a pan across a year, so the window
+    // used to open on this year's date and stay there.
+    expect(BackendAPI.OpenYearCalendarWindow).toHaveBeenCalledWith(42, 'cal_x', 1455)
 
+    vi.useRealTimers()
     wrapper.unmount()
   })
 

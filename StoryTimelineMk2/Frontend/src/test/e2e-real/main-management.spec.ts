@@ -263,6 +263,27 @@ test.describe('Main app — project management', () => {
     await expect(modal).not.toBeVisible({ timeout: 2000 })
   })
 
+  test('a name already taken is refused while typing; a free one makes the copy', async ({ mainPage }) => {
+    const row = await openRowMenu(mainPage)
+    const originalTitle = (await row.locator('.project-timeline-row').textContent())!.trim()
+    await row.locator('.row-action-button[data-tip="Duplicate"]').click()
+
+    const modal = mainPage.locator('.bm-panel')
+    const name = modal.locator('input[type="text"]')
+    await name.fill(originalTitle)
+    await expect(modal.locator('[role="alert"]')).toContainText('already exists')
+    await expect(modal.locator('[data-primary]')).toBeDisabled()
+
+    const copy = `E2E Copy ${Date.now()}`
+    await name.fill(copy)
+    await expect(modal.locator('[role="alert"]')).toHaveCount(0)
+    await modal.locator('[data-primary]').click()
+    await expect(modal).toHaveCount(0)
+    // The list is fetched again from the backend, so the row is the copy on disk.
+    await expect(mainPage.locator('.project-timeline-row', { hasText: copy })).toBeVisible({ timeout: 8000 })
+    await deleteTimelineRow(mainPage, copy)
+  })
+
   // ── Import / Export buttons ───────────────────────────────────────────────
 
   test('import-export container is visible at the bottom', async ({ mainPage }) => {

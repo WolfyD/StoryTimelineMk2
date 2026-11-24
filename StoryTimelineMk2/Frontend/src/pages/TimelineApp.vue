@@ -223,7 +223,7 @@ function openUpdateUrl() {
 
 async function toggleYearCalendar() {
     const calendarId = store.calendar?.Id ?? ''
-    const res = await BackendAPI.OpenYearCalendarWindow(projectId(), calendarId)
+    const res = await BackendAPI.OpenYearCalendarWindow(projectId(), calendarId, Math.floor(store.centerAbsoluteTime))
     yearCalendarOpen.value = res?.status === 'opened'
 }
 

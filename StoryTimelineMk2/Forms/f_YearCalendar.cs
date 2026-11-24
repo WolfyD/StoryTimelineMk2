@@ -21,6 +21,10 @@ namespace StoryTimelineMk2.Forms
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public string? CalendarId { get; set; }
 
+        /// <summary>The year the timeline has in view: the page opens on it.</summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int? Year { get; set; }
+
         public f_YearCalendar()
         {
             InitializeComponent();
@@ -92,6 +96,8 @@ namespace StoryTimelineMk2.Forms
                 var query = $"?timelineId={TimelineId}";
                 if (!string.IsNullOrEmpty(CalendarId))
                     query += $"&calendarId={Uri.EscapeDataString(CalendarId)}";
+                if (Year is int year)
+                    query += $"&year={year}";
 
                 string distPath = Path.Combine(Application.StartupPath, "Frontend", "dist");
                 if (Directory.Exists(distPath))

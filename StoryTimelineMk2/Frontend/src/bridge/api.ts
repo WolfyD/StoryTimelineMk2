@@ -1028,8 +1028,9 @@ export const BackendAPI = {
 		this.send('OpenAddEditItemWindow', { timelineId, itemId })
 	},
 
-	async OpenYearCalendarWindow(timelineId: number, calendarId: string) {
-		return await this.request<{ status: string }>('OpenYearCalendarWindow', { timelineId, calendarId });
+	/** `year`: the one in view, which the window opens on; later years follow by SetCalendarYear. */
+	async OpenYearCalendarWindow(timelineId: number, calendarId: string, year: number) {
+		return await this.request<{ status: string }>('OpenYearCalendarWindow', { timelineId, calendarId, year });
 	},
 
 	async GetItemsForYear(timelineId: number, year: number) {

@@ -110,6 +110,18 @@ describe('YearCalendarApp', () => {
     wrapper.unmount()
   })
 
+  it('opens on the year the timeline was showing, before any year is pushed', async () => {
+    setUrlParams({ timelineId: '5', year: '-40' })
+
+    const wrapper = mountApp()
+    await flushPromises()
+
+    expect(BackendAPI.GetItemsForYear).toHaveBeenCalledWith(5, -40)
+    expect(wrapper.find('.yc-year-label').text()).toBe('Year -40')
+
+    wrapper.unmount()
+  })
+
   it('does not call GetCalendarById when calendarId is absent', async () => {
     setUrlParams({ timelineId: '5' })
 
