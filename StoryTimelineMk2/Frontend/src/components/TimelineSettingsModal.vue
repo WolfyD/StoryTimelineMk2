@@ -143,6 +143,7 @@ const saveError = ref('')
 const showNewPreset = ref(false)
 const newPresetName = ref('')
 const isResetting = ref(false)
+const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 
 // Which presets ship with the app is the backend's to say (BuiltinLayoutPresets); it marks them in the list.
 const isBuiltinPreset = computed(() =>
@@ -157,7 +158,7 @@ async function resetPreset() {
         if (result?.layoutSettings) adoptLayout(result.layoutSettings)
     } catch (e) {
         void logError('TimelineSettingsModal: resetPreset failed', e)
-        store.loadNotice = { title: 'Reset failed', message: e instanceof Error ? e.message : String(e) }
+        store.loadNotice = { title: 'Reset failed', message: message(e) }
     } finally {
         isResetting.value = false
     }
@@ -224,15 +225,11 @@ function expandShortHex<T extends object>(ls: T): T {
  * reached zero. On the channel itself nothing is rounded and those bands have 16 usable notches.
  */
 function parseHexAlpha(hex: string): { rgb: string; alpha: number } {
-    const FALLBACK = { rgb: '#3b6ec4', alpha: 77 }
-    if (!hex) return { ...FALLBACK }
+    // Short forms never reach here: expandShortHex runs first, on the way in and on every adopt.
     const h = hex.replace('#', '')
-    const dbl = (n: number) => h[n]! + h[n]
-    if (h.length === 4) return { rgb: `#${dbl(0)}${dbl(1)}${dbl(2)}`, alpha: parseInt(dbl(3), 16) }
     if (h.length === 8) return { rgb: `#${h.slice(0, 6)}`, alpha: parseInt(h.slice(6, 8), 16) }
     if (h.length === 6) return { rgb: `#${h}`, alpha: 255 }
-    if (h.length === 3) return { rgb: `#${dbl(0)}${dbl(1)}${dbl(2)}`, alpha: 255 }
-    return { ...FALLBACK }
+    return { rgb: '#3b6ec4', alpha: 77 }
 }
 
 function buildHexAlpha(rgb: string, alpha: number): string {
@@ -317,37 +314,53 @@ function requestClose() {
 }
 
 onMounted(async () => {
-    const [presets, fonts, sw, mask, mentioned] = await Promise.all([
-        BackendAPI.GetLayoutSettingsList(),
-        BackendAPI.GetSystemFonts(),
-        loadSwatches(store.currentProject!.Id),
-        loadDefaultLodMask(store.currentProject!.Id),
-        loadDefaultMentionedOnly(store.currentProject!.Id),
-    ])
-    if (presets) layoutPresets.value = presets
-    if (fonts) systemFonts.value = fonts
-    swatches.value = sw
-    defaultLodMask.value = mask
-    defaultMentionedOnly.value = mentioned
+    const id = store.currentProject!.Id
+    // These catch their own failures. They used to share one Promise.all with the two lists below,
+    // so a failed font list left the defaults in place and Save wrote them over the real values.
+    const prefs = Promise.all([loadSwatches(id), loadDefaultLodMask(id), loadDefaultMentionedOnly(id)])
+    try {
+        const [presets, fonts] = await Promise.all([BackendAPI.GetLayoutSettingsList(), BackendAPI.GetSystemFonts()])
+        if (presets) layoutPresets.value = presets
+        if (fonts) systemFonts.value = fonts
+    } catch (e) {
+        void logError('TimelineSettingsModal: loading failed', e)
+        saveError.value = `Could not load the preset list or the fonts: ${message(e)}`
+    }
+    ;[swatches.value, defaultLodMask.value, defaultMentionedOnly.value] = await prefs
     // After the loaded values land, or the modal is dirty the moment it opens.
     cleanSnapshot = snapshot()
 })
 
-watch(() => local.selectedLayoutId, async (newId) => {
-    const ls = await BackendAPI.GetLayoutSettingsById(newId)
-    // Arrowing down the list: a preset passed on the way must not land over the one picked.
-    if (ls && newId === local.selectedLayoutId) adoptLayout(ls)
+let revertingPreset = false
+watch(() => local.selectedLayoutId, async (newId, oldId) => {
+    if (revertingPreset) { revertingPreset = false; return }
+    try {
+        const ls = await BackendAPI.GetLayoutSettingsById(newId)
+        // Arrowing down the list: a preset passed on the way must not land over the one picked.
+        if (ls && newId === local.selectedLayoutId) adoptLayout(ls)
+    } catch (e) {
+        void logError('TimelineSettingsModal: loading a preset failed', e)
+        saveError.value = `Could not load that preset: ${message(e)}`
+        // The fields are still the old preset's: left on the new one, Save would write them over it.
+        if (newId === local.selectedLayoutId) { revertingPreset = true; local.selectedLayoutId = oldId }
+    }
 })
 
 async function createPreset() {
-    if (!newPresetName.value.trim()) return
-    const result = await BackendAPI.CreateLayoutPreset(newPresetName.value.trim(), local.selectedLayoutId)
-    if (result?.status === 'ok' && result.preset) {
+    const name = newPresetName.value.trim()
+    if (!name) return
+    saveError.value = ''
+    try {
+        const result = await BackendAPI.CreateLayoutPreset(name, local.selectedLayoutId)
+        if (result?.status !== 'ok' || !result.preset) { saveError.value = 'Could not create the preset.'; return }
         layoutPresets.value.push(result.preset)
         local.selectedLayoutId = result.preset.Id
         if (result.layoutSettings) adoptLayout(result.layoutSettings)
         showNewPreset.value = false
         newPresetName.value = ''
+    } catch (e) {
+        void logError('TimelineSettingsModal: createPreset failed', e)
+        saveError.value = `Could not create the preset: ${message(e)}`
     }
 }
 
@@ -406,7 +419,7 @@ async function save() {
         }
     } catch (e) {
         void logError('TimelineSettingsModal: save failed', e)
-        saveError.value = `Save failed: ${e instanceof Error ? e.message : String(e)}`
+        saveError.value = `Save failed: ${message(e)}`
     } finally {
         isSaving.value = false
     }

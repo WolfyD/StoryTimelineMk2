@@ -32,6 +32,9 @@ describe('shortcutOverrides', () => {
     await loadShortcutOverrides()
     stored('null')
     await loadShortcutOverrides()
+    // A bare string would spread into one remap per letter.
+    stored('"Ctrl+I"')
+    await loadShortcutOverrides()
     expect(shortcutOverrides.value).toEqual({})
     expect(logError).not.toHaveBeenCalled()
   })

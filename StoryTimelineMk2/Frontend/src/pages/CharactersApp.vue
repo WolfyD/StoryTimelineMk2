@@ -248,9 +248,7 @@ async function save() {
             payload.DeathItemId ? buildGeneratedItem('Death', payload, payload.DeathItemId) : null,
         )
         if (result?.status !== 'ok') throw new Error('The character was not saved.')
-        // The backend derives Name from the two halves and titles the items from it, so its copy
-        // is the one that matches what was written.
-        Object.assign(c, result.character)
+        // The backend derives Name from the two halves, so the draft comes back from the list.
         await loadCharacters(c.Id)
         await loadAppearances()
     } catch (ex) {
@@ -351,6 +349,8 @@ async function pickPortrait() {
             <section v-if="!draft" class="ch-detail ch-detail--blank">
                 <PhUser :size="48" weight="thin" />
                 <p>Pick a character, or add a new one.</p>
+                <!-- A failed load or focus has nobody open to show it under. -->
+                <p v-if="error" class="ch-error">{{ error }}</p>
             </section>
 
             <section v-else class="ch-detail">

@@ -183,6 +183,8 @@ describe('CalendarMonthGrid', () => {
     // ponytail: by grid column, and every month starts in column 0 (see the audit, 2026-11-24).
     expect(marked(mountGrid({ memorableDays: [md('Rest', { type: 'weekly', weekDays: [1] })] }))).toEqual([2, 7])
     expect(marked(mountGrid({ memorableDays: [md('Moon', { type: 'relative' })] }))).toEqual([])
+    // A day switched from weekly to relative keeps its old weekdays; they no longer place it.
+    expect(marked(mountGrid({ memorableDays: [md('Was weekly', { type: 'relative', weekDays: [1] })] }))).toEqual([])
   })
 
   it('the card lists memorable days after the rest, with a line between, or alone without one', async () => {

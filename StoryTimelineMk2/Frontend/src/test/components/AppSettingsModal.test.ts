@@ -574,7 +574,7 @@ describe('AppSettingsModal — every setting, every failure', () => {
   })
 
   it('lists at most eight recent backups with their size in B, KB or MB', async () => {
-    const sizes = [512, 1536, 1.5 * 1024 * 1024, 1, 1, 1, 1, 1, 1, 1]
+    const sizes = [512, 1536, 1.5 * 1024 * 1024, 1024, 1023 * 1024, 1024 * 1024, 1, 1, 1, 1]
     api.GetBackupSettings.mockResolvedValue({
       interval: 'daily', lastAutoBackupAt: null, backupsFolder: '',
       recentBackups: sizes.map((SizeBytes, i) => makeBackupInfo({ FileName: `b${i}.zip`, SizeBytes })),
@@ -582,7 +582,8 @@ describe('AppSettingsModal — every setting, every failure', () => {
     const w = await mountModal()
     const entries = w.findAll('.backup-entry')
     expect(entries).toHaveLength(8)
-    expect(entries.slice(0, 3).map(e => e.find('.backup-meta').text().split(' · ')[0])).toEqual(['512 B', '1.5 KB', '1.5 MB'])
+    expect(entries.slice(0, 6).map(e => e.find('.backup-meta').text().split(' · ')[0]))
+      .toEqual(['512 B', '1.5 KB', '1.5 MB', '1.0 KB', '1023.0 KB', '1.0 MB'])
     expect(entries[0]!.find('.backup-name').attributes('data-tip')).toBe('b0.zip')
     w.unmount()
   })

@@ -130,9 +130,12 @@ describe('devHelpers: where a run reads from', () => {
   })
 
   it('a cast spreads across the years the timeline already covers, or says it uses its own era', async () => {
-    api.LoadTimelineData!.mockResolvedValue({ Items: [{ Year: 900, EndYear: null }, { Year: 1000, EndYear: 1400 }] })
+    // Well clear of the generators' own era (900–1100), so a span that is not handed on shows.
+    api.LoadTimelineData!.mockResolvedValue({ Items: [{ Year: 3000, EndYear: null }, { Year: 3100, EndYear: 3400 }] })
     await stl.createCharacters!(4)
-    expect(logged('log')).toContain('spreading across years 900 to 1400')
+    expect(logged('log')).toContain('spreading across years 3000 to 3400')
+    const born = api.SaveCharacterFull!.mock.calls.map(([c]) => c.BirthYear as number)
+    expect(Math.min(...born)).toBeGreaterThanOrEqual(3000)
     expect(logged('log')).toMatch(/✓ cast: 4 characters/)
     api.LoadTimelineData!.mockResolvedValue(null)
     await stl.createPlausibleGroup!(10)
@@ -226,6 +229,12 @@ describe('devHelpers: the small ones', () => {
     expect(months).toHaveLength(yd.months)
     expect(months.reduce((a, m) => a + m.length, 0)).toBe(yd.length)
     expect(Math.max(...months.map(m => m.season))).toBeLessThan(yd.seasons)
+    // The month and season counts are random; the last months must still land in the last season.
+    for (let n = 0; n < 40; n++) {
+      await stl.randomCalendar!()
+      const y = JSON.parse(api.SaveCalendar!.mock.calls.at(-1)![0].YearDefinition)
+      expect(Math.max(...(Object.values(y.month_definition) as { season: number }[]).map(m => m.season))).toBe(y.seasons - 1)
+    }
     expect(yd.week_definition.days).toHaveLength(yd.week_definition.length)
     expect(JSON.parse(cal.LodProfile.Profile).map((l: { formatKey: string }) => l.formatKey)).toEqual(
       ['MILLENNIA', 'CENTURIES', 'DECADES', 'YEARS', 'SEASONS', 'MONTHS', 'WEEKS', 'DAYS'])

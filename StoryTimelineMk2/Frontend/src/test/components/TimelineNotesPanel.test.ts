@@ -334,6 +334,11 @@ describe('TimelineNotesPanel: notes', () => {
   it('lists only the notes inside the data range, with the fraction after the year; without settings or a range, all of them', () => {
     const w = mountPanel()
     expect(contents(w)).toEqual(['here', 'soon'])
+    // A note right on either edge of the range is in it.
+    const half = makeLayoutSettings().TimelineDataRangeWidth / 2 / store.tickDistance * store.lodProfile.find(l => l.index === 3)!.stepFraction
+    store.notes = [note('left', 1000 - half - 1e-6), note('from', 1000 - half), note('to', 1000 + half), note('right', 1000 + half + 1e-6)]
+    expect(contents(mountPanel())).toEqual(['from', 'to'])
+    store.notes = [note('early', 999), note('here', 1000), note('soon', 1000.25)]
     expect(w.findAll('.note-year').map(n => n.text())).toEqual(['1000', '1000 .25'])
     expect(contents(mountPanel(null))).toEqual(['early', 'here', 'soon'])
     expect(contents(mountPanel(makeLayoutSettings({ TimelineDataRangeWidth: 0 })))).toEqual(['early', 'here', 'soon'])
@@ -547,6 +552,7 @@ describe('TimelineNotesPanel: the distance tab', () => {
     expect(await measure(0.5, 'SEASONS')).toBe('1 season')
     expect(await measure(0.5, 'MONTHS')).toBe('2 months')
     expect(await measure(0.5, 'WEEKS')).toBe('10 weeks')
+    expect(await measure(1, 'WEEKS'), 'a 100-day year of 5-day weeks has 20 of them').toBe('20 weeks')
     expect(await measure(0.5, 'DAYS')).toBe('50 days')
     expect(await measure(1.5, 'years')).toBe('1 year')
     expect(await measure(3, 'ERAS'), 'an unknown level counts years').toBe('3 years')
@@ -582,6 +588,14 @@ describe('TimelineNotesPanel: the distance tab', () => {
     await w.find('.dist-tab-clear').trigger('click')
     expect([store.distanceFrom, store.distanceTo]).toEqual([null, null])
     expect(store.notesDistanceTab, 'the click does not switch tabs').toBe('distance')
+
+    // The clear sits on the Distance tab; from the Notes tab it clears without opening Distance.
+    store.setNotesDistanceTab('notes')
+    store.setDistanceFrom(5)
+    await flushPromises()
+    await w.find('.dist-tab-clear').trigger('click')
+    expect(store.distanceFrom).toBeNull()
+    expect(store.notesDistanceTab).toBe('notes')
     w.unmount()
   })
 
