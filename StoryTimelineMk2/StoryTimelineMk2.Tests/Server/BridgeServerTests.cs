@@ -304,6 +304,195 @@ public class BridgeServerTests
         Assert.Contains("GetAllTimelines", await response.Content.ReadAsStringAsync());
     }
 
+    /// <summary>Posts what browserHost's download() posts; returns the name the page saves under and the bytes.</summary>
+    private static async Task<(string Name, byte[] Body)> ExportAsync(HttpClient http, string action, object payload)
+    {
+        var response = await http.PostAsJsonAsync("/export", new { action, payload });
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (Uri.UnescapeDataString(response.Headers.GetValues("X-Export-Filename").Single()),
+                await response.Content.ReadAsByteArrayAsync());
+    }
+
+    private static List<string> ZipEntries(byte[] zip)
+    {
+        using var archive = new System.IO.Compression.ZipArchive(new MemoryStream(zip));
+        return archive.Entries.Select(e => e.FullName).ToList();
+    }
+
+    /// <summary>The exports' temp files go when the response is written, not at the next restart.</summary>
+    private static void AssertNoTempLeft(string extension) => Assert.True(
+        SpinWait.SpinUntil(() => Directory.GetFiles(FileEndpoints.UploadRoot, "*" + extension).Length == 0, Timeout),
+        $"a {extension} export was left in {FileEndpoints.UploadRoot}");
+
+    [Fact]
+    public async Task ATimelineExportIsAnArchiveNamedAfterTheWholeTitle()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+        // A title is not a path: everything before a ':' or a '/' used to be dropped from the name.
+        int id = new StoryTimelineMk2.Database.TimelineRepo().CreateTimeline("Book 1: Origins/Part 2");
+        using (var db = new SqliteConnection(AppConfig.Instance.GetConnectionString()))
+            db.Execute("INSERT INTO characters (id, name, timeline_id) VALUES ('ch-ada', 'Ada', @id)", new { id });
+
+        var (name, body) = await ExportAsync(http, "ExportTimeline", new { id, includeIds = true, includeMedia = false });
+
+        Assert.StartsWith("Book 1", name);
+        Assert.EndsWith("Part 2.stlm", name);
+        Assert.Contains("timeline.json", ZipEntries(body));
+        AssertNoTempLeft(".stlm");
+
+        // From an appearances window: one character's timeline, named for both.
+        (name, body) = await ExportAsync(http, "ExportTimeline", new { id, characterId = "ch-ada" });
+        Assert.EndsWith("Part 2 - Ada.stlm", name);
+        Assert.Contains("timeline.json", ZipEntries(body));
+    }
+
+    [Fact]
+    public async Task ASessionChangesExportIsTheDaysChangesNamedForTheTimelineAndDate()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+        int id = new StoryTimelineMk2.Database.TimelineRepo().CreateTimeline("Saga");
+
+        var (name, body) = await ExportAsync(http, "ExportSessionChanges", new { timelineId = id, days = Array.Empty<string>() });
+
+        Assert.Equal($"Saga - {DateTime.Now:yyyy-MM-dd}.stlc", name);
+        Assert.Equal(JsonValueKind.Object, JsonDocument.Parse(body).RootElement.ValueKind);
+        AssertNoTempLeft(".stlc");
+    }
+
+    [Fact]
+    public async Task AFullExportWithMediaIsAnArchiveOfTheDatabaseAndTheMediaFolder()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+
+        var (name, body) = await ExportAsync(http, "ExportFullDB", new { includeMedia = true });
+
+        Assert.EndsWith(".stlm", name);
+        var entries = ZipEntries(body);
+        Assert.Contains(StoryTimelineMk2.Database.BackupService.ArchiveDbEntry, entries);
+        Assert.Contains(StoryTimelineMk2.Database.BackupService.MediaEntryPrefix + "pic.bin", entries);
+        AssertNoTempLeft(".stlm");
+    }
+
+    [Fact]
+    public async Task ACalendarExportsFromTheStoreOrFromTheEditorsUnsavedState()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+
+        // The manager: { id }.
+        var (name, body) = await ExportAsync(http, "ExportCalendar", new { id = "cal_default_gregorian" });
+        Assert.EndsWith(".json", name);
+        Assert.Equal(StoryTimelineMk2.Database.CalendarExporter.Format, JsonDocument.Parse(body).RootElement.GetProperty("format").GetString());
+
+        // The editor: { calendar }, in CalendarApp's buildPayload() shape, saved or not.
+        var calendar = new
+        {
+            Id = "unsaved", Name = "Moon/Sun",
+            YearDefinition = """{"months":[{"name":"Frost","days":30}]}""",
+            LodProfile = new { Name = "Moon LOD", Profile = """[{"formatKey":"YEARS"}]""" },
+        };
+        (name, body) = await ExportAsync(http, "ExportCalendar", new { calendar });
+        var doc = JsonDocument.Parse(body).RootElement;
+        Assert.StartsWith("Moon", name);
+        Assert.EndsWith("Sun.json", name);
+        Assert.Equal("Moon/Sun", doc.GetProperty("name").GetString());
+        Assert.Equal("Frost", doc.GetProperty("yearDefinition").GetProperty("months")[0].GetProperty("name").GetString());
+        Assert.Equal("YEARS", doc.GetProperty("lodProfile").GetProperty("profile")[0].GetProperty("formatKey").GetString());
+    }
+
+    [Theory]
+    [InlineData("{ not json", "Unreadable export request")]
+    [InlineData("""{ "payload": {} }""", "Missing 'action'")]
+    public async Task AnExportRequestThePageCouldNotHaveSentIsRefused(string body, string expected)
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+
+        var response = await http.PostAsync("/export", new StringContent(body, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(expected, await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task AnExportThatFailsSaysWhatFailed_AndLogsIt()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+        string logBefore = File.Exists(Logger.LogPath) ? File.ReadAllText(Logger.LogPath) : "";
+
+        // A timeline deleted in another tab between the click and the export.
+        var response = await http.PostAsJsonAsync("/export", new { action = "ExportTimeline", payload = new { id = 98765 } });
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        string problem = await response.Content.ReadAsStringAsync();
+        Assert.Contains("ExportTimeline failed", problem);
+        Assert.Contains("   at ", problem);                    // the stack trace, for the error report
+        Assert.Contains("ERROR [Server/Export/ExportTimeline]", File.ReadAllText(Logger.LogPath)[logBefore.Length..]);
+    }
+
+    /// <summary>
+    /// Sends until the server is writing the upload to disk, then fails as a dropped connection would.
+    /// Failing any sooner races the reset against bytes still in flight, and Windows drops those.
+    /// </summary>
+    private sealed class BrokenUpload : Stream
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (Directory.GetFiles(FileEndpoints.UploadRoot, "*.cutoff").Length > 0)
+                throw new IOException("the network went away");
+            Thread.Sleep(10);
+            return count;
+        }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task AnUploadCutOffHalfwayLeavesNoHalfFileBehind_AndIsLogged()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+        string logBefore = File.Exists(Logger.LogPath) ? File.ReadAllText(Logger.LogPath) : "";
+
+        await Assert.ThrowsAnyAsync<Exception>(() => http.PostAsync("/upload?name=big.cutoff", new StreamContent(new BrokenUpload())));
+
+        // Wait on the file, not the log: polling app.log held it open while the server appended,
+        // and the logger drops a line it cannot write. The error is logged before the delete.
+        Assert.True(SpinWait.SpinUntil(() => Directory.GetFiles(FileEndpoints.UploadRoot, "*.cutoff").Length == 0, Timeout),
+            "the half-written upload was left behind");
+        Assert.Contains("ERROR [Server/Upload]", File.ReadAllText(Logger.LogPath)[logBefore.Length..]);
+    }
+
+    [Fact]
+    public void AnUploadFolderThatCannotBeClearedDoesNotStopTheServerStarting()
+    {
+        Directory.CreateDirectory(FileEndpoints.UploadRoot);
+        string held = Path.Combine(FileEndpoints.UploadRoot, "held.sqlite");
+        string logBefore = File.Exists(Logger.LogPath) ? File.ReadAllText(Logger.LogPath) : "";
+        using (new FileStream(held, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            if (!OperatingSystem.IsWindows()) return;   // only Windows refuses to delete an open file
+
+            FileEndpoints.ResetUploadFolder();
+
+            Assert.True(Directory.Exists(FileEndpoints.UploadRoot));
+            Assert.Contains("WARN  [Server/Uploads] Could not clear", File.ReadAllText(Logger.LogPath)[logBefore.Length..]);
+        }
+        FileEndpoints.ResetUploadFolder();
+        Assert.False(File.Exists(held));
+    }
+
     /// <summary>A real server on a free loopback port, with a temp SPA and media folder.</summary>
     private sealed class TestServer : IAsyncDisposable
     {

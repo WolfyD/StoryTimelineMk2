@@ -211,9 +211,13 @@ namespace StoryTimelineMk2.Server
             return Path.Combine(UploadRoot, Guid.NewGuid().ToString("N") + extension);
         }
 
+        /// <summary>
+        /// Strips what a file name cannot hold, as the desktop's save dialogs do. Not Path.GetFileName:
+        /// these are titles, and "Book 1: Origins" lost everything before the colon.
+        /// </summary>
         private static string SafeName(string name)
         {
-            string stripped = string.Concat(Path.GetFileName(name).Split(Path.GetInvalidFileNameChars()));
+            string stripped = string.Concat(name.Split(Path.GetInvalidFileNameChars()));
             return stripped.Length > 0 ? stripped : "export";
         }
 

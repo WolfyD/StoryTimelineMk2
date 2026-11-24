@@ -83,43 +83,6 @@ namespace StoryTimelineMk2
             TbBtnColor = Swap(Swap(TbBtnColor, "#3d5166", "#71849e"), "#9585c4", "#7565ad");
             AppTextDim = Swap(Swap(AppTextDim, "#4a6080", "#8090a8"), "#8b7ab8", "#6b5c9c");
         }
-
-        public static ChromeTheme DarkDefault() => new ChromeTheme();
-
-        public static ChromeTheme LightDefault() => new ChromeTheme
-        {
-            TbBgFrom        = "#f0ecfb",
-            TbBgTo          = "#e8e2f5",
-            TbBorderColor   = "rgba(120, 100, 190, 0.22)",
-            TbText          = "#2d2060",
-            TbSub           = "#7a6aac",
-            TbBtnColor      = "#7565ad",
-            TbBtnHoverColor = "#2d2060",
-            TbBtnHoverBg    = "rgba(99, 102, 241, 0.1)",
-            TbOrb1          = "#4338ca",
-            TbOrb2          = "#818cf8",
-            AppBg           = "#f0edf9",
-            AppSurface      = "#f9f7fe",
-            AppSurfaceRaised = "#f4f1fb",
-            AppSurfaceHigh  = "#e8e4f5",
-            AppBorder       = "#c8baec",
-            AppText         = "#1e1640",
-            AppTextMuted    = "#5b4d8a",
-            AppTextDim      = "#6b5c9c",
-            AppAccent       = "#6366f1",
-            AppAccentHover  = "#4f46e5",
-            AppSaveAccent      = "#3a7a36",
-            AppSaveAccentHover = "#4a9445",
-            AppToolActiveColor  = "#166534",
-            AppToolActiveBorder = "#16a34a",
-            FilterPanelBg     = "#e8f5e8",
-            FilterPanelBorder = "#a8d5a8",
-            FilterChipColor   = "#2d6b2d",
-            FilterChipBorder  = "#7ab87a",
-            AppRadius       = "8px",
-            AppRadiusSm     = "4px",
-            AppRadiusLg     = "12px",
-        };
     }
 
     /// <summary>A theme the user made and named; its values are a whole <see cref="ChromeTheme"/>.</summary>
@@ -225,7 +188,8 @@ namespace StoryTimelineMk2
             }
         }
 
-        private static AppConfig Load()
+        /// <summary>Internal so tests can read a config file without the once-per-process <see cref="Instance"/>.</summary>
+        internal static AppConfig Load()
         {
             var cfg = new AppConfig();
             try

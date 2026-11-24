@@ -322,6 +322,131 @@ public class DatabaseImporterTests
         Assert.Equal(3, minLod!.Value);
     }
 
+    // ──────────────────── V1: the rest of a real v1 file ─────────────────────
+
+    /// <summary>More of a v1 file's shape and rows, on top of <see cref="CreateV1Backup"/>'s.</summary>
+    private static void AddToV1(string path, string sql)
+    {
+        using var db = new SqliteConnection($"Data Source={path};Pooling=False");
+        db.Open();
+        db.Execute(sql);
+    }
+
+    /// <summary>The cast tables as story-timeline's dbManager.js made them, with rows.</summary>
+    private const string V1Cast = @"
+        CREATE TABLE characters (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, nicknames TEXT, aliases TEXT, race TEXT,
+            description TEXT, notes TEXT, birth_year INTEGER, birth_subtick INTEGER, birth_date TEXT,
+            birth_alternative_year TEXT, death_year INTEGER, death_subtick INTEGER, death_date TEXT,
+            death_alternative_year TEXT, importance INTEGER DEFAULT 5, color TEXT,
+            timeline_id INTEGER NOT NULL, created_at DATETIME, updated_at DATETIME);
+        INSERT INTO characters (id, name, birth_year, timeline_id) VALUES ('ch-ada', 'Ada', 480, 1), ('ch-bo', 'Bo', 482, 1);";
+
+    private const string V1CastLinks = @"
+        CREATE TABLE item_characters (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL, character_id TEXT NOT NULL,
+            relationship_type TEXT DEFAULT 'appears', timeline_id INTEGER NOT NULL,
+            created_at DATETIME, updated_at DATETIME, UNIQUE(item_id, character_id));
+        CREATE TABLE character_relationships (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, character_1_id TEXT NOT NULL, character_2_id TEXT NOT NULL,
+            relationship_type TEXT NOT NULL, custom_relationship_type TEXT, relationship_degree TEXT,
+            relationship_modifier TEXT, relationship_strength INTEGER DEFAULT 50,
+            is_bidirectional INTEGER DEFAULT 0, notes TEXT, timeline_id INTEGER NOT NULL,
+            created_at DATETIME, updated_at DATETIME);
+        INSERT INTO item_characters (item_id, character_id, relationship_type, timeline_id) VALUES ('item-v1-01', 'ch-ada', 'witness', 1);
+        INSERT INTO character_relationships (character_1_id, character_2_id, relationship_type, relationship_strength, timeline_id)
+            VALUES ('ch-ada', 'ch-bo', 'sibling', 80, 1);";
+
+    [Fact]
+    public void Import_V1Backup_BringsTheCastAcross()
+    {
+        using var ctx = new DbTestContext();
+        string backupPath = CreateV1Backup(ctx.TempDir);
+        AddToV1(backupPath, V1Cast + V1CastLinks);
+
+        Assert.Equal(0, DatabaseImporter.Import(backupPath));
+
+        using var db = ctx.OpenConnection();
+        Assert.Equal(new[] { "Ada", "Bo" }, db.Query<string>("SELECT name FROM characters WHERE timeline_id = 1 ORDER BY name"));
+        // v1's relationship_type on an appearance is v2's role.
+        Assert.Equal("witness", db.QuerySingle<string>(
+            "SELECT role FROM item_character_appearances WHERE item_id = 'item-v1-01' AND character_id = 'ch-ada'"));
+        var rel = db.QuerySingle("SELECT relationship_type, relationship_strength FROM character_relationships WHERE character_1_id = 'ch-ada'");
+        Assert.Equal("sibling", (string)rel.relationship_type);
+        Assert.Equal(80L, (long)rel.relationship_strength);
+    }
+
+    [Fact]
+    public void Import_V1Backup_BringsLinksSettingsAndPictures()
+    {
+        using var ctx = new DbTestContext();
+        string backupPath = CreateV1Backup(ctx.TempDir);
+        AddToV1(backupPath, @"
+            CREATE TABLE item_story_refs (item_id TEXT, story_id TEXT, PRIMARY KEY (item_id, story_id));
+            INSERT INTO item_story_refs VALUES ('item-v1-01', 'story-v1-01');
+            INSERT INTO item_tags VALUES ('item-v1-01', (SELECT id FROM tags WHERE name = 'v1tag'));
+            INSERT INTO settings (id, timeline_id, font, canvas_settings) VALUES (1, 1, 'Georgia', '{""zoom"":2}');
+            INSERT INTO pictures (id, file_path, file_name, title) VALUES (7, 'C:\pics\map.png', 'map.png', 'Map');
+            INSERT INTO item_pictures (item_id, picture_id) VALUES ('item-v1-01', 7), ('item-v1-01', 8);");
+
+        Assert.Equal(0, DatabaseImporter.Import(backupPath));
+
+        using var db = ctx.OpenConnection();
+        Assert.Equal("story-v1-01", db.QuerySingle<string>("SELECT story_id FROM item_story_refs WHERE item_id = 'item-v1-01'"));
+        Assert.Equal("v1tag", db.QuerySingle<string>(
+            "SELECT t.name FROM item_tags it JOIN tags t ON t.id = it.tag_id WHERE it.item_id = 'item-v1-01'"));
+        var settings = db.QuerySingle("SELECT font, canvas_settings FROM settings WHERE timeline_id = 1");
+        Assert.Equal("Georgia", (string)settings.font);
+        Assert.Equal("{\"zoom\":2}", (string)settings.canvas_settings);
+        // v1 numbered its pictures; v2 keys them by GUID, and the link follows the new key.
+        string pictureId = db.QuerySingle<string>("SELECT id FROM pictures WHERE file_name = 'map.png'");
+        Assert.True(Guid.TryParse(pictureId, out _));
+        // The link to picture 8, which the file never had, is dropped rather than left dangling.
+        Assert.Equal(new[] { pictureId }, db.Query<string>("SELECT picture_id FROM item_pictures WHERE item_id = 'item-v1-01'"));
+    }
+
+    [Fact]
+    public void Import_V1Backup_SkipsWhatItCannotRead_CountsIt_AndLogsEachOne()
+    {
+        using var ctx = new DbTestContext();
+        string backupPath = CreateV1Backup(ctx.TempDir);
+        AddToV1(backupPath, V1Cast + @"
+            INSERT INTO items (id, title, year, timeline_id) VALUES ('item-v1-bad', 'Unreadable', 'unknown', 1);
+            CREATE TABLE item_story_refs (item_id TEXT);
+            INSERT INTO item_story_refs VALUES ('item-v1-01');");
+        // Characters with no item_characters table: a file the `chars > 0` guard does not explain.
+        string logBefore = File.Exists(Logger.LogPath) ? File.ReadAllText(Logger.LogPath) : "";
+
+        int skipped = DatabaseImporter.Import(backupPath);
+
+        Assert.Equal(3, skipped);
+        using var db = ctx.OpenConnection();
+        Assert.Equal(1, db.QuerySingle<int>("SELECT COUNT(*) FROM items WHERE id = 'item-v1-01'"));
+        Assert.Equal(0, db.QuerySingle<int>("SELECT COUNT(*) FROM items WHERE id = 'item-v1-bad'"));
+        Assert.Equal(2, db.QuerySingle<int>("SELECT COUNT(*) FROM characters WHERE timeline_id = 1"));
+        string log = File.ReadAllText(Logger.LogPath)[logBefore.Length..];
+        Assert.Contains("ERROR [ImportV1/item item-v1-bad]", log);
+        Assert.Contains("ERROR [ImportV1/characters]", log);
+        Assert.Contains("ERROR [ImportV1/item_story_refs]", log);
+        Assert.Contains("WARN  [ImportV1] 3 part(s)", log);
+    }
+
+    [Fact]
+    public void Import_V1Backup_ImportsNothing_WhenATableItNeedsIsMissing()
+    {
+        using var ctx = new DbTestContext();
+        string backupPath = CreateV1Backup(ctx.TempDir);
+        AddToV1(backupPath, "DROP TABLE settings;");
+        string logBefore = File.Exists(Logger.LogPath) ? File.ReadAllText(Logger.LogPath) : "";
+
+        var ex = Assert.Throws<SqliteException>(() => DatabaseImporter.Import(backupPath));
+
+        Assert.Contains("settings", ex.Message);
+        using var db = ctx.OpenConnection();
+        Assert.Equal(0, db.QuerySingle<int>("SELECT COUNT(*) FROM timelines WHERE title = 'V1 Timeline'"));
+        Assert.Contains("ERROR [ImportV1]", File.ReadAllText(Logger.LogPath)[logBefore.Length..]);
+    }
+
     // ──────────────────── GetImportPreview ────────────────────────────────────
 
     /// <summary>
@@ -680,6 +805,28 @@ public class DatabaseImporterTests
         Assert.Equal(scratchBefore, ScratchFiles().Length);  // scratch copy removed even on failure
         using var db = ctx.OpenConnection();
         Assert.Equal(0, db.QuerySingle<int>("SELECT COUNT(*) FROM timelines WHERE id = 600"));
+    }
+
+    [Fact]
+    public void ImportV2_ImportsNothing_WhenARowBreaksAConstraint()
+    {
+        // A backup with an item whose timeline is not in it: the live database's foreign key refuses
+        // the row, and the timeline that copied fine before it must not stay in alone.
+        using var ctx = new DbTestContext();
+        string backupPath = CreateV2Backup(ctx, timelineId: 800, itemCount: 1);
+        using (var bk = new SqliteConnection($"Data Source={backupPath};Pooling=False"))
+        {
+            bk.Open();
+            bk.Execute(@"INSERT INTO items (id, title, type_id, year, absolute_start, absolute_end, timeline_id)
+                         VALUES ('orphan', 'Orphan', 1, 1, 1.0, 1.0, 999)");
+        }
+
+        var ex = Assert.Throws<SqliteException>(() => DatabaseImporter.Import(backupPath));
+
+        Assert.Contains("FOREIGN KEY", ex.Message);
+        using var db = ctx.OpenConnection();
+        Assert.Equal(0, db.QuerySingle<int>("SELECT COUNT(*) FROM timelines WHERE id = 800"));
+        Assert.Equal(0, db.QuerySingle<int>("SELECT COUNT(*) FROM items WHERE timeline_id = 800"));
     }
 
     [Fact]
