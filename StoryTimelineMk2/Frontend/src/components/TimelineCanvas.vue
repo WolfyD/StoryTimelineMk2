@@ -553,7 +553,7 @@ watch(() => store.currentLodIndex, (newIdx, oldIdx) => {
             clearLanes();
 
             renderGrid(gridLayer, props.layoutSettings);
-            renderWithDimming(props.layoutSettings!);
+            renderWithDimming(props.layoutSettings);
 
             if (progress < 1) {
                 lodAnim = requestAnimationFrame(step);
@@ -569,7 +569,7 @@ watch(() => store.currentLodIndex, (newIdx, oldIdx) => {
         if (lodSettleTimer) clearTimeout(lodSettleTimer);
         lodSettleTimer = setTimeout(()=>{
 			lodSettleTimer = null;
-			renderWithDimming(props.layoutSettings!);
+			renderWithDimming(props.layoutSettings);
 		}, 100)
     }
 });
@@ -1327,7 +1327,10 @@ const applyDimming = (dimmableIds: Set<string>) => {
     }
 };
 
-const renderWithDimming = (ls: LayoutSettings) => {
+// Null until the timeline has loaded — and for good if it never does: the canvas is still mounted
+// under the notice that says so, and a resize used to throw here on every frame.
+const renderWithDimming = (ls: LayoutSettings | null) => {
+    if (!ls) return;
     const visible: TimelineItem[] = props.timelineItems ?? store.items ?? [];
     // Read directly from store (not props) to avoid Vue update-flush race where
     // the watcher fires before the parent re-renders and propagates the new prop value.
@@ -1539,8 +1542,9 @@ function renderReference(ls: LayoutSettings) {
     renderAgeStripes(ghostAges, ls, ranges);
 }
 
-function RenderUiLayer(ui_layer: Konva.Layer, ls: LayoutSettings) {
+function RenderUiLayer(ui_layer: Konva.Layer, ls: LayoutSettings | null) {
     ui_layer.destroyChildren();
+    if (!ls) return;
 
     const nowLine = new Konva.Line({ points: [viewport.width / 2, 0, viewport.width / 2, viewport.height], stroke: '#ff0000', strokeWidth: ls.TimelineNowLineWidth || 2});
     const nowText = new Konva.Text({ text: "Now", stroke: '#0000', fill: '#ff0000', x: viewport.width / 2 + 10, y: 0, fontFamily: "Times", fontSize: 32 });
@@ -1753,7 +1757,7 @@ function jumpToYear(targetYear: number) {
 
     if (stage) {
 		renderGrid(gridLayer, props.layoutSettings);
-		renderWithDimming(props.layoutSettings!);
+		renderWithDimming(props.layoutSettings);
 		updateCurrentYearInStore(true);
 	}
 }
@@ -1768,9 +1772,9 @@ function updateStageSize() {
     dropDeadHitCanvases();   // Stage._resizeDOM just gave every layer a full-size hit canvas back
 
     renderGrid(gridLayer, props.layoutSettings);
-    RenderUiLayer(uiLayer, props.layoutSettings!);
+    RenderUiLayer(uiLayer, props.layoutSettings);
     clearLanes();
-    renderWithDimming(props.layoutSettings!);
+    renderWithDimming(props.layoutSettings);
 }
 
 const updateCurrentYearInStore = (force = false) => {
@@ -1814,7 +1818,7 @@ function animateJumpToYear(targetYear: number, durationMs: number = 600) {
         viewport.centerTime = startYear + (yearDifference * easeProgress);
 
         renderGrid(gridLayer, props.layoutSettings);
-        renderWithDimming(props.layoutSettings!);
+        renderWithDimming(props.layoutSettings);
         // Keeps the minimap/data panels following the animated viewport (throttled; forced on the last frame)
         updateCurrentYearInStore(progress >= 1);
 
@@ -1876,13 +1880,13 @@ function applyPan(deltaX: number) {
     ));
     gridPanOffset += deltaX;
     if (!store.performantPanning || Math.abs(gridPanOffset) > DRIFT_THRESHOLD) {
-        renderGrid(gridLayer, props.layoutSettings!);
-        renderWithDimming(props.layoutSettings!);
+        renderGrid(gridLayer, props.layoutSettings);
+        renderWithDimming(props.layoutSettings);
     } else {
         gridLayer.x(gridPanOffset);
         boundaryOverlayLayer.x(gridPanOffset);
         gridLayer.batchDraw();
-        renderWithDimming(props.layoutSettings!);
+        renderWithDimming(props.layoutSettings);
     }
     hideTooltip();
     updateCurrentYearInStore();
@@ -1937,7 +1941,7 @@ onMounted(() => {
     if (store.lowResourceMode) Konva.pixelRatio = 1;
     syncLayers();   // mounts the wanted layers bottom-to-top and sizes them to the stage
 
-    renderWithDimming(props.layoutSettings!);
+    renderWithDimming(props.layoutSettings);
     updateCurrentYearInStore(true);
 
     const positionMenu = (clientX: number, clientY: number, menuW = 230, menuH = 320) => {
@@ -2158,7 +2162,7 @@ onMounted(() => {
 		else if (e.deltaX) stepTick(e.deltaX > 0);
     });
 
-    RenderUiLayer(uiLayer, props.layoutSettings!);
+    RenderUiLayer(uiLayer, props.layoutSettings);
     renderGrid(gridLayer, props.layoutSettings);
 
     // Clamp initial viewport to boundaries. The canvas mounts AFTER items are

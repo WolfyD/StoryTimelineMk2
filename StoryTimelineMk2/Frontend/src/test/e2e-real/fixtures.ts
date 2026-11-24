@@ -65,7 +65,7 @@ export { expect }
 
 // ─────────────────────────── helpers ────────────────────────────────────────
 
-type PageRole = 'main' | 'timeline' | 'editItem' | 'calendar' | 'characters' | 'relations'
+type PageRole = 'main' | 'timeline' | 'editItem' | 'calendar' | 'characters' | 'relations' | 'map' | 'mapCast' | 'archive'
 
 function matchesRole(p: Page, role: PageRole): boolean {
   const u = p.url()
@@ -80,6 +80,9 @@ function matchesRole(p: Page, role: PageRole): boolean {
     case 'calendar': return u.includes('calendar.html')
     case 'characters': return u.includes('characters.html')
     case 'relations': return u.includes('relations.html')
+    case 'map': return u.includes('/map.html')
+    case 'mapCast': return u.includes('mapCast.html')
+    case 'archive': return u.includes('archive.html')
   }
 }
 
@@ -199,6 +202,26 @@ export async function openRelationsPage(tl: Page, ctx: BrowserContext): Promise<
   return page
 }
 
+/** The Map window — ready once its side list has stopped saying Loading. */
+export async function openMapPage(tl: Page, ctx: BrowserContext): Promise<Page> {
+  await pickFromMore(tl, 'map')
+  const page = await waitForNewPage(ctx, 'map', 15_000)
+  await page.bringToFront()
+  await expect(page.locator('.places-block .side-head')).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.places-block .side-note', { hasText: 'Loading' })).toHaveCount(0, { timeout: 15_000 })
+  return page
+}
+
+/** The Archive window — ready once the items tab has stopped saying Loading. */
+export async function openArchivePage(tl: Page, ctx: BrowserContext): Promise<Page> {
+  await pickFromMore(tl, 'archive')
+  const page = await waitForNewPage(ctx, 'archive', 15_000)
+  await page.bringToFront()
+  await expect(page.locator('.ar-tabs')).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.ar-empty', { hasText: 'Loading' })).toHaveCount(0, { timeout: 15_000 })
+  return page
+}
+
 /**
  * Open the item editor from the timeline window — a new item of `typeId`, or `itemId` reopened.
  *
@@ -282,7 +305,22 @@ export async function deleteCharacter(ch: Page, name: string): Promise<void> {
  * Tests that create timelines must call this, otherwise the leftover row sorts
  * ahead of the seed timeline and every later spec opens an empty timeline.
  */
-export async function deleteTimelineRow(mainPage: Page, title: string): Promise<void> {
+/**
+ * Delete a timeline the test has just made. A new timeline opens as soon as it is made, so its
+ * window is waited for and closed first: deleting under a window still loading left it asking
+ * for a timeline that was gone ("Sequence contains no elements" in the log).
+ */
+export async function deleteTimelineRow(mainPage: Page, title: string, ctx: BrowserContext): Promise<void> {
+  // Another test's timeline window may still be up: the one to close is the one showing this title.
+  let opened: Page | undefined
+  await expect.poll(async () => {
+    for (const p of ctx.pages().filter(p => matchesRole(p, 'timeline'))) {
+      if ((await p.locator('#timeline-header h1').textContent().catch(() => null))?.trim() === title) opened = p
+    }
+    return !!opened
+  }, { message: `the new timeline "${title}" did not open`, timeout: 15_000 }).toBe(true)
+  await closeWindow(opened!)
+  await mainPage.bringToFront()
   await closeModals(mainPage)
   const row = mainPage.locator('.project-timeline-row-container', { hasText: title })
   await expect(row).toBeVisible({ timeout: 8000 })

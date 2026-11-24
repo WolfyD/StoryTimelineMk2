@@ -1,0 +1,99 @@
+import { test, expect, openTimelinePage, openArchivePage, closeWindow } from './fixtures'
+import type { Page } from '@playwright/test'
+
+/**
+ * The Archive against the real backend. Nothing here deletes anything: the trash lives in the
+ * window until it closes through its own title bar, and these tests restore what they trash and
+ * close over the bridge.
+ */
+
+/** The items tab is the only one drawn with v-if; the rest stay in the page, hidden, with their own search boxes. */
+const TABS = ['Stories', 'Characters', 'Places', 'Media', 'Tags', 'Notes', 'Misc']
+
+test.describe('Archive window — real backend', () => {
+  let tl: Page
+  let ar: Page
+
+  test.beforeEach(async ({ mainPage, appContext, pageErrors }) => {
+    tl = await openTimelinePage(mainPage, appContext, pageErrors)
+    ar = await openArchivePage(tl, appContext)
+  })
+
+  test.afterEach(async () => {
+    await closeWindow(ar)
+  })
+
+  test('lists every item of the timeline, and the All chip counts them', async ({ pageErrors }) => {
+    const rows = ar.locator('.ar-root > .ar-rows > .ar-row')
+    await expect(rows.first()).toBeVisible({ timeout: 8000 })
+    const all = Number(await ar.locator('.ar-root > .ar-tools .ar-chip', { hasText: 'All' }).locator('.ar-chip-count').innerText())
+    await expect(rows).toHaveCount(all)
+    // As many as the timeline window has loaded, less its two boundary markers, which are not items.
+    const loaded = await tl.evaluate(() => {
+      type Root = { __vue_app__: { config: { globalProperties: { $pinia: { _s: Map<string, { items: { TypeId: number }[] }> } } } } }
+      return (document.getElementById('app') as unknown as Root).__vue_app__.config.globalProperties.$pinia._s.get('timeline')!.items.length
+    })
+    expect(all).toBeGreaterThan(0)
+    expect(all).toBeLessThanOrEqual(loaded)
+    await expect(ar.locator('.ar-error')).toHaveCount(0)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('every tab opens without an error', async ({ pageErrors }) => {
+    for (const name of TABS) {
+      const tab = ar.locator('.ar-tab', { hasText: name })
+      await tab.click()
+      await expect(tab).toHaveClass(/ar-tab--active/)
+      await expect(ar.locator('.ar-error')).toHaveCount(0)
+    }
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('the search narrows the list to a title, and says when nothing matches', async ({ pageErrors }) => {
+    const first = (await ar.locator('.ar-root > .ar-rows > .ar-row .ar-row-title').first().innerText()).trim()
+    const search = ar.locator('.ar-root > .ar-tools .ar-search input')
+    await search.fill(first)
+    await expect(ar.locator('.ar-root > .ar-rows > .ar-row .ar-row-title', { hasText: first }).first()).toBeVisible()
+    await search.fill('zzz nothing is called this')
+    await expect(ar.locator('.ar-root > .ar-empty')).toContainText('Nothing matches')
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('trashing an item takes it off the list, asks before closing, and restoring brings it back', async ({ pageErrors }) => {
+    const rows = ar.locator('.ar-root > .ar-rows > .ar-row')
+    const before = await rows.count()
+    const title = (await rows.first().locator('.ar-row-title').innerText()).trim()
+    await rows.first().locator('[aria-label="Move to the trash"]').click()
+    await expect(rows).toHaveCount(before - 1)
+    const trashTab = ar.locator('.ar-tab', { hasText: 'Trash' })
+    await expect(trashTab).toContainText('1')
+
+    // The title bar's close asks, naming what would go; keeping it open loses nothing.
+    await ar.locator('.tb-btn--close').click()
+    const ask = ar.locator('.bm-panel', { hasText: 'Delete 1 item?' })
+    await expect(ask).toBeVisible()
+    await expect(ask).toContainText(title)
+    await ask.locator('[data-cancel]').click()
+    await expect(ask).toHaveCount(0)
+
+    await trashTab.click()
+    await ar.locator('.ar-row', { hasText: title }).getByRole('button', { name: 'Restore' }).click()
+    // The last one out of the trash takes the tab with it, back to the items.
+    await expect(trashTab).toHaveCount(0)
+    await expect(ar.locator('.ar-root > .ar-rows > .ar-row')).toHaveCount(before)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('ticking rows brings up the bulk bar; clearing the ticks puts it away', async ({ pageErrors }) => {
+    await ar.locator('.ar-root > .ar-tools input[role="switch"]').check()
+    const picks = ar.locator('.ar-root > .ar-rows input.ar-pick')
+    if ((await picks.count()) < 2) test.skip(true, 'fewer than two items that can be ticked')
+    await picks.nth(0).click()
+    await picks.nth(1).click()
+    const bar = ar.locator('.ab-bar')
+    await expect(bar.locator('.ab-count')).toHaveText('2 selected')
+    await bar.locator('[aria-label="Clear the selection"]').click()
+    await expect(bar).toHaveCount(0)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+})

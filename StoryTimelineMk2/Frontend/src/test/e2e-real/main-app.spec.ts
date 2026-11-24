@@ -9,7 +9,7 @@ test.describe('Main app — project list', () => {
     await expect(mainPage.locator('.project-timeline-row').first()).toBeVisible({ timeout: 8000 })
   })
 
-  test('create a new timeline via the UI', async ({ mainPage }) => {
+  test('create a new timeline via the UI: it opens, and is deleted again', async ({ mainPage, appContext }) => {
     await mainPage.evaluate(() => localStorage.setItem('lastAuthor', 'E2E Test Author'))
 
     await mainPage.locator('#new-project-open-button').click()
@@ -20,7 +20,7 @@ test.describe('Main app — project list', () => {
     await mainPage.locator('#start-project-button').click()
 
     await expect(mainPage.locator('.project-timeline-row', { hasText: name })).toBeVisible({ timeout: 8000 })
-    await deleteTimelineRow(mainPage, name)
+    await deleteTimelineRow(mainPage, name, appContext)
   })
 })
 

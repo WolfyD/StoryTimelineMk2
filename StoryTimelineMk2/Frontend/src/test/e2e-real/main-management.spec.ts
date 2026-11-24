@@ -108,7 +108,7 @@ test.describe('Main app — project management', () => {
     await mainPage.waitForSelector('#new-project-container:not(.open)', { timeout: 2000 })
   })
 
-  test('creating a new timeline adds it to the project list', async ({ mainPage }) => {
+  test('creating a new timeline adds it to the project list', async ({ mainPage, appContext }) => {
     await mainPage.evaluate(() => localStorage.setItem('lastAuthor', 'E2E Test'))
     await mainPage.locator('#new-project-open-button').click()
     // Wait for the container to be fully open before interacting (pointer-events become auto immediately
@@ -121,7 +121,7 @@ test.describe('Main app — project management', () => {
     await mainPage.locator('#start-project-button').click()
 
     await expect(mainPage.locator('.project-timeline-row', { hasText: name })).toBeVisible({ timeout: 8000 })
-    await deleteTimelineRow(mainPage, name)
+    await deleteTimelineRow(mainPage, name, appContext)
   })
 
   // ── Row action menu ───────────────────────────────────────────────────────

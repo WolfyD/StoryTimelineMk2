@@ -118,3 +118,27 @@ test.describe('Timeline canvas page — missing id', () => {
     await expect(page.locator('#status-container')).toContainText('Loading timeline', { timeout: 5000 })
   })
 })
+
+test.describe('Timeline canvas page — the timeline will not load', () => {
+  test('says so once, and the empty canvas does not throw on every resize after it', async ({ page }) => {
+    await injectBridgeMock(page, { GetTimelineData: { status: 'error', message: 'db locked' } })
+    // Every report the page sends the host, whichever net caught it.
+    await page.addInitScript(() => {
+      const wv = window.chrome!.webview!
+      const post = wv.postMessage.bind(wv)
+      ;(window as unknown as { __reports: string[] }).__reports = []
+      wv.postMessage = (m: { action?: string; payload?: { context?: string; message?: string } }) => {
+        if (m?.action === 'LogFrontendError') (window as unknown as { __reports: string[] }).__reports.push(`${m.payload?.context}: ${m.payload?.message}`)
+        return post(m)
+      }
+    })
+    await page.goto('/timeline.html?id=1')
+
+    await expect(page.locator('.bm-panel', { hasText: 'This timeline could not be loaded' })).toBeVisible({ timeout: 5000 })
+    await page.setViewportSize({ width: 900, height: 600 })
+    await page.setViewportSize({ width: 1100, height: 700 })
+    await page.waitForTimeout(300)
+    const reports = await page.evaluate(() => (window as unknown as { __reports: string[] }).__reports)
+    expect(reports, reports.join('\n')).toEqual(['timelineStore: Bridge Error loading timeline: db locked'])
+  })
+})
