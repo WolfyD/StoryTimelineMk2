@@ -2,7 +2,7 @@
 // never has to know about the bridge — it only resolves whatever table it is handed.
 //
 // Stored app-wide (timeline 0) as one JSON blob: `{ "timeline:addItem": "Ctrl+I", … }`.
-import { BackendAPI } from '@/bridge/api'
+import { BackendAPI, logError } from '@/bridge/api'
 import { setShortcutOverrides, shortcutOverrides, remapKey, type Shortcut } from './shortcuts'
 
 const KEY = 'shortcut_overrides'
@@ -16,7 +16,7 @@ export async function loadShortcutOverrides(): Promise<void> {
         if (parsed && typeof parsed === 'object') setShortcutOverrides(parsed as Record<string, string>)
     } catch (e) {
         // Not fatal: the defaults still work, and the next save replaces the unreadable value.
-        console.error('[shortcuts] saved remaps could not be read', e)
+        void logError('shortcuts: saved remaps could not be read', e)
     }
 }
 

@@ -7,6 +7,7 @@ vi.mock('@/bridge/api', () => ({
     LoadTimelineData: vi.fn(), GetTimelineCharacters: vi.fn(), GetTimelineRelations: vi.fn(), GetMaps: vi.fn(),
     SaveCharacterFull: vi.fn(), SaveCharacterRelation: vi.fn(), SaveItem: vi.fn(), DeleteCharacter: vi.fn(), DeleteItem: vi.fn(),
     SetTimelineItemsLodMask: vi.fn(), TriggerTestAchievement: vi.fn(), ListAchievementKeys: vi.fn(),
+    TriggerRandomAchievement: vi.fn(), TriggerRandomMilestone: vi.fn(), SaveCalendar: vi.fn(),
   },
 }))
 
@@ -115,5 +116,162 @@ describe('devHelpers: setAllLodMask', () => {
     await stl.setAllLodMask!('years')
     expect(api.SetTimelineItemsLodMask).not.toHaveBeenCalled()
     expect(logged('error')).toContain('unknown LOD level "eons"')
+  })
+})
+
+describe('devHelpers: where a run reads from', () => {
+  it('off the timeline page the timeline comes from the query', async () => {
+    useTimelineStore().currentProject = null as never
+    history.replaceState(null, '', '/characters.html?timelineId=12')
+    api.GetTimelineCharacters!.mockResolvedValue([])
+    await stl.clearCharacters!()
+    expect(api.GetTimelineCharacters).toHaveBeenCalledWith(12)
+    history.replaceState(null, '', '/')
+  })
+
+  it('a cast spreads across the years the timeline already covers, or says it uses its own era', async () => {
+    api.LoadTimelineData!.mockResolvedValue({ Items: [{ Year: 900, EndYear: null }, { Year: 1000, EndYear: 1400 }] })
+    await stl.createCharacters!(4)
+    expect(logged('log')).toContain('spreading across years 900 to 1400')
+    expect(logged('log')).toMatch(/✓ cast: 4 characters/)
+    api.LoadTimelineData!.mockResolvedValue(null)
+    await stl.createPlausibleGroup!(10)
+    expect(logged('warn')).toContain('own era')
+    expect(logged('log')).toMatch(/✓ group: \d+ characters/)
+  })
+})
+
+describe('devHelpers: events and ties', () => {
+  const person = (Id: string, BirthYear: number | null, DeathYear: number | null = null) => ({ Id, Name: Id, BirthYear, DeathYear })
+  const rel = (x: string, y: string) => ({ Character1Id: x, Character2Id: y })
+
+  it('createEvents needs a cast and a place first, and says which is missing', async () => {
+    api.GetTimelineCharacters!.mockResolvedValue(null)
+    await stl.createEvents!(5)
+    expect(logged('error')).toContain('no characters')
+    api.GetTimelineCharacters!.mockResolvedValue([person('a', 1000, 1060)])
+    api.GetMaps!.mockResolvedValue([{ Locations: null }])
+    await stl.createEvents!(5)
+    expect(logged('error')).toContain('no places')
+    expect(api.SaveItem).not.toHaveBeenCalled()
+  })
+
+  it('createEvents writes each event with who was there, and a refused one stops it', async () => {
+    api.GetTimelineCharacters!.mockResolvedValue([person('a', 1000, 1060), person('b', 1010, 1070)])
+    api.GetMaps!.mockResolvedValue([{ Locations: [{ Id: 'p1' }] }, { Locations: [{ Id: 'p2' }] }])
+    await stl.createEvents!(5)
+    expect(api.SaveItem).toHaveBeenCalledTimes(5)
+    for (const [item, , cast] of api.SaveItem!.mock.calls) {
+      expect(['p1', 'p2']).toContain(item.LocationId)
+      expect(cast.length).toBeGreaterThan(0)
+    }
+    expect(logged('log')).toMatch(/✓ events: 5 across [12] of 2 places/)
+
+    api.SaveItem!.mockReset().mockResolvedValueOnce({ status: 'error', message: 'full' })
+    await expect(stl.createEvents!(5)).rejects.toThrow('SaveItem: full')
+    expect(api.SaveItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('connectCharacters ties two people not yet tied, and says when there are none', async () => {
+    api.GetTimelineRelations!.mockResolvedValue({ Characters: [person('a', 1), person('b', 1), person('c', 1)], Relations: [rel('a', 'b')] })
+    await stl.connectCharacters!()
+    const [tie] = api.SaveCharacterRelation!.mock.calls[0]!
+    expect([tie.Character1Id, tie.Character2Id].sort()).not.toEqual(['a', 'b'])
+    expect(tie.TimelineId).toBe(7)
+    expect(logged('log')).toMatch(/✓ \w is now the .+ of \w/)
+
+    api.SaveCharacterRelation!.mockClear()
+    api.GetTimelineRelations!.mockResolvedValue({ Characters: [person('a', 1), person('b', 1)], Relations: [rel('b', 'a')] })
+    await stl.connectCharacters!()
+    api.GetTimelineRelations!.mockResolvedValue({ Characters: [person('a', 1)], Relations: [] })
+    await stl.connectCharacters!()
+    expect(api.SaveCharacterRelation).not.toHaveBeenCalled()
+    expect(logged('error')).toContain('found no unrelated pair')
+    expect(logged('error')).toContain('fewer than two characters')
+  })
+
+  it('connectClusters joins the two biggest groups, and does nothing to one group', async () => {
+    const cast = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => person(id, 1))
+    // a–b–c, d–e, and f alone: the tie goes from the three to the two.
+    api.GetTimelineRelations!.mockResolvedValue({ Characters: cast, Relations: [rel('a', 'b'), rel('b', 'c'), rel('d', 'e')] })
+    await stl.connectClusters!()
+    const [tie] = api.SaveCharacterRelation!.mock.calls[0]!
+    expect(['a', 'b', 'c']).toContain(tie.Character1Id)
+    expect(['d', 'e']).toContain(tie.Character2Id)
+    expect(logged('log')).toContain('joined a group of 3 to one of 2')
+
+    api.SaveCharacterRelation!.mockClear()
+    api.GetTimelineRelations!.mockResolvedValue({ Characters: cast.slice(0, 2), Relations: [rel('a', 'b')] })
+    await stl.connectClusters!()
+    expect(api.SaveCharacterRelation).not.toHaveBeenCalled()
+    expect(logged('error')).toContain('already one connected group')
+  })
+})
+
+describe('devHelpers: the small ones', () => {
+  it('help prints the table, and installing says so', () => {
+    stl.help!()
+    expect(console.table).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ call: '__stl.clearTestCast()' })]))
+    expect(logged('log')).toContain('__stl loaded')
+  })
+
+  it('randomCalendar saves a whole calendar and returns its id; a refusal is said and returns nothing', async () => {
+    api.SaveCalendar!.mockResolvedValue({ status: 'ok' })
+    const id = await stl.randomCalendar!()
+    const cal = api.SaveCalendar!.mock.calls[0]![0]
+    expect(cal.Id).toBe(id)
+    expect(cal.LodProfile.Id).toBe(cal.LodProfileId)
+    const yd = JSON.parse(cal.YearDefinition)
+    const months = Object.values(yd.month_definition) as { length: number; season: number }[]
+    expect(months).toHaveLength(yd.months)
+    expect(months.reduce((a, m) => a + m.length, 0)).toBe(yd.length)
+    expect(Math.max(...months.map(m => m.season))).toBeLessThan(yd.seasons)
+    expect(yd.week_definition.days).toHaveLength(yd.week_definition.length)
+    expect(JSON.parse(cal.LodProfile.Profile).map((l: { formatKey: string }) => l.formatKey)).toEqual(
+      ['MILLENNIA', 'CENTURIES', 'DECADES', 'YEARS', 'SEASONS', 'MONTHS', 'WEEKS', 'DAYS'])
+    expect(logged('log')).toContain(`Created "${cal.Name}"`)
+
+    api.SaveCalendar!.mockResolvedValue({ status: 'error', message: 'taken' })
+    expect(await stl.randomCalendar!()).toBeUndefined()
+    expect(console.error).toHaveBeenCalledWith('[__stl] randomCalendar failed:', 'taken')
+  })
+
+  it('achievement warns when nothing answers; the random ones pass straight through', async () => {
+    api.TriggerTestAchievement!.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(null)
+    await stl.achievement!('first_item')
+    expect(logged('warn')).toBe('')
+    await stl.achievement!('nope')
+    expect(logged('warn')).toContain('key may not exist')
+    await stl.randomAchievement!()
+    await stl.randomMilestone!()
+    expect(api.TriggerRandomAchievement).toHaveBeenCalledOnce()
+    expect(api.TriggerRandomMilestone).toHaveBeenCalledOnce()
+  })
+
+  it('listKeys prints the keys, or warns when nothing answers', async () => {
+    api.ListAchievementKeys!.mockResolvedValueOnce([{ key: 'a' }]).mockResolvedValueOnce(null)
+    await stl.listKeys!()
+    expect(console.table).toHaveBeenCalledWith([{ key: 'a' }])
+    await stl.listKeys!()
+    expect(logged('warn')).toContain('No response')
+  })
+
+  it('lodLevels lists the open timeline levels, and says when none is open', () => {
+    stl.lodLevels!()
+    expect(logged('error')).toContain('no timeline is open')
+    useTimelineStore().lodProfile = [{ index: 3, formatKey: 'YEARS' }] as never
+    stl.lodLevels!()
+    expect(console.table).toHaveBeenCalledWith([{ level: 'years', index: 3 }])
+  })
+
+  it('setAllLodMask that the backend refuses does not reload or tick', async () => {
+    const store = useTimelineStore()
+    store.lodProfile = [{ index: 3, formatKey: 'YEARS' }] as never
+    const reload = vi.spyOn(store, 'loadTimelineData').mockResolvedValue(undefined as never)
+    api.SetTimelineItemsLodMask!.mockResolvedValue({ status: 'error' })
+    await stl.setAllLodMask!('all')
+    expect(reload).not.toHaveBeenCalled()
+    expect(logged('error')).toContain('setAllLodMask failed')
+    expect(logged('log')).not.toContain('✓')
   })
 })
