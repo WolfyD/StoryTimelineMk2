@@ -235,6 +235,31 @@ describe('TimelineSettingsModal', () => {
     mine.unmount()
   })
 
+  // Arrowing down the preset list fires one fetch per preset passed; the one that answers last used
+  // to win, so the dialog could show (and save) a preset other than the one picked.
+  it('switching presets quickly takes the one picked last, however the fetches finish', async () => {
+    ;(BackendAPI.GetLayoutSettingsList as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { Id: 'ls_a', Name: 'A', IsBuiltin: false }, { Id: 'ls_b', Name: 'B', IsBuiltin: false }, { Id: 'ls_c', Name: 'C', IsBuiltin: false },
+    ])
+    let slow!: (v: unknown) => void
+    ;(BackendAPI.GetLayoutSettingsById as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(new Promise(r => { slow = r }))
+      .mockResolvedValueOnce(makeLayoutSettings({ Id: 'ls_c', MeasureLineColor: '#cccccc' }))
+    ;(BackendAPI.SaveLayoutSettings as ReturnType<typeof vi.fn>).mockResolvedValue({ status: 'ok' })
+    const wrapper = mountModal({ layoutSettings: makeLayoutSettings({ Id: 'ls_a' }) })
+    await flushPromises()
+    const select = wrapper.findAll('select').find(s => s.findAll('option').some(o => o.text() === 'B'))!
+    await select.setValue('ls_b')
+    await select.setValue('ls_c')
+    await flushPromises()
+    slow(makeLayoutSettings({ Id: 'ls_b', MeasureLineColor: '#bbbbbb' }))
+    await flushPromises()
+    await wrapper.find('.btn-save').trigger('click')
+    await flushPromises()
+    expect((BackendAPI.SaveLayoutSettings as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({ Id: 'ls_c', MeasureLineColor: '#cccccc' })
+    wrapper.unmount()
+  })
+
   // NOTE: hidden-range management lives in its own dialog (toolbar ⋯ → Hide years); its tests are
   // in HiddenRangesModal.test.ts.
 

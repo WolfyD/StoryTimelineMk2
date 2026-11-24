@@ -63,15 +63,20 @@ watch(() => props.character.Id, () => {
     modalOpen.value = false
     familyOpen.value = false
     relations.value = []
+    error.value = ''
     load()
 }, { immediate: true })
 
 async function load() {
+    const id = props.character.Id
     try {
-        const res = await BackendAPI.GetCharacterRelations(props.character.Id)
+        const res = await BackendAPI.GetCharacterRelations(id)
+        // Clicking quickly through people: a slow answer for someone already left behind is dropped.
+        if (id !== props.character.Id) return
         relations.value = res?.Relations ?? []
         types.value = res?.Types ?? []
     } catch (ex) {
+        if (id !== props.character.Id) return
         error.value = `Could not load the relations: ${ex instanceof Error ? ex.message : String(ex)}`
         void logError('CharacterRelationsPanel: GetCharacterRelations failed', ex)
     }

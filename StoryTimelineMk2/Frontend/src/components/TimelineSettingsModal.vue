@@ -335,7 +335,8 @@ onMounted(async () => {
 
 watch(() => local.selectedLayoutId, async (newId) => {
     const ls = await BackendAPI.GetLayoutSettingsById(newId)
-    if (ls) adoptLayout(ls)
+    // Arrowing down the list: a preset passed on the way must not land over the one picked.
+    if (ls && newId === local.selectedLayoutId) adoptLayout(ls)
 })
 
 async function createPreset() {
