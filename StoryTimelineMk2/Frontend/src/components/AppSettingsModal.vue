@@ -6,7 +6,7 @@ import type { BackupInfo } from '@/types/models'
 import BaseModal from './BaseModal.vue'
 import AppThemeModal from './AppThemeModal.vue'
 import ConfirmModal from './ConfirmModal.vue'
-import { useTimelineStore } from '@/stores/timelineStore'
+import { useTimelineStore, ON_SCREEN_CONTROLS_KEY, LOW_RESOURCE_KEY, SHOW_FPS_KEY } from '@/stores/timelineStore'
 import { FILE_MANAGER } from '@/utils/platform'
 
 const emit = defineEmits<{ close: []; refresh: [] }>()
@@ -98,9 +98,9 @@ onMounted(() => {
             showAchievementPopups.value = cfg.showAchievementPopups ?? true
             achievementSound.value = cfg.achievementSound ?? true
         }
-        onScreenControls.value = (await BackendAPI.GetMiscSetting('on_screen_controls', 0))?.value === '1'
-        lowResourceMode.value = (await BackendAPI.GetMiscSetting('low_resource_mode', 0))?.value === '1'
-        showFps.value = (await BackendAPI.GetMiscSetting('show_fps', 0))?.value === '1'
+        onScreenControls.value = (await BackendAPI.GetMiscSetting(ON_SCREEN_CONTROLS_KEY, 0))?.value === '1'
+        lowResourceMode.value = (await BackendAPI.GetMiscSetting(LOW_RESOURCE_KEY, 0))?.value === '1'
+        showFps.value = (await BackendAPI.GetMiscSetting(SHOW_FPS_KEY, 0))?.value === '1'
         await loadBackupSettings()
     })
 })

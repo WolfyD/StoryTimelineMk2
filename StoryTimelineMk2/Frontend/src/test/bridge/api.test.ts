@@ -248,3 +248,18 @@ describe('BackendAPI', () => {
     })
   })
 })
+
+describe('the BackendAPI facade', () => {
+  it('no wrapper is in two of the action groups, so spreading them together drops none', async () => {
+    const groups = await Promise.all([
+      import('@/bridge/actions/timelines').then(m => m.timelines),
+      import('@/bridge/actions/items').then(m => m.items),
+      import('@/bridge/actions/world').then(m => m.world),
+      import('@/bridge/actions/app').then(m => m.app),
+    ])
+    const names = groups.flatMap(g => Object.keys(g))
+    expect(names.length).toBe(new Set(names).size)
+    const { BackendAPI } = await import('@/bridge/api')
+    expect(Object.keys(BackendAPI).length).toBe(names.length + 3) // + send, request, onHostMessage
+  })
+})

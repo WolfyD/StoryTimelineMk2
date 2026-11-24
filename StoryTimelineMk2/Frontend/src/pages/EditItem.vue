@@ -10,7 +10,7 @@ import { findPlaces, type PlaceHit } from '@/utils/placeMatcher'
 import { filterMapTree, flattenMapTree, trailToPlace } from '@/utils/mapTree'
 import { PhMagicWand, PhMapPin, PhMapTrifold } from '@phosphor-icons/vue'
 import { BackendAPI, IS_BROWSER_HOST, logError } from '@/bridge/api'
-import { useShortcuts, MOD } from '@/utils/shortcuts'
+import { useShortcuts, keyHint } from '@/utils/shortcuts'
 import HelpModal from '@/components/HelpModal.vue'
 import ShortcutsModal from '@/components/ShortcutsModal.vue'
 import NotificationContainer from '@/components/NotificationContainer.vue'
@@ -38,6 +38,7 @@ import type {
   LodLevel,
   MapItem,
 } from '@/types/models'
+import { SIDELESS_TYPE_IDS } from '@/types/models'
 
 useAppTheme()
 
@@ -185,8 +186,7 @@ let bookDebounce: ReturnType<typeof setTimeout>
 // Computed
 // ---------------------------------------------------------------------------
 const isRangeType = computed(() => item.value.TypeId === 2 || item.value.TypeId === 3)
-// Types drawn without a side of the axis (mirrors ItemRepo.SaveItemFull)
-const hasSide     = computed(() => ![3, 6, 8, 9].includes(item.value.TypeId))
+const hasSide     = computed(() => !SIDELESS_TYPE_IDS.includes(item.value.TypeId))
 // Types drawn as a box on a stem — the only ones "Centered" changes (events, notes)
 const hasStemBox  = computed(() => item.value.TypeId === 1 || item.value.TypeId === 5)
 // BL-72: only a span can run off the edge. Period and Age are the two drawn as a bar.
@@ -548,6 +548,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopStoryListen()
+  // A search still waiting would otherwise fire after the window has gone.
+  clearTimeout(tagDebounce)
+  clearTimeout(bookDebounce)
   window.chrome?.webview?.removeEventListener('message', handlePushMessage)
   document.removeEventListener('mousedown', closePaletteOutside)
 })
@@ -1041,11 +1044,11 @@ async function removeImage(pictureId: string) {
         <div class="header-actions">
           <button class="btn btn-primary" :disabled="isSaving || loadFailed" @click="save()">
             {{ isSaving ? 'Saving…' : 'Save' }}
-            <small class="btn-hint">{{ MOD }}+S</small>
+            <small class="btn-hint">{{ keyHint('edit', 'save') }}</small>
           </button>
           <button class="btn btn-secondary" @click="cancel">
             Cancel
-            <small class="btn-hint">Esc</small>
+            <small class="btn-hint">{{ keyHint('edit', 'cancel') }}</small>
           </button>
         </div>
         <span class="item-id-label">{{ isNew ? '' : item.Id.slice(0, 8) }}</span>

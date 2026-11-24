@@ -887,6 +887,19 @@ describe('EditItem — every section, every failure', () => {
     w.unmount()
   })
 
+  it('closing the editor with a tag or book search still waiting runs neither', async () => {
+    // A pending search outlived the window and fired into whatever ran next.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const w = await open()
+    await w.find('.tag-inline-input').setValue('po')
+    await w.find('input[placeholder="Book title…"]').setValue('Du')
+    w.unmount()
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    expect(api.SearchTags).not.toHaveBeenCalled()
+    expect(api.SearchBooks).not.toHaveBeenCalled()
+  })
+
   it('a search answering after its tag was added does not pop the list back up', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const late = deferred<any[]>()

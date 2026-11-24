@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { BackendAPI, logError } from '@/bridge/api'
+import { BackendAPI } from '@/bridge/api'
+import { failureReporter } from '@/utils/failureReporter'
 import { useAppTheme } from '@/utils/useAppTheme'
 import { parseCalendarDef, parseCalendarConfig } from '@/utils/calendarDef'
 import { DEFAULT_CALENDAR_CONFIG, type CalendarFormatConfig } from '@/utils/timelineLayout'
@@ -86,11 +87,7 @@ const filtered = computed(() => {
 /** Item type names, by TypeId — the same order the store keeps them in. */
 const TYPE_NAMES = ['Event', 'Period', 'Age', 'Picture', 'Note', 'Bookmark', 'Character', 'Start', 'End']
 
-/** Everything a caught exception knows, in the log, and its point in the window. */
-function failed(what: string, ex: unknown) {
-    error.value = `${what}: ${ex instanceof Error ? ex.message : String(ex)}`
-    void logError(`CharactersApp: ${what}`, ex)
-}
+const failed = failureReporter(error, 'CharactersApp')
 
 // ── Loading ───────────────────────────────────────────────────────────────────
 async function loadCharacters(selectId?: string) {

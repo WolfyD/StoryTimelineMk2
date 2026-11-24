@@ -1,9 +1,9 @@
 ﻿<script setup lang="ts">
 /**
- * BL-73 / BL-76 / BL-77: the relations window. Nine views over the same web — a loose force
- * graph, the same graph with its knots pulled apart, rings around one character, rows by
- * distance, an adjacency grid, a genogram, an arc along the birth years, factions in boxes and a
- * chord circle — sharing one Konva stage, one selection and one set of node drawings.
+ * BL-73 / BL-76 / BL-77: the relations window. Seven views over the same web — a force graph with
+ * its knots pulled apart, an adjacency grid, a genogram, an arc along the birth years, factions in
+ * boxes, a chord circle and the chain between two people — sharing one Konva stage, one selection
+ * and one set of node drawings.
  */
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import Konva from 'konva'
@@ -801,9 +801,8 @@ function buildGraph() {
     const width = stage.width()
     const height = stage.height()
     const ids = characters.value.map(c => c.Id)
-    simNodes = mode.value === 'clusters'
-        ? L.clusterSeed(ids, clusters.value, width, height)
-        : G.seedPositions(ids, width, height)
+    // Only the clusters view is a force layout, so only it gets here.
+    simNodes = L.clusterSeed(ids, clusters.value, width, height)
     for (const n of simNodes) {
         const saved = pinned[n.id]
         if (!saved) continue

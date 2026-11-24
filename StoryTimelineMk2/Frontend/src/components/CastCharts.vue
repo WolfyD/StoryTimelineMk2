@@ -20,6 +20,7 @@ import { COLUMNS, SLICES, sankeyLayout, weaveBands, weaveLayout, weaveNames, typ
 import { formatDistance } from '@/utils/mapScale'
 import { categoryColor } from '@/utils/relationsGraph'
 import { layoutStory } from '@/utils/storyline'
+import { plural } from '@/utils/plural'
 
 /** `zoomed`: the time charts are into a stretch of what the map has open, not all of it. */
 const props = defineProps<{ chart: ChartState | null; state: CastState; zoomed: boolean }>()
@@ -56,7 +57,6 @@ const CLICK_TIP = `Click to set the map's clock to that moment. ${ZOOM_TIP}`
 const PLACE_TIP = ' — click for who was there, and when'
 const WHO_TIP = ' — click to pick them out, double-click to go to them, right-click for more'
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const valueOf = (e: Event) => (e.target as HTMLSelectElement).value
 
 /** Why there is nothing to draw, or '' when there is. */
@@ -320,7 +320,7 @@ const heatCells = computed(() => {
             r,
             k,
             o: 0.15 + (0.85 * n) / Math.max(1, c.max),
-            text: `${c.rows[r]!.name}: ${count(n, 'person', 'people')}, ${c.cuts[k]} – ${c.cuts[k + 1]}`,
+            text: `${c.rows[r]!.name}: ${plural(n, 'person', 'people')}, ${c.cuts[k]} – ${c.cuts[k + 1]}`,
         }]
         : []))
 })
@@ -332,7 +332,7 @@ const crowdBars = computed(() => {
     if (!c) return []
     const most = Math.max(1, ...c.counts)
     return c.counts.flatMap((n, k) => n
-        ? [{ k, h: (n / most) * (CROWD_H - 4), text: `${count(n, 'person', 'people')}, ${c.cuts[k]} – ${c.cuts[k + 1]}` }]
+        ? [{ k, h: (n / most) * (CROWD_H - 4), text: `${plural(n, 'person', 'people')}, ${c.cuts[k]} – ${c.cuts[k + 1]}` }]
         : [])
 })
 
@@ -477,7 +477,7 @@ const metView = computed(() => {
         cells: pairs.flatMap(([i, j, t]) => {
             const o = 0.2 + (0.8 * t) / most
             const [a, b] = [c.people[i]!, c.people[j]!]
-            const text = `${a.name} & ${b.name}: ${count(t, 'event')} together — click for how far apart they were`
+            const text = `${a.name} & ${b.name}: ${plural(t, 'event')} together — click for how far apart they were`
             return [
                 { key: `${i}-${j}`, x: j, y: i, a: a.id, b: b.id, o, text },
                 { key: `${j}-${i}`, x: i, y: j, a: b.id, b: a.id, o, text },
@@ -512,7 +512,7 @@ const sankeyView = computed(() => {
                 d: `M0 ${y0}C${W / 2} ${y0} ${W / 2} ${y1} ${W} ${y1}`,
                 w: Math.max(1, b.w),
                 colour: categoryColor(b.from),
-                text: `${names.get(b.from)} → ${names.get(b.to)}: ${count(b.trips, 'journey')} by ${count(b.people, 'person', 'people')}`,
+                text: `${names.get(b.from)} → ${names.get(b.to)}: ${plural(b.trips, 'journey')} by ${plural(b.people, 'person', 'people')}`,
             }
         }),
     }
@@ -526,7 +526,7 @@ const sankeyView = computed(() => {
             <!-- What the chart is about, where it can be about something else. -->
             <div v-if="crowd && crowd.places.length" class="chart-tools">
                 <select :value="crowd.place ?? ''" class="chart-pick" aria-label="The place charted" data-tip="The place charted" @change="emit('ask', { place: valueOf($event) })">
-                    <option v-for="p in crowd.places" :key="p.id" :value="p.id">{{ p.name }} · {{ count(p.n, 'person', 'people') }}</option>
+                    <option v-for="p in crowd.places" :key="p.id" :value="p.id">{{ p.name }} · {{ plural(p.n, 'person', 'people') }}</option>
                 </select>
             </div>
             <template v-if="apart && apart.people.length > 1 && apart.unit">
@@ -811,7 +811,7 @@ const sankeyView = computed(() => {
                                 @click="$event.detail < 2 && spot(p.id)"
                                 @dblclick="fly(p.id)"
                                 @contextmenu="menuOf($event, p.id)"
-                                @mouseenter="point(p, `${p.name}: ${count(p.n, 'event')} with someone else shown${WHO_TIP}`)"
+                                @mouseenter="point(p, `${p.name}: ${plural(p.n, 'event')} with someone else shown${WHO_TIP}`)"
                                 @mouseleave="point(null)"
                             >
                                 <text :x="MET_NAME - 5" :y="(i + 0.5) * MET_CELL">{{ short(p.name) }}</text>
@@ -833,7 +833,7 @@ const sankeyView = computed(() => {
                         </svg>
                     </div>
                     <button v-if="metView.hidden" class="chart-more" @click="metAll = true">
-                        +{{ count(metView.hidden, 'more person', 'more people') }}
+                        +{{ plural(metView.hidden, 'more person', 'more people') }}
                     </button>
                 </template>
 
@@ -880,7 +880,7 @@ const sankeyView = computed(() => {
                         </div>
                     </div>
                     <button v-if="sankeyView.hidden" class="chart-more" @click="sankeyAll = true">
-                        +{{ count(sankeyView.hidden, 'quieter road') }}
+                        +{{ plural(sankeyView.hidden, 'quieter road') }}
                     </button>
                 </template>
             </template>

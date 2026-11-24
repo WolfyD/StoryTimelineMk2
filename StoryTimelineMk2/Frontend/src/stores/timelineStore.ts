@@ -19,6 +19,20 @@ interface LastDeletedState {
 /** Without the two boundary markers: they are the timeline's ends, not items anyone added. */
 export const withoutMarkers = (list: TimelineItem[]) => list.filter(i => i.TypeId !== 8 && i.TypeId !== 9);
 
+// The misc_settings rows the store reads and writes. Per timeline unless marked app-wide (timeline 0).
+const REFERENCE_KEY = 'reference_timeline';
+const YEAR_OFFSET_KEY = 'year_offset';
+const YEAR_OFFSET_ON_KEY = 'year_offset_on';
+const PANELS_KEY = 'panels_open';
+const VIEW_KEY = 'last_view';   // "centre,lod"
+const RAIL_PINS_KEY = 'rail_pins';   // app-wide: what the user pinned to the sidebar, and where
+const FILTER_AND_KEY = 'filter_and_mode';
+const FILTER_PANEL_KEY = 'filter_panel_open';
+const FILTER_DISPLAY_KEY = 'filter_display_mode';   // app-wide
+export const ON_SCREEN_CONTROLS_KEY = 'on_screen_controls';   // app-wide
+export const LOW_RESOURCE_KEY = 'low_resource_mode';   // app-wide
+export const SHOW_FPS_KEY = 'show_fps';   // app-wide
+
 export const useTimelineStore = defineStore('timeline', () => {
 	// ==========================================
 	// 1. State (The raw data)
@@ -200,12 +214,6 @@ export const useTimelineStore = defineStore('timeline', () => {
 
 	function clearReference() { reference.value = null; referenceError.value = null; }
 
-	const REFERENCE_KEY = 'reference_timeline';
-	const YEAR_OFFSET_KEY = 'year_offset';
-	const YEAR_OFFSET_ON_KEY = 'year_offset_on';
-	const PANELS_KEY = 'panels_open';
-	const VIEW_KEY = 'last_view';   // "centre,lod"
-	const RAIL_PINS_KEY = 'rail_pins';   // app-wide (timeline 0): what the user pinned to the sidebar, and where
 	const railPins = ref<RailPins>(parseRailPins(null));   // the defaults until the saved row is read
 
 	// A timeline opens where it was left. Not written from a reference or character window: those
@@ -383,16 +391,16 @@ export const useTimelineStore = defineStore('timeline', () => {
 			const tlId = response.Project.Id;
 			const [rulesResult, andModeResult, panelOpenResult, displayModeResult, oscResult, lowResResult, refResult, eraResult, eraOnResult, panelsResult, fpsResult, viewResult, pinsResult] = await Promise.all([
 				BackendAPI.GetFilterRules(tlId),
-				BackendAPI.GetMiscSetting('filter_and_mode', tlId),
-				BackendAPI.GetMiscSetting('filter_panel_open', tlId),
-				BackendAPI.GetMiscSetting('filter_display_mode', 0),
-				BackendAPI.GetMiscSetting('on_screen_controls', 0),
-				BackendAPI.GetMiscSetting('low_resource_mode', 0),
+				BackendAPI.GetMiscSetting(FILTER_AND_KEY, tlId),
+				BackendAPI.GetMiscSetting(FILTER_PANEL_KEY, tlId),
+				BackendAPI.GetMiscSetting(FILTER_DISPLAY_KEY, 0),
+				BackendAPI.GetMiscSetting(ON_SCREEN_CONTROLS_KEY, 0),
+				BackendAPI.GetMiscSetting(LOW_RESOURCE_KEY, 0),
 				BackendAPI.GetMiscSetting(REFERENCE_KEY, tlId),
 				BackendAPI.GetMiscSetting(YEAR_OFFSET_KEY, tlId),
 				BackendAPI.GetMiscSetting(YEAR_OFFSET_ON_KEY, tlId),
 				BackendAPI.GetMiscSetting(PANELS_KEY, tlId),
-				BackendAPI.GetMiscSetting('show_fps', 0),
+				BackendAPI.GetMiscSetting(SHOW_FPS_KEY, 0),
 				BackendAPI.GetMiscSetting(VIEW_KEY, tlId),
 				BackendAPI.GetMiscSetting(RAIL_PINS_KEY, 0),
 			]);
@@ -610,17 +618,17 @@ export const useTimelineStore = defineStore('timeline', () => {
 
 	async function setOnScreenControls(value: boolean) {
 		onScreenControls.value = value;
-		await BackendAPI.SetMiscSetting('on_screen_controls', value ? '1' : '0', 0);
+		await BackendAPI.SetMiscSetting(ON_SCREEN_CONTROLS_KEY, value ? '1' : '0', 0);
 	}
 
 	async function setLowResourceMode(value: boolean) {
 		lowResourceMode.value = value;
-		await BackendAPI.SetMiscSetting('low_resource_mode', value ? '1' : '0', 0);
+		await BackendAPI.SetMiscSetting(LOW_RESOURCE_KEY, value ? '1' : '0', 0);
 	}
 
 	async function setShowFps(value: boolean) {
 		showFps.value = value;
-		await BackendAPI.SetMiscSetting('show_fps', value ? '1' : '0', 0);
+		await BackendAPI.SetMiscSetting(SHOW_FPS_KEY, value ? '1' : '0', 0);
 	}
 
 	async function setPanelsOpen(open: boolean) {
@@ -659,17 +667,17 @@ export const useTimelineStore = defineStore('timeline', () => {
 
 	async function setFilterAndMode(mode: boolean) {
 		filterAndMode.value = mode;
-		await BackendAPI.SetMiscSetting('filter_and_mode', mode ? '1' : '0', currentProject.value?.Id ?? 0);
+		await BackendAPI.SetMiscSetting(FILTER_AND_KEY, mode ? '1' : '0', currentProject.value?.Id ?? 0);
 	}
 
 	async function setFilterDisplayMode(mode: 'hidden' | 'dimmed') {
 		filterDisplayMode.value = mode;
-		await BackendAPI.SetMiscSetting('filter_display_mode', mode, 0);
+		await BackendAPI.SetMiscSetting(FILTER_DISPLAY_KEY, mode, 0);
 	}
 
 	async function setFilterPanelOpen(open: boolean) {
 		filterPanelOpen.value = open;
-		await BackendAPI.SetMiscSetting('filter_panel_open', open ? '1' : '0', currentProject.value?.Id ?? 0);
+		await BackendAPI.SetMiscSetting(FILTER_PANEL_KEY, open ? '1' : '0', currentProject.value?.Id ?? 0);
 	}
 
 	async function loadFilterPresets() {
@@ -714,7 +722,7 @@ export const useTimelineStore = defineStore('timeline', () => {
 		// written. The new rules carry fresh ids, so both sets coexist for the moment in between.
 		await Promise.all([
 			...rules.map(r => BackendAPI.SaveFilterRule(r)),
-			BackendAPI.SetMiscSetting('filter_and_mode', andMode ? '1' : '0', tlId),
+			BackendAPI.SetMiscSetting(FILTER_AND_KEY, andMode ? '1' : '0', tlId),
 		]);
 		await Promise.all(oldRules.map(r => BackendAPI.DeleteFilterRule(r.Id)));
 		filterRules.value = rules;

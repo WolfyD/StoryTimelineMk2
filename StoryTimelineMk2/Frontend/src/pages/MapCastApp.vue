@@ -7,14 +7,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
     PhArrowCounterClockwise, PhArrowsInLineVertical, PhArrowsLeftRight, PhArrowsOutLineVertical, PhCaretRight, PhChartBarHorizontal, PhClock, PhFlowArrow, PhFootprints,
-    PhGridNine, PhHandshake, PhMagnifyingGlass, PhMagnifyingGlassMinus, PhMapPin, PhMapPinArea, PhPath, PhPencilSimple, PhQuestion, PhRows, PhSkipBack,
-    PhSkipForward, PhSlidersHorizontal, PhSquaresFour, PhTable, PhUser, PhUserFocus, PhUserMinus, PhUserPlus, PhUsers, PhUsersThree,
-    PhWaveSine, PhX,
+    PhGridNine, PhHandshake, PhMagnifyingGlass, PhMagnifyingGlassMinus, PhMapPin, PhMapPinArea, PhPath, PhPencilSimple, PhQuestion, PhRows,
+    PhSlidersHorizontal, PhSquaresFour, PhTable, PhUserFocus, PhUsers, PhWaveSine, PhX,
 } from '@phosphor-icons/vue'
 import CastCharts from '@/components/CastCharts.vue'
+import CastWhoMenu from '@/components/CastWhoMenu.vue'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import HoverTip from '@/components/HoverTip.vue'
-import { BackendAPI, logError, type BridgeMessage } from '@/bridge/api'
+import { BackendAPI, type BridgeMessage } from '@/bridge/api'
+import { failureReporter } from '@/utils/failureReporter'
+import { plural } from '@/utils/plural'
 import { keepOnScreen } from '@/utils/modal'
 import {
     clockKey, followSection, isTimed, listSections,
@@ -59,10 +61,7 @@ const query = ref('')
 /** Sections the reader folded away, by key. */
 const closed = ref(new Set<string>())
 
-function failed(what: string, ex: unknown) {
-    error.value = `${what}: ${ex instanceof Error ? ex.message : String(ex)}`
-    void logError(`MapCastApp: ${what}`, ex)
-}
+const failed = failureReporter(error, 'MapCastApp')
 
 function send(command: CastCommand) {
     BackendAPI.MapCast(command).catch(ex => failed('Could not reach the map', ex))
@@ -287,9 +286,10 @@ function openMenu(e: MouseEvent, id: string) {
     void nextTick(() => menu.value && keepOnScreen(menuEl.value, menu.value))
 }
 
-function fromMenu(what: WhoAction | 'toggle') {
+function fromMenu(what: WhoAction | 'toggle' | 'everyone') {
     const who = menuWho.value
     menu.value = null
+    if (what === 'everyone') { send({ kind: 'follow', ids: null }); return }
     if (!who) return
     if (what === 'toggle') follow([who.id], !isFollowed(who.id))
     else send({ kind: 'who', what, id: who.id })
@@ -467,16 +467,16 @@ const ms = (n: number) => n.toFixed(1)
                     <p v-if="!state.facts.trips" class="side-note">Nobody shown moved between places here.</p>
                     <template v-else>
                         <p class="range-line">
-                            {{ state.facts.moved }} {{ state.facts.moved === 1 ? 'person' : 'people' }} travelled,
-                            {{ state.facts.trips }} {{ state.facts.trips === 1 ? 'journey' : 'journeys' }}
-                            along {{ state.facts.roads }} {{ state.facts.roads === 1 ? 'road' : 'roads' }}
+                            {{ plural(state.facts.moved, 'person', 'people') }} travelled,
+                            {{ plural(state.facts.trips, 'journey') }}
+                            along {{ plural(state.facts.roads, 'road') }}
                         </p>
                         <p v-if="state.facts.busiest" class="range-line">
                             Busiest: {{ state.facts.busiest.text }}
                             <span class="pin-count">{{ state.facts.busiest.people }}</span>
                         </p>
                         <p v-if="state.facts.faint" class="side-note">
-                            +{{ state.facts.faint }} minor {{ state.facts.faint === 1 ? 'road' : 'roads' }} drawn faint
+                            +{{ plural(state.facts.faint, 'minor road') }} drawn faint
                         </p>
                         <p v-if="state.facts.parties.length" class="range-line" data-tip="People who made every journey of the range together">
                             Together: {{ state.facts.parties.join(' · ') }}
@@ -777,28 +777,15 @@ const ms = (n: number) => n.toFixed(1)
         </details>
 
         <div v-if="menu && menuWho" ref="menuEl" class="map-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }">
-            <p class="menu-title">
-                <span class="place-dot" :style="{ background: menuWho.colour }" /> {{ menuWho.name }}
-            </p>
-            <button @click="fromMenu('sheet')"><PhUser :size="14" /> Open their character sheet</button>
-            <hr />
-            <!-- The same words as the map's own menu. -->
-            <button @click="fromMenu('only')"><PhUserFocus :size="14" /> Show only {{ menuWho.name }}</button>
-            <button @click="fromMenu('toggle')">
-                <template v-if="isFollowed(menuWho.id)"><PhUserMinus :size="14" /> Hide from the map</template>
-                <template v-else><PhUserPlus :size="14" /> Show on the map</template>
-            </button>
-            <button v-if="state?.following" @click="menu = null; send({ kind: 'follow', ids: null })">
-                <PhUsersThree :size="14" /> Show everyone again
-            </button>
-            <button @click="fromMenu('journey')"><PhPath :size="14" /> Show only their whole journey</button>
-            <hr />
-            <button :disabled="!menuWho.prev" @click="fromMenu('prev')">
-                <PhSkipBack :size="14" /> Their previous appearance
-            </button>
-            <button :disabled="!menuWho.next" @click="fromMenu('next')">
-                <PhSkipForward :size="14" /> Their next appearance
-            </button>
+            <CastWhoMenu
+                :name="menuWho.name"
+                :colour="menuWho.colour"
+                :followed="isFollowed(menuWho.id)"
+                :following="!!state?.following"
+                :can-prev="!!menuWho.prev"
+                :can-next="!!menuWho.next"
+                @pick="fromMenu"
+            />
         </div>
 
         <!-- Ticking one gives it a tab; it stays open for ticking several. -->
@@ -821,6 +808,8 @@ const ms = (n: number) => n.toFixed(1)
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/mapShared';
+
 // The same look as the map's sidebar it came out of, so the two read as one thing on two screens.
 .cast-root {
     display: flex;
@@ -839,8 +828,6 @@ const ms = (n: number) => n.toFixed(1)
     flex-direction: column;
     gap: 14px;
 }
-
-.side-block { display: flex; flex-direction: column; gap: 7px; min-height: 0; }
 
 .range-block { flex: 0 0 auto; }
 
@@ -862,19 +849,6 @@ const ms = (n: number) => n.toFixed(1)
     letter-spacing: 0.06em;
     color: var(--app-text-dim, #64748b);
 }
-
-.icon-btn {
-    background: none;
-    border: none;
-    color: var(--app-text-dim, #64748b);
-    cursor: pointer;
-    padding: 2px;
-    border-radius: 3px;
-
-    &:hover { color: var(--app-accent-hover, #818cf8); }
-}
-
-.side-note { margin: 0; font-size: 0.75rem; font-style: italic; color: var(--app-text-dim, #64748b); }
 
 .cast-flash {
     display: flex;
@@ -898,45 +872,6 @@ const ms = (n: number) => n.toFixed(1)
     flex-shrink: 0;
     font-size: 0.7rem;
     color: var(--app-text-dim, #4a6080);
-}
-
-.place-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex-shrink: 0;
-}
-
-.search-row {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 6px;
-    border: 1px solid var(--app-border, #2d3a56);
-    border-radius: var(--app-radius-sm, 4px);
-    background: var(--app-bg, #0f172a);
-
-    &:focus-within { border-color: var(--app-accent, #6366f1); }
-
-    input {
-        flex: 1;
-        min-width: 0;
-        border: none;
-        background: none;
-        color: var(--app-text, #e2e8f0);
-        font-size: 0.78rem;
-        font-family: inherit;
-        outline: none;
-    }
-}
-
-.search-icon { color: var(--app-text-dim, #4a6080); flex-shrink: 0; }
-
-.twisty {
-    flex-shrink: 0;
-
-    svg { transition: transform 0.14s; }
-    svg.open { transform: rotate(90deg); }
 }
 
 .cast-list {
@@ -1298,62 +1233,4 @@ const ms = (n: number) => n.toFixed(1)
     input[type='checkbox'] { accent-color: var(--app-accent, #6366f1); margin: 0; }
 }
 
-.map-menu {
-    position: fixed;
-    z-index: var(--z-menu, 9999);
-    display: flex;
-    flex-direction: column;
-    min-width: 195px;
-    max-height: calc(100vh - 8px);
-    overflow-y: auto;
-    padding: 4px;
-    border: 1px solid var(--app-border, #2d3a56);
-    border-radius: var(--app-radius-sm, 4px);
-    background: var(--app-surface, #0c1524);
-    box-shadow: 0 10px 30px -8px rgb(0 0 0 / 70%);
-    user-select: none;
-
-    button, label {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        padding: 5px 8px;
-        border: none;
-        border-radius: var(--app-radius-sm, 4px);
-        background: transparent;
-        color: var(--app-text, #e2e8f0);
-        font: inherit;
-        font-size: 0.78rem;
-        text-align: left;
-        white-space: nowrap;
-        cursor: pointer;
-
-        &:hover { background: var(--app-surface-high, #1e293b); }
-        &:disabled { opacity: 0.4; cursor: default; background: transparent; }
-    }
-
-    input { accent-color: var(--app-accent, #6366f1); margin: 0; }
-
-    .menu-title {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        margin: 0;
-        padding: 5px 8px 3px;
-        font-size: 0.78rem;
-        font-weight: 600;
-    }
-
-    hr {
-        margin: 4px 6px;
-        border: none;
-        border-top: 1px solid var(--app-border, #2d3a56);
-    }
-}
-
-.map-menu-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-menu-backdrop, 9998);
-}
 </style>

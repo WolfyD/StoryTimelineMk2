@@ -15,7 +15,9 @@ import {
     PhEye, PhFlag, PhHourglass, PhImage, PhListBullets, PhListNumbers, PhMagnifyingGlass, PhMapPin, PhMapTrifold, PhNote, PhNotepad,
     PhPencilSimple, PhPlus, PhTag, PhTrash, PhUser, PhUsersThree,
 } from '@phosphor-icons/vue'
-import { BackendAPI, IS_BROWSER_HOST, logError } from '@/bridge/api'
+import { BackendAPI, IS_BROWSER_HOST } from '@/bridge/api'
+import { failureReporter } from '@/utils/failureReporter'
+import { plural } from '@/utils/plural'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { useAppTheme } from '@/utils/useAppTheme'
 import { dayOfYearAt } from '@/utils/timelineLayout'
@@ -47,10 +49,7 @@ const loading = ref(true)
 const error = ref('')
 
 /** Shown in the banner, so logged without the alert. */
-function failed(what: string, ex: unknown) {
-    error.value = `${what}: ${ex instanceof Error ? ex.message : String(ex)}`
-    void logError(`ArchiveApp: ${what}`, ex)
-}
+const failed = failureReporter(error, 'ArchiveApp')
 
 /** By TypeId. The start and end markers have no chip of their own: they show under All. */
 const ICONS: Record<number, Component> = {
@@ -346,7 +345,7 @@ function closeOrAskTrash() {
 const trashSummary = computed(() => (Object.keys(KIND_NAMES) as TrashEntry['kind'][])
     .map(k => [k, trash.value.filter(e => e.kind === k).length] as const)
     .filter(([, n]) => n)
-    .map(([k, n]) => `${n} ${KIND_NAMES[k][n === 1 ? 0 : 1]}`)
+    .map(([k, n]) => plural(n, ...KIND_NAMES[k]))
     .join(', '))
 const trashHasShared = computed(() => trash.value.some(e =>
     e.kind === 'character' ? cast.value.find(c => c.Id === e.id)?.Shared : !['item', 'place', 'map', 'note'].includes(e.kind)))

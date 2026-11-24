@@ -327,6 +327,8 @@ About 200 lines stay. `plural` replaces `count` at 323, 335, 480, 515, 529, 814,
 
 `api.ts` stays as a ~40-line facade: `BackendAPI = { send, request, onHostMessage, ...timelines, ...items, ...world, ...app }`. The 55 files that import it and the 28 tests that `vi.mock('@/bridge/api')` still see one object.
 
+**Done in 5a (2026-11-25).** The domains live in `bridge/actions/`, not `bridge/api/`: a folder beside `api.ts` with the same name makes `@/bridge/api` mean two things. The wrappers call the imported `request`/`send`, not `this.*`, so nothing depends on `this` any more. `transport.ts` hands a message that is not a reply to `onPush`, which `pushes.ts` sets as it loads. `api.ts` is 20 lines; a test in api.test.ts checks no wrapper name is in two domains, since spreading them would quietly drop one. **The circular import is not ended:** `api.ts` no longer imports the store, but store → api → pushes → store is still a loop. It ends when the store split (5c) registers its own push handling.
+
 **Riskiest coupling.** The wrappers call `this.request`/`this.send`, so the spread domain objects need `this` to be the facade; no caller destructures a method today. The side effects at 161–171 and the global handlers must run exactly once. The only shaping anywhere in the wrappers is renames and defaults: `CreateNewProject` sends `'CreateProject'` with `author ?? ''` and `calendarId ?? null`; `OpenCharacterTimeline` sends `'OpenTimeline'` with `readOnly: true`; `LoadTimelineData` sends `'GetTimelineData'`; `GetAllTimelines` sends `{args: []}`; defaults sit in `GetItemForEdit`, `GetTopTags`, `OpenMapWindow`, `OpenMapCastWindow`, `CreateLayoutPreset`, `SaveHiddenRange`, `Get/SetMiscSetting` and `ExportTimeline`. `timelineStore.loadTimelines` bypasses its wrapper and calls `BackendAPI.request` directly.
 
 **Tests.** api.test.ts (212 lines: send/request mechanics and eight payload shapes), transport.test.ts (282: queueing, correlation, error replies, offline, timeout, alerts, Vue error logging, dedupe), browserHost.test.ts (177). No test spies on `request` or `send`. Lowest-risk split of the eleven: no logic moves.
@@ -356,27 +358,27 @@ Numbered Dup-1… so they don't collide with the audit's B/R numbers or the deci
 
 | # | What | Where | One home |
 | --- | --- | --- | --- |
-| Dup-1 | `failed(what, ex)` | MapApp 184–187, MapCastApp 62–65, ArchiveApp 50, CharactersApp 90 | one helper beside `logError` |
-| Dup-2 | hand-rolled plurals | MapApp 2,799–2,806, 2,815–2,819, 2,877, 4,590; MapCastApp 463–465, 472; CastCharts `count` 59; ArchiveApp `KIND_NAMES` | `utils/plural.ts` (D-28) |
-| Dup-3 | the who-menu markup and `.map-menu` CSS | MapApp 4,793–4,814 / 5,700–5,758; MapCastApp 773–796 / 1,295–1,352 | `CastWhoMenu.vue` |
+| Dup-1 | `failed(what, ex)` | MapApp 184–187, MapCastApp 62–65, ArchiveApp 50, CharactersApp 90 | ~~one helper beside `logError`~~ done 5a: `utils/failureReporter.ts`, not in api.ts, because 28 tests mock `@/bridge/api` whole |
+| Dup-2 | hand-rolled plurals | MapApp 2,799–2,806, 2,815–2,819, 2,877, 4,590; MapCastApp 463–465, 472; CastCharts `count` 59; ArchiveApp `KIND_NAMES` | ~~`utils/plural.ts` (D-28)~~ done 5a for these four files. Hand-rolled plurals remain in ArchivePlaceBar, ArchiveSessions, CharacterFamilyModal, ImagePickerModal, MapInfoPanel, SessionChangesImportModal, TimelineNotesPanel, calendarMath and relativeRule; each goes when its file is next touched |
+| Dup-3 | the who-menu markup and `.map-menu` CSS | MapApp 4,793–4,814 / 5,700–5,758; MapCastApp 773–796 / 1,295–1,352 | ~~`CastWhoMenu.vue`~~ done 5a: the entries only; each page keeps its positioned box and what a pick does |
 | Dup-4 | menus placed by `keepOnScreen` inside `nextTick` | MapApp 3,447–3,469; MapCastApp 278–281, 399–403 | `useMenu` takes a trigger element, so a pointer-placed variant is needed |
 | Dup-5 | `isFollowed` and the fold toggles | MapApp 1,965; MapCastApp 140 | `utils/mapCast.ts` |
 | Dup-6 | the spotlight toggle `=== id ? null : id` | MapApp 2,307; MapCastApp 191; CastCharts 104 | a two-line `toggle(ref, id)` |
 | Dup-7 | `valueOf` | CastCharts 60; MapCastApp 411 | `utils/mapCharts.ts` |
-| Dup-8 | CSS `.side-block`, `.icon-btn`, `.side-note`, `.search-row`, `.search-icon`, `.twisty`, `.place-dot`; `.chart-pick` = `.cast-pick`; the search-row markup | MapApp 5,022–5,165 / 4,182–4,188; MapCastApp 837–934 / 566–572; CastCharts 900, 909–919, 1,102–1,112 | one map stylesheet, as proposed for the Archive |
+| Dup-8 | CSS `.side-block`, `.icon-btn`, `.side-note`, `.search-row`, `.search-icon`, `.twisty`, `.place-dot`; `.chart-pick` = `.cast-pick`; the search-row markup | MapApp 5,022–5,165 / 4,182–4,188; MapCastApp 837–934 / 566–572; CastCharts 900, 909–919, 1,102–1,112 | ~~one map stylesheet~~ done 5a: `styles/mapShared.scss`, `@use`d inside each scoped block. `.map-menu` is the union of the two copies. CastCharts' one-line `.side-note` and `.chart-pick`/`.cast-pick` are left |
 | Dup-9 | pointer-capture resize saved to localStorage | MapApp `startDockResize` 146–163; MapCastApp `resizeCard` 244–258 | a `useDragSize`; `useSideWidth` fits neither as it is |
 | Dup-10 | `clockKey` handling with button blur | MapApp 1,834–1,845; MapCastApp 88–93 | `utils/mapCast.ts` |
 | Dup-11 | stage export: blob / copy / save / `noNativeMenu` | MapApp 3,756–3,816; RelationsApp 2,201, 2,237–2,242, 2,255, 2,276 | `composables/useStageExport.ts` over imageExport |
 | Dup-12 | `SEASON_PALETTE`, `seasonSegments`, and the year JSON parsed by hand | CalendarApp; CalendarPanel 7, 98–105; CalendarViewModal 36, 44–64; YearCalendarApp 46–62 | `utils/calendarDef.ts` |
-| Dup-13 | misc-setting keys as string literals | timelineStore 381–390 and 606–659 | one `KEYS` object next to `REFERENCE_KEY` |
-| Dup-14 | the store ↔ api circular import | api.ts 1–39, timelineStore | `bridge/pushes.ts` |
-| Dup-15 | `[3, 6, 8, 9]`, the type ids that take a range | TimelineCanvas 199, 1,899; EditItem 189 | one `RANGE_TYPE_IDS` in `types/models.ts` |
+| Dup-13 | misc-setting keys as string literals | timelineStore 381–390 and 606–659 | ~~one `KEYS` object~~ done 5a: module-level constants beside `REFERENCE_KEY`; the three App Settings uses are exported |
+| Dup-14 | the store ↔ api circular import | api.ts 1–39, timelineStore | `bridge/pushes.ts` exists (5a); the loop ends with the store split, 5c |
+| Dup-15 | `[3, 6, 8, 9]`, the type ids that take a range | TimelineCanvas 199, 1,899; EditItem 189 | ~~one `RANGE_TYPE_IDS`~~ done 5a as `SIDELESS_TYPE_IDS`: 6, 8 and 9 aren't ranges; what they share is having no side |
 | Dup-16 | the cubic easing and the pulse tween, each written twice | TimelineCanvas 543, 1,810 | one `ease` in timelineLayout |
 | Dup-17 | error formatting ×7, the `OpenCharactersWindow` catch ×2 | RelationsApp 757, 2,288 and five more | Dup-1's helper |
 | Dup-18 | per-page `localStorage` prefs | RelationsApp 446–519 (`rememberedSlider`, `loadPinned`); MapCastApp 114–136, 234–270; MapApp 146–163 | export timelinePrefs `loadPref` / `savePref` (7–21) |
-| Dup-19 | hard-coded shortcut hints | EditItem 1,008, 1,012 | `keyHint('edit', …)` |
+| Dup-19 | hard-coded shortcut hints | EditItem 1,008, 1,012 | ~~`keyHint('edit', …)`~~ done 5a |
 
-**Dead code found on the way**, each a one-line delete: RelationsApp's `G.seedPositions` branch (803); in TimelineCanvas `applyDimming` (1,312), `findNextFullYear` (1,832), the splitpanes CSS import (6), the unread props `dimmableItems` and `timelineSettings` (91–92) and the four `defineExpose` members nothing calls; and the "nine views" in RelationsApp's header comment and the repo's `CLAUDE.md`, where there are seven.
+**Dead code found on the way** (removed in 5a), each a one-line delete: RelationsApp's `G.seedPositions` branch (803); in TimelineCanvas `applyDimming` (1,312), `findNextFullYear` (1,832), the splitpanes CSS import (6), the unread props `dimmableItems` and `timelineSettings` (91–92) and the four `defineExpose` members nothing calls; and the "nine views" in RelationsApp's header comment and the repo's `CLAUDE.md`, where there are seven.
 
 **Quick wins** — an hour each, no behaviour change, covered by the tests that exist: Dup-1, Dup-2, Dup-3, Dup-8, Dup-13, Dup-15, Dup-19, the dead code above, and the api.ts facade split. **Where to start on the big ones:** `timelineStore` (tests exist; with api.ts it ends the circular import), then `EditItem` (27 component tests and two e2e suites), then `TimelineSettingsModal` (its tests go through selectors), then `CalendarApp` (its tests go through `vm`, which constrains the shape), then the Archive stylesheet, then `TimelineCanvas` starting with its context menu (the sandbox suite covers the layers and the menu), and `RelationsApp` and the map trio last, after a mount test has been written for each of the four.
 

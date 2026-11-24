@@ -5,6 +5,7 @@
 // never do two different things.
 import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Splitpanes, Pane } from 'splitpanes'
+import 'splitpanes/dist/splitpanes.css'
 import { PhArrowCircleUp, PhCaretLeft, PhCaretRight, PhMagnifyingGlass, PhMinus, PhPlus, PhSpinnerGap, PhX } from '@phosphor-icons/vue'
 import type { TimelineItem } from '@/types/models'
 import { useTimelineStore, withoutMarkers } from '@/stores/timelineStore'
@@ -547,8 +548,6 @@ onBeforeUnmount(() => {
                         <TimelineCanvas
                             ref="timelineCanvasRef"
                             :timeline-items="store.filteredItems"
-                            :dimmable-items="store.dimmableItems"
-                            :timeline-settings="store.settings ?? null"
                             :timeline-info="store.currentProject"
                             :layout-settings="store.layoutSettings ?? null"
                             :mini-mode="false"
@@ -605,8 +604,6 @@ onBeforeUnmount(() => {
                         <TimelineCanvas
                             ref="timelineCanvasRef"
                             :timeline-items="store.filteredItems"
-                            :dimmable-items="store.dimmableItems"
-                            :timeline-settings="store.settings ?? null"
                             :timeline-info="store.currentProject"
                             :layout-settings="store.layoutSettings ?? null"
                             :mini-mode="true"

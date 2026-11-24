@@ -3,8 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { mediaUrl } from '@/utils/mediaUrl';
 import { useTimelineStore } from '@/stores/timelineStore';
 import Konva from 'konva';
-import 'splitpanes/dist/splitpanes.css';
-import type { LayoutSettings, HiddenRange, TimelineItem, TimelineProject, TimelineSettings } from '@/types/models';
+import { SIDELESS_TYPE_IDS, type LayoutSettings, type HiddenRange, type TimelineItem, type TimelineProject } from '@/types/models';
 import type { Stage } from 'konva/lib/Stage';
 import { BackendAPI } from '@/bridge/api';
 import { canvasColor, textHalo } from '@/utils/canvasTheme';
@@ -88,8 +87,6 @@ let _fpsWindowStart = 0;
 
 const props = defineProps<{
     timelineItems: TimelineItem[] | null,
-    dimmableItems?: TimelineItem[],
-    timelineSettings: TimelineSettings | null,
 	layoutSettings: LayoutSettings | null,
     timelineInfo: TimelineProject,
     miniMode?: boolean,
@@ -196,7 +193,7 @@ const getTypeName = (item: any) => {
     if (store.ItemTypes && store.ItemTypes.length > 0) return store.ItemTypes[tId - 1] || "Event";
     if (tId === 2) return "Period";
     if (tId === 4) return "Picture";
-    if ([3, 6, 8, 9].includes(tId)) return "Age";
+    if (SIDELESS_TYPE_IDS.includes(tId)) return "Age";
     return "Event";
 };
 
@@ -1311,22 +1308,6 @@ const renderItems = (items: any[], ls: LayoutSettings, dimmableIds?: Set<string>
     store.setVisibleItems(activeItemIds.size);
 };
 
-const applyDimming = (dimmableIds: Set<string>) => {
-    for (const [id, elements] of nodeCache.entries()) {
-        const isDimmed = dimmableIds.has(id);
-        const opacity = isDimmed ? 0.25 : 1;
-        const listen = !isDimmed;
-        if (elements.box)   { elements.box.opacity(opacity);   elements.box.listening(listen); }
-        if (elements.label) { elements.label.opacity(opacity); elements.label.listening(listen); }
-        if (elements.stem)  { elements.stem.opacity(opacity);  elements.stem.listening(listen); }
-    }
-    for (const [id, bm] of bookmarkNodeCache.entries()) {
-        const isDimmed = dimmableIds.has(id);
-        bm.group.opacity(isDimmed ? 0.25 : 1);
-        bm.group.listening(!isDimmed);
-    }
-};
-
 // Null until the timeline has loaded — and for good if it never does: the canvas is still mounted
 // under the notice that says so, and a resize used to throw here on every frame.
 const renderWithDimming = (ls: LayoutSettings | null) => {
@@ -1835,14 +1816,6 @@ function animateJumpToYear(targetYear: number, durationMs: number = 600) {
     _jumpRafId = requestAnimationFrame(step);
 }
 
-function findNextFullYear(nowY: number, positive: boolean) {
-	if (viewport.lodStepFraction < 1) {
-		jumpToYear(positive ? Math.floor(nowY) + 1 : Math.ceil(nowY) - 1);
-	} else {
-		jumpToYear(findNearestTick(positive));
-	}
-}
-
 function findNearestTick(positive: boolean): number {
 	const frac = viewport.lodStepFraction;
 	const currentIndex = Math.round(viewport.centerTime / frac);
@@ -1902,7 +1875,7 @@ onMounted(() => {
             const tId = getTypeId(item);
             if (tId == 2) {
                 item.ItemIndex = period_index++;
-            } else if ([3, 6, 8, 9].indexOf(tId) < 0) {
+            } else if (!SIDELESS_TYPE_IDS.includes(tId)) {
                 item.ItemIndex = block_index++;
             }
         });
@@ -2205,22 +2178,11 @@ onBeforeUnmount(() => {
     renderedItem.clear();
 });
 
-function refreshItems() {
-    if (!props.layoutSettings) return;
-    clearLanes();
-    renderGrid(gridLayer, props.layoutSettings);
-    renderWithDimming(props.layoutSettings);
-}
-
 defineExpose({
     animateJumpToYear,
 	jumpToYear,
     stepTick,
     applyPan,
-    updateStageSize,
-    gridLayer,
-    uiLayer,
-    refreshItems,
 });
 </script>
 

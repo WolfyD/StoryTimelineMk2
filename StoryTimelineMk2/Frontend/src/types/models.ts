@@ -215,6 +215,10 @@ export interface YearDefinition {
 	year_start_dow?: number;  // day-of-week (0 = first weekday) that M1 D1 of year 0 falls on
 }
 
+// Age, Bookmark and the two timeline boundaries: drawn across the axis, on no side
+// of it, and not numbered with the events (mirrors ItemRepo.SaveItemFull).
+export const SIDELESS_TYPE_IDS: readonly number[] = [3, 6, 8, 9];
+
 export interface TimelineItem {
     Id: string; // UUID
 	Title: string;

@@ -23,9 +23,12 @@
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount, nextTick, watch, toRaw } from 'vue'
 import Konva from 'konva'
 import { BackendAPI, logError, type BridgeMessage } from '@/bridge/api'
+import { failureReporter } from '@/utils/failureReporter'
+import { plural } from '@/utils/plural'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import HoverTip from '@/components/HoverTip.vue'
+import CastWhoMenu from '@/components/CastWhoMenu.vue'
 import ImagePickerModal from '@/components/ImagePickerModal.vue'
 import EditPlaceModal from '@/components/EditPlaceModal.vue'
 import EditMapModal from '@/components/EditMapModal.vue'
@@ -84,12 +87,11 @@ import {
     PhMapTrifold, PhWarning, PhPencilSimple, PhRuler,
     PhMagnifyingGlass, PhX, PhInfo, PhSignOut,
     PhArrowsOutCardinal, PhFrameCorners, PhTextAa, PhCompass, PhCopy, PhDownloadSimple, PhCheck,
-    PhClock, PhPlay, PhPause, PhUserFocus, PhUser, PhUserMinus, PhUserPlus, PhUsers,
+    PhClock, PhPlay, PhPause, PhUsers,
     PhArrowArcLeft, PhArrowArcRight, PhArrowLineUp, PhGridFour,
     PhPath, PhAirplaneTilt, PhLightning, PhCircleHalf,
     PhSkipBack, PhSkipForward, PhArrowsHorizontal, PhHourglassMedium, PhSlidersHorizontal,
-    PhArrowsInLineVertical, PhArrowsOutLineVertical, PhVideoCamera, PhUsersThree,
-} from '@phosphor-icons/vue'
+    PhArrowsInLineVertical, PhArrowsOutLineVertical, PhVideoCamera, } from '@phosphor-icons/vue'
 import type {
     CharacterItem, CharacterRelationship, RelationshipType,
     MapEvent, MapItem, LocationItem, TimelineItem, MediaItem,
@@ -180,11 +182,7 @@ function say(what: string, ms = 2500) {
     noticeTimer = window.setTimeout(() => { notice.value = '' }, ms)
 }
 
-/** Everything a caught exception knows, in the log, and its point in the window. */
-function failed(what: string, ex: unknown) {
-    error.value = `${what}: ${ex instanceof Error ? ex.message : String(ex)}`
-    void logError(`MapApp: ${what}`, ex)
-}
+const failed = failureReporter(error, 'MapApp')
 
 const current = computed(() => maps.value.find(m => m.Id === currentId.value) ?? null)
 const selected = computed(() =>
@@ -2802,10 +2800,10 @@ const nameOfPin = (id: string) => current.value?.Locations.find(l => l.Id === id
 function howLong(years: number): string {
     const perYear = Math.max(1, calendarCfg.value.yearLength)
     const days = Math.round(years * perYear)
-    if (days < perYear) return days === 1 ? '1 day' : `${days} days`
+    if (days < perYear) return plural(days, 'day')
     const y = Math.floor(days / perYear)
     const d = days - y * perYear
-    return `${y} year${y === 1 ? '' : 's'}${d ? `, ${d} day${d === 1 ? '' : 's'}` : ''}`
+    return plural(y, 'year') + (d ? `, ${plural(d, 'day')}` : '')
 }
 
 /** What a lane's hover card says: which way, how often, who, and when. */
@@ -2817,7 +2815,7 @@ function laneLines(lane: Lane): string[] {
     const dates = lane.when.slice(0, 4).map(dateOf).join(' · ') + (lane.when.length > 4 ? ` +${lane.when.length - 4}` : '')
     return [
         `${nameOfPin(lane.from)} → ${nameOfPin(lane.to)}`,
-        `${lane.trips} ${lane.trips === 1 ? 'journey' : 'journeys'} by ${people} ${people === 1 ? 'person' : 'people'}`,
+        `${plural(lane.trips, 'journey')} by ${plural(people, 'person', 'people')}`,
         names.join(', '),
         dates,
     ]
@@ -2877,7 +2875,7 @@ function paintSummary() {
             stroke: `rgba(${tint}, ${flow ? 0.7 : 0.45})`, strokeWidth: 1,
         }))
         tipOn(disc, () => flow
-            ? [nameOfPin(pin), `${came} ${came === 1 ? 'arrival' : 'arrivals'}, ${left} ${left === 1 ? 'departure' : 'departures'}`]
+            ? [nameOfPin(pin), `${plural(came, 'arrival')}, ${plural(left, 'departure')}`]
             : [nameOfPin(pin), `${howLong(amount)} spent here, everyone together`])
         summary.add(disc)
     }
@@ -3488,9 +3486,10 @@ const appearances = (id: string) => {
 /** Whether there is a next (1) or previous (-1) appearance to go to, for greying the entry out. */
 const canAppear = (id: string, dir: 1 | -1) => stepTo(appearances(id), glideGoal ?? now.value, dir) !== null
 
-function fromWhoMenu(what: WhoAction | 'toggle') {
+function fromWhoMenu(what: WhoAction | 'toggle' | 'everyone') {
     const id = menu.value?.who
     menu.value = null
+    if (what === 'everyone') { following.value = null; return }
     if (!id) return
     if (what === 'toggle') toggleFollow(id)
     else doForWho(what, id)
@@ -4588,7 +4587,7 @@ const isDesktop = !!window.chrome?.webview
                             </button>
                             <!-- An empty range is worth saying; an instant between two happenings is just the clock. -->
                             <span class="time-count" :data-tip="happeningHere.map(ev => ev.Title).join('\n')">
-                                <span>{{ happeningHere.length ? `${happeningHere.length} event${happeningHere.length === 1 ? '' : 's'}` : rangeOn ? 'nothing here' : '' }}</span>
+                                <span>{{ happeningHere.length ? plural(happeningHere.length, 'event') : rangeOn ? 'nothing here' : '' }}</span>
                                 <span class="sizer" aria-hidden="true">nothing here</span>
                                 <span class="sizer" aria-hidden="true">88 events</span>
                             </span>
@@ -4792,26 +4791,15 @@ const isDesktop = !!window.chrome?.webview
 
     <!-- ── Right-click menu ────────────────────────────────────────────────── -->
     <div v-if="menu && menuWho" ref="menuEl" class="map-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }">
-        <p class="menu-title">
-            <span class="place-dot" :style="{ background: colourOf(menuWho) }" /> {{ menuWho.Name }}
-        </p>
-        <button @click="fromWhoMenu('sheet')"><PhUser :size="14" /> Open their character sheet</button>
-        <hr />
-        <!-- Shown or not, in the same words as the cast window's list. -->
-        <button @click="fromWhoMenu('only')"><PhUserFocus :size="14" /> Show only {{ menuWho.Name }}</button>
-        <button @click="fromWhoMenu('toggle')">
-            <template v-if="isFollowed(menuWho.CharacterId)"><PhUserMinus :size="14" /> Hide from the map</template>
-            <template v-else><PhUserPlus :size="14" /> Show on the map</template>
-        </button>
-        <button v-if="following" @click="menu = null; following = null"><PhUsersThree :size="14" /> Show everyone again</button>
-        <button @click="fromWhoMenu('journey')"><PhPath :size="14" /> Show only their whole journey</button>
-        <hr />
-        <button :disabled="!canAppear(menuWho.CharacterId, -1)" @click="fromWhoMenu('prev')">
-            <PhSkipBack :size="14" /> Their previous appearance
-        </button>
-        <button :disabled="!canAppear(menuWho.CharacterId, 1)" @click="fromWhoMenu('next')">
-            <PhSkipForward :size="14" /> Their next appearance
-        </button>
+        <CastWhoMenu
+            :name="menuWho.Name"
+            :colour="colourOf(menuWho)"
+            :followed="isFollowed(menuWho.CharacterId)"
+            :following="!!following"
+            :can-prev="canAppear(menuWho.CharacterId, -1)"
+            :can-next="canAppear(menuWho.CharacterId, 1)"
+            @pick="fromWhoMenu"
+        />
     </div>
     <div v-else-if="menu?.level" ref="menuEl" class="map-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }">
         <button @click="foldLevel(menu.level.depth)">
@@ -4922,6 +4910,8 @@ const isDesktop = !!window.chrome?.webview
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/mapShared';
+
 .map-root {
     display: flex;
     flex-direction: column;
@@ -5020,8 +5010,6 @@ const isDesktop = !!window.chrome?.webview
     &:hover { background: var(--app-accent, #6366f1); }
 }
 
-.side-block { display: flex; flex-direction: column; gap: 7px; min-height: 0; }
-
 // Places takes half the bar at most, and only once there is something under it to be pushed off. Two
 // hundred places used to run the selected place clean off the bottom of the screen.
 .places-block .map-list { min-height: 0; overflow-y: auto; }
@@ -5053,44 +5041,6 @@ const isDesktop = !!window.chrome?.webview
     .icon-btn { margin-left: auto; }
 }
 
-.icon-btn {
-    background: none;
-    border: none;
-    color: var(--app-text-dim, #64748b);
-    cursor: pointer;
-    padding: 2px;
-    border-radius: 3px;
-
-    &:hover { color: var(--app-accent-hover, #818cf8); }
-}
-
-.side-note { margin: 0; font-size: 0.75rem; font-style: italic; color: var(--app-text-dim, #64748b); }
-
-.search-row {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 6px;
-    border: 1px solid var(--app-border, #2d3a56);
-    border-radius: var(--app-radius-sm, 4px);
-    background: var(--app-bg, #0f172a);
-
-    &:focus-within { border-color: var(--app-accent, #6366f1); }
-
-    input {
-        flex: 1;
-        min-width: 0;
-        border: none;
-        background: none;
-        color: var(--app-text, #e2e8f0);
-        font-size: 0.78rem;
-        font-family: inherit;
-        outline: none;
-    }
-}
-
-.search-icon { color: var(--app-text-dim, #4a6080); flex-shrink: 0; }
-
 .map-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 
 .tree-row {
@@ -5101,13 +5051,6 @@ const isDesktop = !!window.chrome?.webview
     // The rename button stays out of the way until the row is pointed at.
     .row-edit { opacity: 0; }
     &:hover .row-edit { opacity: 1; }
-}
-
-.twisty {
-    flex-shrink: 0;
-
-    svg { transition: transform 0.14s; }
-    svg.open { transform: rotate(90deg); }
 }
 
 .twisty-gap { flex: 0 0 15px; }
@@ -5156,13 +5099,6 @@ const isDesktop = !!window.chrome?.webview
     margin: 0;
     font-size: 0.95rem;
     font-weight: 600;
-}
-
-.place-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex-shrink: 0;
 }
 
 .place-desc {
@@ -5696,66 +5632,6 @@ const isDesktop = !!window.chrome?.webview
 
     p { margin: 0; }
     .first { font-weight: 600; color: var(--app-text, #e2e8f0); }
-}
-
-.map-menu {
-    position: fixed;
-    z-index: var(--z-menu, 9999);
-    display: flex;
-    flex-direction: column;
-    min-width: 195px;
-    // A window shorter than the menu scrolls it, rather than losing its last items off the bottom.
-    max-height: calc(100vh - 8px);
-    overflow-y: auto;
-    padding: 4px;
-    border: 1px solid var(--app-border, #2d3a56);
-    border-radius: var(--app-radius-sm, 4px);
-    background: var(--app-surface, #0c1524);
-    box-shadow: 0 10px 30px -8px rgb(0 0 0 / 70%);
-    user-select: none;
-
-    button {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        padding: 5px 8px;
-        border: none;
-        border-radius: var(--app-radius-sm, 4px);
-        background: transparent;
-        color: var(--app-text, #e2e8f0);
-        font: inherit;
-        font-size: 0.78rem;
-        text-align: left;
-        white-space: nowrap;
-        cursor: pointer;
-
-        &:hover { background: var(--app-surface-high, #1e293b); }
-        &.bad:hover { color: #fecaca; background: #7f1d1d33; }
-        &:disabled { opacity: 0.4; cursor: default; background: transparent; }
-    }
-
-    .menu-title {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        margin: 0;
-        padding: 5px 8px 3px;
-        font-size: 0.78rem;
-        font-weight: 600;
-        color: var(--app-text, #e2e8f0);
-    }
-
-    hr {
-        margin: 4px 6px;
-        border: none;
-        border-top: 1px solid var(--app-border, #2d3a56);
-    }
-}
-
-.map-menu-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-menu-backdrop, 9998);
 }
 
 .info-toggle {
