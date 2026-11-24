@@ -223,7 +223,7 @@ defineEmits<{ close: [] }>()
             <!-- IMPORT / EXPORT -->
             <section>
                 <h2>Import / Export</h2>
-                <p>Everything here lives behind the <strong>database icon</strong> on the project list.</p>
+                <p>Everything here lives behind the <strong>database icon</strong> on the landing page.</p>
                 <table>
                     <tbody>
                         <tr><td>Import database</td><td>Restore a full backup <em>(.sqlite or .stlm)</em> — replaces all data</td></tr>

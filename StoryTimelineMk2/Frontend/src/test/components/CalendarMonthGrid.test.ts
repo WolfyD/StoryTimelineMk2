@@ -142,4 +142,65 @@ describe('CalendarMonthGrid', () => {
     expect(document.body.querySelector('.cell-tooltip')).toBeNull()
     wrapper.unmount()
   })
+
+  // ── Layout ───────────────────────────────────────────────────────────────
+
+  it('fills the last row with empty cells, and shortens labels to one letter past ten days a week', () => {
+    const w = mountGrid({ days: 7 })
+    expect(w.findAll('tr')).toHaveLength(3)
+    expect(w.findAll('td.empty')).toHaveLength(3)
+    const long = mountGrid({ weekLength: 11, dayLabels: Array.from({ length: 11 }, (_, i) => `Day${i}`) })
+    expect(long.findAll('th').map(t => t.text())).toEqual(Array(11).fill('D'))
+    expect(mountGrid({ dayLabels: ['Moonday', 'Tu', 'We', 'Th', 'Fr'] }).find('th').text()).toBe('Mo')
+  })
+
+  // ── Memorable days ───────────────────────────────────────────────────────
+
+  const md = (id: string, more: object) => ({
+    id, name: id, color: '', type: 'fixed', startMonth: 0, startDay: 1, endMonth: 0, endDay: 1, isRange: false, weekDays: [], ...more,
+  })
+  const marked = (w: ReturnType<typeof mountGrid>) =>
+    w.findAll('.cell-wrap').filter(c => c.find('.mem-dot').exists()).map(c => Number(c.find('.day-num').text()))
+
+  it('a fixed day marks its day in its month only', () => {
+    const memorableDays = [md('Feast', { startMonth: 1, startDay: 4 })]
+    expect(marked(mountGrid({ memorableDays, monthIndex: 1 }))).toEqual([4])
+    expect(marked(mountGrid({ memorableDays, monthIndex: 0 }))).toEqual([])
+    expect(mountGrid({ memorableDays, monthIndex: 1 }).find('.mem-dot').attributes('style'), 'no colour: grey').toContain('#aaa')
+  })
+
+  it('a range marks every day in it, across months and across the new year', () => {
+    const across = [md('Long', { isRange: true, startMonth: 0, startDay: 8, endMonth: 1, endDay: 2 })]
+    expect(marked(mountGrid({ memorableDays: across, monthIndex: 0 }))).toEqual([8, 9, 10])
+    expect(marked(mountGrid({ memorableDays: across, monthIndex: 1 }))).toEqual([1, 2])
+    const wraps = [md('Winter', { isRange: true, startMonth: 3, startDay: 9, endMonth: 0, endDay: 2 })]
+    expect(marked(mountGrid({ memorableDays: wraps, monthIndex: 0 })), 'the end, after the new year').toEqual([1, 2])
+    expect(marked(mountGrid({ memorableDays: wraps, monthIndex: 3 })), 'the start, before it').toEqual([9, 10])
+    expect(marked(mountGrid({ memorableDays: wraps, monthIndex: 2 }))).toEqual([])
+  })
+
+  it('a weekly day marks its column in every week; a relative one is not placed without a year', () => {
+    // ponytail: by grid column, and every month starts in column 0 (see the audit, 2026-11-24).
+    expect(marked(mountGrid({ memorableDays: [md('Rest', { type: 'weekly', weekDays: [1] })] }))).toEqual([2, 7])
+    expect(marked(mountGrid({ memorableDays: [md('Moon', { type: 'relative' })] }))).toEqual([])
+  })
+
+  it('the card lists memorable days after the rest, with a line between, or alone without one', async () => {
+    const memorableDays = [md('Feast', { startDay: 2, color: '#123456' })]
+    const w = mountGrid({ memorableDays, itemDots: { 2: [{ color: '', title: 'Siege' }] } })
+    await w.findAll('.cell-wrap')[1]!.trigger('mousemove')
+    let card = document.body.querySelector<HTMLElement>('.cell-tooltip')!
+    expect([...card.querySelectorAll('.tooltip-name')].map(n => n.textContent)).toEqual(['Siege', 'Feast'])
+    expect(card.querySelector('.tooltip-sep')).not.toBeNull()
+    w.unmount()
+
+    const alone = mountGrid({ memorableDays })
+    await alone.findAll('.cell-wrap')[1]!.trigger('mousemove')
+    card = document.body.querySelector<HTMLElement>('.cell-tooltip')!
+    expect(card.textContent).toContain('Feast')
+    expect(card.querySelector('.tooltip-sep')).toBeNull()
+    await alone.findAll('.cell-wrap')[0]!.trigger('mousemove')
+    expect(document.body.querySelector('.cell-tooltip'), 'moved onto an empty day').toBeNull()
+    alone.unmount()
+  })
 })

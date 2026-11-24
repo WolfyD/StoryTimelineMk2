@@ -98,7 +98,7 @@ function cancelDrag() {
 
 <template>
     <div v-if="!isPopup" class="title-bar" :class="{ 'title-bar--web': !isDesktop }">
-        <button v-if="showBack" class="tb-back" data-tip="Back to the project list" @click="close">
+        <button v-if="showBack" class="tb-back" data-tip="Back to the landing page" @click="close">
             <PhArrowLeft :size="15" weight="bold" />
             <span>Back</span>
         </button>

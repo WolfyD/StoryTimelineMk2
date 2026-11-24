@@ -170,6 +170,84 @@ describe('WindowTitleBar', () => {
     expect(wrapper.find('.tb-btn--pin i').classes()).toContain('ri-pushpin-fill')
     wrapper.unmount()
   })
+
+  // ── minimize / maximize ────────────────────────────────────────────────────
+
+  it('minimize, and maximize from the button or a double-click on the bar, each flipping the label', async () => {
+    ;(BackendAPI.WindowGetMaximized as ReturnType<typeof vi.fn>).mockResolvedValue({ isMaximized: true })
+    const wrapper = mountBar({ subtitle: 'Book 1' })
+    await flushPromises()
+    expect(wrapper.find('.title-bar__sub').text()).toBe('Book 1')
+    const max = wrapper.find('.tb-btn--max')
+    expect(max.attributes('aria-label'), 'starts as the window is').toBe('Restore')
+
+    await wrapper.find('.tb-btn--min').trigger('click')
+    expect(BackendAPI.WindowMinimize).toHaveBeenCalledOnce()
+    await max.trigger('click')
+    expect(max.attributes('aria-label')).toBe('Maximize')
+    await wrapper.find('.title-bar__drag').trigger('dblclick')
+    expect(max.attributes('aria-label')).toBe('Restore')
+    expect(BackendAPI.WindowMaximizeRestore).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('no maximize button when the window cannot be resized; no answer leaves the defaults', async () => {
+    ;(BackendAPI.WindowGetMaximized as ReturnType<typeof vi.fn>).mockResolvedValue(null)
+    ;(BackendAPI.WindowGetTopMost as ReturnType<typeof vi.fn>).mockResolvedValue(null)
+    const wrapper = mountBar({ showMaximize: false, title: '' })
+    await flushPromises()
+    expect(wrapper.find('.tb-btn--max').exists()).toBe(false)
+    expect(wrapper.find('.tb-btn--pin').classes()).not.toContain('tb-btn--pin-active')
+    expect(wrapper.find('.title-bar__name').text()).toBe('Story Timeline')
+    wrapper.unmount()
+  })
+
+  // ── drag ───────────────────────────────────────────────────────────────────
+
+  it('a drag starts only once the mouse has moved past the threshold, and only for the left button', async () => {
+    const wrapper = mountBar()
+    await flushPromises()
+    const bar = wrapper.find('.title-bar__drag')
+    const move = (screenX: number, screenY: number) => window.dispatchEvent(new MouseEvent('mousemove', { screenX, screenY }))
+
+    await bar.trigger('mousedown', { button: 2, screenX: 100, screenY: 100 })
+    move(200, 200)
+    expect(BackendAPI.WindowStartDrag, 'right button').not.toHaveBeenCalled()
+
+    await bar.trigger('mousedown', { button: 0, screenX: 100, screenY: 100 })
+    move(104, 96)
+    expect(BackendAPI.WindowStartDrag, 'inside the threshold: a click, not a drag').not.toHaveBeenCalled()
+    move(100, 105)
+    expect(BackendAPI.WindowStartDrag).toHaveBeenCalledOnce()
+    move(300, 300)
+    expect(BackendAPI.WindowStartDrag, 'once per press').toHaveBeenCalledOnce()
+
+    await bar.trigger('mousedown', { button: 0, screenX: 100, screenY: 100 })
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    move(300, 300)
+    expect(BackendAPI.WindowStartDrag, 'let go first: no drag').toHaveBeenCalledOnce()
+
+    await bar.trigger('mousedown', { button: 0, screenX: 100, screenY: 100 })
+    await wrapper.find('.tb-btn--max').trigger('click')
+    move(300, 300)
+    expect(BackendAPI.WindowStartDrag, 'maximizing drops a press in progress').toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('a push sent as a string is read too; one that is not JSON, or has no flag, changes nothing', async () => {
+    const wrapper = mountBar()
+    await flushPromises()
+    const addSpy = window.chrome!.webview!.addEventListener as ReturnType<typeof vi.fn>
+    const handler = addSpy.mock.calls.find((args: unknown[]) => args[0] === 'message')![1]
+    handler({ data: '{not json' })
+    handler({ data: { action: 'TopMostChanged', payload: {} } })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.tb-btn--pin').classes()).not.toContain('tb-btn--pin-active')
+    handler({ data: JSON.stringify({ action: 'TopMostChanged', payload: { isTopmost: true } }) })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.tb-btn--pin').classes()).toContain('tb-btn--pin-active')
+    wrapper.unmount()
+  })
 })
 
 // ── Browser build (BL-68) ───────────────────────────────────────
