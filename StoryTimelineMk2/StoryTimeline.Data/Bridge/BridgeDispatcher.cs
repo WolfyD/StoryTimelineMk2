@@ -49,6 +49,26 @@ namespace StoryTimelineMk2.Bridge
                 _pump = _pump.ContinueWith(_ => Dispatch(json), TaskScheduler.Default);
         }
 
+        /// <summary>
+        /// Queues work that is not a message: what the desktop host does with the file a dialog
+        /// returned. The dialog cannot run on the pump, because a modal dialog there stops every
+        /// window's bridge until it closes. Running the work on the UI thread raced the pump (I-5).
+        /// The work replies for itself. Anything it lets through is logged and shown here.
+        /// </summary>
+        public void Enqueue(Action work)
+        {
+            lock (_pumpGate)
+                _pump = _pump.ContinueWith(_ =>
+                {
+                    try { work(); }
+                    catch (Exception ex)
+                    {
+                        Logger.Error("Bridge/QueuedWork", ex);
+                        _showError(Describe("A file action failed", ex));
+                    }
+                }, TaskScheduler.Default);
+        }
+
         /// <summary>Runs one message to completion and answers it, whatever happens.</summary>
         internal void Dispatch(string json)
         {

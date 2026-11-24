@@ -113,4 +113,45 @@ public class BridgeDispatcherTests
         Assert.Equal(0, overlaps);
         Assert.Equal(21, a.Fallen.Count + b.Fallen.Count);
     }
+
+    [Fact]
+    public void WorkQueuedAfterADialogRunsOnThePump_InOrderWithMessages()
+    {
+        // I-5: what a host does with a picked file used to run on the UI thread, beside the pump.
+        var host = new Host();
+        var order = new List<string>();
+        int running = 0, overlaps = 0;
+        var done = new ManualResetEventSlim();
+        void Step(string name)
+        {
+            if (Interlocked.Increment(ref running) > 1) Interlocked.Increment(ref overlaps);
+            Thread.Sleep(2);
+            lock (order) order.Add(name);
+            Interlocked.Decrement(ref running);
+        }
+        host.OnFallback = m => { if (m.Action == "Last") done.Set(); else Step(m.Action); };
+
+        host.Dispatcher.Enqueue("""{"action":"First","payload":{}}""");
+        host.Dispatcher.Enqueue(() => Step("Work"));
+        host.Dispatcher.Enqueue("""{"action":"Second","payload":{}}""");
+        host.Dispatcher.Enqueue("""{"action":"Last","payload":{}}""");
+
+        Assert.True(done.Wait(TimeSpan.FromSeconds(10)), "the pump never reached the last message");
+        Assert.Equal(new[] { "First", "Work", "Second" }, order);
+        Assert.Equal(0, overlaps);
+    }
+
+    [Fact]
+    public void QueuedWorkThatThrowsIsShown_AndThePumpGoesOn()
+    {
+        var host = new Host();
+        var done = new ManualResetEventSlim();
+        host.OnFallback = _ => done.Set();
+
+        host.Dispatcher.Enqueue(() => throw new IOException("the disk is full"));
+        host.Dispatcher.Enqueue("""{"action":"Next","payload":{}}""");
+
+        Assert.True(done.Wait(TimeSpan.FromSeconds(10)), "the pump stopped after the failed work");
+        Assert.Contains("the disk is full", Assert.Single(host.Shown));
+    }
 }

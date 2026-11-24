@@ -306,17 +306,26 @@ namespace StoryTimelineMk2.Bridge
         private void HandleAddImagesToItem(BridgeMessage message)
         {
             var itemId = message.Payload.GetProperty("itemId").GetString()!;
+            var paths = message.Payload.GetProperty("paths").EnumerateArray().Select(e => e.GetString()!);
+            ReplyToVue(message.MessageId, new { status = "ok", Pictures = AddImagesToItem(itemId, paths) });
+        }
+
+        /// <summary>
+        /// Imports each file and attaches it to the item. The desktop's <c>AddImageToItem</c> calls
+        /// this after its dialog, and the browser build after an upload.
+        /// </summary>
+        internal static List<MediaItem> AddImagesToItem(string itemId, IEnumerable<string> paths)
+        {
             var mediaRepo = new MediaRepo();
             var pictures = new List<MediaItem>();
-            foreach (var element in message.Payload.GetProperty("paths").EnumerateArray())
+            foreach (var filePath in paths)
             {
-                var filePath = element.GetString()!;
                 if (!File.Exists(filePath)) throw new FileNotFoundException($"File not found: {filePath}", filePath);
                 var picture = mediaRepo.ImportAndSaveMedia(filePath, Path.GetFileNameWithoutExtension(filePath), "");
                 mediaRepo.LinkPictureToItem(picture.Id, itemId);
                 pictures.Add(picture);
             }
-            ReplyToVue(message.MessageId, new { status = "ok", Pictures = pictures });
+            return pictures;
         }
 
         /// <summary>

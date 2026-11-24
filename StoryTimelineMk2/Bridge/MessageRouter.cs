@@ -440,33 +440,19 @@ namespace StoryTimelineMk2.Bridge
                 : $"{timeline.Title} - {new CharacterRepo().GetCharacter(characterId)?.Name ?? "character"}";
             string safeName = string.Concat(name.Split(Path.GetInvalidFileNameChars()));
 
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                using var dlg = new SaveFileDialog
+            AfterDialog(message, "ExportTimeline",
+                () => Pick(new SaveFileDialog
                 {
                     Title      = "Export Timeline",
                     Filter     = "Story Timeline files (*.stlm)|*.stlm|All files (*.*)|*.*",
                     FileName   = $"{safeName}.stlm",
                     DefaultExt = "stlm",
-                };
-
-                if (dlg.ShowDialog() != DialogResult.OK)
+                }),
+                path =>
                 {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-
-                try
-                {
-                    TimelineExporter.ExportToZip(id, dlg.FileName, includeIds, inclMedia, characterId);
-                    ReplyToVue(message.MessageId, new { status = "ok", path = dlg.FileName });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("ExportTimeline", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
+                    TimelineExporter.ExportToZip(id, path, includeIds, inclMedia, characterId);
+                    return new { status = "ok", path };
+                });
         }
 
         /// <summary>BL-33: writes the chosen days' net changes to a .stlc file.</summary>
@@ -479,63 +465,29 @@ namespace StoryTimelineMk2.Bridge
             var timeline = new TimelineRepo().GetTimelineById(id);
             string safeName = string.Concat(timeline.Title.Split(Path.GetInvalidFileNameChars()));
 
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                using var dlg = new SaveFileDialog
+            AfterDialog(message, "ExportSessionChanges",
+                () => Pick(new SaveFileDialog
                 {
                     Title      = "Export session changes",
                     Filter     = "Story Timeline changes (*.stlc)|*.stlc|All files (*.*)|*.*",
                     FileName   = $"{safeName} - {DateTime.Now:yyyy-MM-dd}.stlc",
                     DefaultExt = "stlc",
-                };
-
-                if (dlg.ShowDialog() != DialogResult.OK)
+                }),
+                path =>
                 {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-
-                try
-                {
-                    SessionChanges.Write(id, dlg.FileName, days);
-                    ReplyToVue(message.MessageId, new { status = "ok", path = dlg.FileName });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("ExportSessionChanges", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
+                    SessionChanges.Write(id, path, days);
+                    return new { status = "ok", path };
+                });
         }
 
         private void HandleBrowseAndPreviewSessionChanges(BridgeMessage message)
-        {
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                using var dlg = new OpenFileDialog
+            => AfterDialog(message, "BrowseAndPreviewSessionChanges",
+                () => Pick(new OpenFileDialog
                 {
                     Title  = "Import session changes",
                     Filter = "Story Timeline changes (*.stlc)|*.stlc|All files (*.*)|*.*",
-                };
-
-                if (dlg.ShowDialog() != DialogResult.OK)
-                {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-
-                try
-                {
-                    ReplyToVue(message.MessageId,
-                        new { status = "ok", preview = SessionChanges.Preview(dlg.FileName) });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("BrowseAndPreviewSessionChanges", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
-        }
+                }),
+                path => new { status = "ok", preview = SessionChanges.Preview(path) });
 
         // -----------------------------------------------------------------------
         // Calendar handlers
@@ -561,59 +513,33 @@ namespace StoryTimelineMk2.Bridge
                 return;
             }
 
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                using var dlg = new SaveFileDialog
+            AfterDialog(message, "ExportCalendar",
+                () => Pick(new SaveFileDialog
                 {
                     Title      = "Export calendar",
                     Filter     = "Calendar JSON (*.json)|*.json|All files (*.*)|*.*",
                     FileName   = string.Join("_", (cal.Name is { Length: > 0 } n ? n : "calendar").Split(Path.GetInvalidFileNameChars())) + ".json",
                     DefaultExt = "json",
-                };
-                if (dlg.ShowDialog() != DialogResult.OK)
+                }),
+                path =>
                 {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-                try
-                {
-                    File.WriteAllText(dlg.FileName, CalendarExporter.ToJson(cal));
-                    ReplyToVue(message.MessageId, new { status = "ok", path = dlg.FileName });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("ExportCalendar", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
+                    File.WriteAllText(path, CalendarExporter.ToJson(cal));
+                    return new { status = "ok", path };
+                });
         }
 
         private void HandleImportCalendar(BridgeMessage message)
-        {
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                using var dlg = new OpenFileDialog
+            => AfterDialog(message, "ImportCalendar",
+                () => Pick(new OpenFileDialog
                 {
                     Title  = "Import calendar",
                     Filter = "Calendar JSON (*.json)|*.json|All files (*.*)|*.*",
-                };
-                if (dlg.ShowDialog() != DialogResult.OK)
+                }),
+                path =>
                 {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-                try
-                {
-                    var (cal, nameCollision) = CalendarExporter.Import(dlg.FileName);
-                    ReplyToVue(message.MessageId, new { status = "ok", calendarId = cal.Id, name = cal.Name, nameCollision });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("ImportCalendar", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
-        }
+                    var (cal, nameCollision) = CalendarExporter.Import(path);
+                    return new { status = "ok", calendarId = cal.Id, name = cal.Name, nameCollision };
+                });
 
         private void HandleOpenCalendarEditorWindow(BridgeMessage message)
         {
@@ -711,6 +637,42 @@ namespace StoryTimelineMk2.Bridge
         private void ReplyToVue(int? messageId, object? payload)
             => _channel.Post(new { messageId, payload });
 
+        /// <summary>
+        /// The one way a host action asks for a file (I-5). <paramref name="pick"/> shows its dialog
+        /// on the UI thread from a BeginInvoke. The pump is not held while it is open, so every
+        /// other window keeps working. A cancel (null) is answered straight away. What is done with
+        /// the answer is queued back onto the pump, behind whatever arrived meanwhile, and its reply
+        /// or its failure goes to the page.
+        /// </summary>
+        private void AfterDialog<T>(BridgeMessage message, string ctx, Func<T?> pick, Func<T, object> work) where T : class
+        {
+            void Fail(Exception ex)
+            {
+                Logger.Error(ctx, ex);
+                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
+            }
+
+            _parentForm!.BeginInvoke((MethodInvoker)(() =>
+            {
+                T? picked;
+                try { picked = pick(); }
+                catch (Exception ex) { Fail(ex); return; }
+
+                if (picked == null) { ReplyToVue(message.MessageId, new { status = "cancelled" }); return; }
+                _dispatcher.Enqueue(() =>
+                {
+                    try { ReplyToVue(message.MessageId, work(picked)); }
+                    catch (Exception ex) { Fail(ex); }
+                });
+            }));
+        }
+
+        /// <returns>The file the user chose, or null when they cancelled.</returns>
+        private static string? Pick(FileDialog dialog)
+        {
+            using (dialog) return dialog.ShowDialog() == DialogResult.OK ? dialog.FileName : null;
+        }
+
         // -----------------------------------------------------------------------
         // Image handlers
         // -----------------------------------------------------------------------
@@ -719,40 +681,18 @@ namespace StoryTimelineMk2.Bridge
         {
             var itemId = message.Payload.GetProperty("itemId").GetString()!;
 
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                using var dialog = new OpenFileDialog
+            AfterDialog(message, "Bridge/AddImageToItem",
+                () =>
                 {
-                    Title = "Select Images",
-                    Filter = "Image files|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.tiff|All files|*.*",
-                    Multiselect = true,
-                };
-
-                if (dialog.ShowDialog() != DialogResult.OK)
-                {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-
-                try
-                {
-                    var mediaRepo = new MediaRepo();
-                    var pictures = new List<MediaItem>();
-                    foreach (var filePath in dialog.FileNames)
+                    using var dialog = new OpenFileDialog
                     {
-                        var title = Path.GetFileNameWithoutExtension(filePath);
-                        var picture = mediaRepo.ImportAndSaveMedia(filePath, title, "");
-                        mediaRepo.LinkPictureToItem(picture.Id, itemId);
-                        pictures.Add(picture);
-                    }
-                    ReplyToVue(message.MessageId, new { status = "ok", Pictures = pictures });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("Bridge/AddImageToItem", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
+                        Title = "Select Images",
+                        Filter = ImageFilter,
+                        Multiselect = true,
+                    };
+                    return dialog.ShowDialog() == DialogResult.OK ? dialog.FileNames : null;
+                },
+                files => new { status = "ok", Pictures = DataActions.AddImagesToItem(itemId, files) });
         }
 
         /// <summary>
@@ -1013,15 +953,8 @@ namespace StoryTimelineMk2.Bridge
         private void HandleSetMapPicture(BridgeMessage message)
         {
             string mapId = message.Payload.GetProperty("mapId").GetString()!;
-
-            string? file = PickImage("Select Map Image");
-            if (file == null)
-            {
-                ReplyToVue(message.MessageId, new { status = "cancelled" });
-                return;
-            }
-
-            ReplyToVue(message.MessageId, new { status = "ok", Map = DataActions.ImportMapPicture(mapId, file) });
+            AfterDialog(message, "SetMapPicture", () => PickImage("Select Map Image"),
+                file => new { status = "ok", Map = DataActions.ImportMapPicture(mapId, file) });
         }
 
         /// <summary>
@@ -1032,27 +965,15 @@ namespace StoryTimelineMk2.Bridge
         private void HandleSetCharacterPortrait(BridgeMessage message)
         {
             string characterId = message.Payload.GetProperty("characterId").GetString()!;
-
-            string? file = PickImage("Select Portrait");
-            if (file == null)
-            {
-                ReplyToVue(message.MessageId, new { status = "cancelled" });
-                return;
-            }
-
-            ReplyToVue(message.MessageId, new { status = "ok", Picture = DataActions.ImportPortrait(characterId, file) });
+            AfterDialog(message, "SetCharacterPortrait", () => PickImage("Select Portrait"),
+                file => new { status = "ok", Picture = DataActions.ImportPortrait(characterId, file) });
         }
+
+        private const string ImageFilter = "Image files|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.tiff|All files|*.*";
 
         /// <returns>The chosen image, or null when the user cancelled.</returns>
         private static string? PickImage(string title)
-        {
-            using var dialog = new OpenFileDialog
-            {
-                Title = title,
-                Filter = "Image files|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.tiff|All files|*.*",
-            };
-            return dialog.ShowDialog() == DialogResult.OK ? dialog.FileName : null;
-        }
+            => Pick(new OpenFileDialog { Title = title, Filter = ImageFilter });
 
         // -----------------------------------------------------------------------
         // App-level settings handlers
@@ -1100,10 +1021,10 @@ namespace StoryTimelineMk2.Bridge
             // without it, the plain .sqlite it has always been.
             bool includeMedia = message.Payload.TryGetProperty("includeMedia", out var im) && im.GetBoolean();
 
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                string stamp = $"{DateTime.Now:yyyyMMdd_HHmmss}";
-                using var dlg = new SaveFileDialog
+            string stamp = $"{DateTime.Now:yyyyMMdd_HHmmss}";
+
+            AfterDialog(message, "ExportFullDB",
+                () => Pick(new SaveFileDialog
                 {
                     Title      = "Export full database",
                     Filter     = includeMedia
@@ -1111,55 +1032,26 @@ namespace StoryTimelineMk2.Bridge
                         : "SQLite database (*.sqlite)|*.sqlite|All files (*.*)|*.*",
                     FileName   = includeMedia ? $"timeline_export_{stamp}.stlm" : $"timeline_export_{stamp}.sqlite",
                     DefaultExt = includeMedia ? "stlm" : "sqlite",
-                };
-                if (dlg.ShowDialog() != DialogResult.OK)
-                {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-                try
+                }),
+                path =>
                 {
                     if (includeMedia)
-                        BackupService.WriteArchive(dlg.FileName);
+                        BackupService.WriteArchive(path);
                     else
                         // Not File.Copy: rows still in the -wal would be left out of the copy.
-                        new ItemRepo().VacuumInto(dlg.FileName);
-                    ReplyToVue(message.MessageId, new { status = "ok", path = dlg.FileName });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("ExportFullDB", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
+                        new ItemRepo().VacuumInto(path);
+                    return new { status = "ok", path };
+                });
         }
 
         private void HandleBrowseAndPreviewImport(BridgeMessage message)
-        {
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                using var dlg = new OpenFileDialog
+            => AfterDialog(message, "BrowseAndPreviewImport",
+                () => Pick(new OpenFileDialog
                 {
                     Title  = "Select database to import",
                     Filter = "Database files|*.sqlite;*.db;*.db3;*.sql;*.sqlite3;*.stlm|All files|*.*",
-                };
-                if (dlg.ShowDialog() != DialogResult.OK)
-                {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-                try
-                {
-                    var preview = DatabaseImporter.GetImportPreview(dlg.FileName);
-                    ReplyToVue(message.MessageId, new { status = "ok", preview });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("BrowseAndPreviewImport", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
-        }
+                }),
+                path => new { status = "ok", preview = DatabaseImporter.GetImportPreview(path) });
 
         private void HandleOpenBackupsFolder(BridgeMessage message)
         {
@@ -1169,31 +1061,13 @@ namespace StoryTimelineMk2.Bridge
         }
 
         private void HandleBrowseAndPreviewTimelineImport(BridgeMessage message)
-        {
-            _parentForm!.BeginInvoke((MethodInvoker)(() =>
-            {
-                using var dlg = new OpenFileDialog
+            => AfterDialog(message, "BrowseAndPreviewTimelineImport",
+                () => Pick(new OpenFileDialog
                 {
                     Title  = "Select timeline file to import",
                     Filter = "Story Timeline files (*.stlm)|*.stlm|All files (*.*)|*.*",
-                };
-                if (dlg.ShowDialog() != DialogResult.OK)
-                {
-                    ReplyToVue(message.MessageId, new { status = "cancelled" });
-                    return;
-                }
-                try
-                {
-                    var preview = TimelineExporter.GetZipPreview(dlg.FileName);
-                    ReplyToVue(message.MessageId, new { status = "ok", preview });
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error("BrowseAndPreviewTimelineImport", ex);
-                    ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                }
-            }));
-        }
+                }),
+                path => new { status = "ok", preview = TimelineExporter.GetZipPreview(path) });
 
         // -----------------------------------------------------------------------
         // Shell
