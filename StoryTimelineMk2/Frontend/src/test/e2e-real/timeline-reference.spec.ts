@@ -1,5 +1,6 @@
 import { test, expect, findPageByRole, openTimelinePage } from './fixtures'
 import type { Page } from '@playwright/test'
+import { jumpToYear } from '../ruler-probe'
 
 /** Open the Reference picker (BL-66) from the toolbar's ⋯ menu. */
 async function openReferenceModal(tl: Page) {
@@ -37,6 +38,9 @@ test.describe('Reference timeline underlay — real backend', () => {
 
   test('underneath: the menu ticks it, data panel gets a Reference section, shift moves items into range, view-only modal, Remove clears', async ({ appContext, pageErrors }) => {
     const tl = findPageByRole(appContext, 'timeline')!
+    // The reading pane lists only the band around the centre, and a fresh timeline opens on its
+    // first look (year 8 on the seed), not on year 0 where the shifted item lands.
+    await jumpToYear(tl, 0)
     await openReferenceModal(tl)
     await tl.locator('.rt-row .rt-under').first().click()
     await expect(tl.locator('.bm-panel')).toHaveCount(0, { timeout: 5000 })

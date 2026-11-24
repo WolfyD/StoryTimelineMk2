@@ -2,7 +2,7 @@ import { test, expect, openTimelinePage } from './fixtures'
 import type { Page } from '@playwright/test'
 import {
   ANCHOR_YEARS, GREGORIAN, LADDER, SUB_YEAR_RUNGS,
-  expectedLabels, isYearMarker, jumpToYear, rulerIsDrawn, runIndex,
+  expectedLabels, isYearMarker, jumpToYear, rulerIsDrawn, rungOnScreen, runIndex,
   settledRuler, setRung, spanYears,
 } from '../ruler-probe'
 
@@ -28,10 +28,20 @@ const GREG = { ...GREGORIAN, title: 'the seeded Gregorian calendar' }
 
 test.describe('Timeline ruler — real backend', () => {
   let tl: Page
+  let start: { year: string; rung: string }
 
   test.beforeEach(async ({ mainPage, appContext, pageErrors }) => {
     tl = await openTimelinePage(mainPage, appContext, pageErrors)
     await rulerIsDrawn(tl)
+    start = { year: await tl.locator('#jump-to-year-input').inputValue(), rung: await rungOnScreen(tl) }
+  })
+
+  // The timeline keeps where it was looking, so a test left at year ten million opens every later
+  // spec there (the reference underlay's year-0 item was out of view).
+  test.afterEach(async () => {
+    await jumpToYear(tl, Number(start.year))
+    await setRung(tl, start.rung)
+    await tl.waitForTimeout(1500)   // ponytail: the store writes the view 1s after it settles
   })
 
   for (const year of ANCHOR_YEARS) {

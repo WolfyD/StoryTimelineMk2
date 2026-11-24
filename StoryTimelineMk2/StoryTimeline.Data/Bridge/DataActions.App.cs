@@ -85,6 +85,13 @@ namespace StoryTimelineMk2.Bridge
             // Deleted by another window between the commit and here: there is nothing to upsert,
             // and the ItemDeleted push already told every page.
             if (savedItem is null) return;
+            // A birth or death item whose character has Show on timeline off: kept, but every read
+            // leaves it out, so a page that has it drawn must drop it. An ItemSaved put it back.
+            if (itemRepo.IsHiddenCharacterItem(itemId))
+            {
+                BridgeHub.Broadcast("ItemDeleted", new { ItemId = itemId });
+                return;
+            }
             var links = itemRepo.GetItemLinksById(itemId);
             BridgeHub.Broadcast("ItemSaved", new
             {

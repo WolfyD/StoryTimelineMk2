@@ -13,7 +13,7 @@ public class CharacterRepoTests
         return db.QuerySingle<int>("SELECT last_insert_rowid()");
     }
 
-    private static CharacterItem MakeCharacter(int timelineId, string name = "Test Character") => new()
+    internal static CharacterItem MakeCharacter(int timelineId, string name = "Test Character") => new()
     {
         Id = Guid.NewGuid().ToString(),
         Name = name,
@@ -291,7 +291,7 @@ public class CharacterRepoTests
     // ── SaveCharacterFull (the character window's save) ───────────────────────
 
     /// <summary>A generated birth/death item as the character window builds one.</summary>
-    private static TimelineItem MakeGeneratedItem(string id, int timelineId) => new()
+    internal static TimelineItem MakeGeneratedItem(string id, int timelineId) => new()
     {
         Id = id, Title = "written by the repo", Description = "", Content = "",
         TypeId = 7, Year = 1000, EndYear = 1000, AbsoluteStart = 1000, AbsoluteEnd = 1000,

@@ -160,9 +160,9 @@ test.describe('Main app — project management', () => {
 
     const modal = mainPage.locator('.bm-panel')
     await expect(modal).toBeVisible({ timeout: 3000 })
-    await expect(modal.locator('.bm-title')).toContainText('Delete Timeline')
-    await expect(modal.locator('.btn-danger')).toContainText('Delete')
-    await expect(modal.locator('.btn-cancel')).toContainText('Cancel')
+    await expect(modal.locator('.bm-title')).toContainText('Delete timeline')
+    await expect(modal.locator('[data-primary]')).toContainText('Delete')
+    await expect(modal.locator('[data-cancel]')).toContainText('Cancel')
   })
 
   test('Cancel button in delete modal dismisses it without deleting', async ({ mainPage }) => {
@@ -172,7 +172,7 @@ test.describe('Main app — project management', () => {
 
     const modal = mainPage.locator('.bm-panel')
     await expect(modal).toBeVisible({ timeout: 3000 })
-    await modal.locator('.btn-cancel').click()
+    await modal.locator('[data-cancel]').click()
     await expect(modal).not.toBeVisible({ timeout: 2000 })
 
     // The row should still be present
@@ -238,21 +238,19 @@ test.describe('Main app — project management', () => {
 
     const modal = mainPage.locator('.bm-panel')
     await expect(modal).toBeVisible({ timeout: 3000 })
-    await expect(modal.locator('.bm-title')).toContainText('Duplicate Timeline')
+    await expect(modal.locator('.bm-title')).toContainText('Duplicate timeline')
   })
 
-  test('duplicate modal shows a pre-filled title input with _duplicate suffix', async ({ mainPage }) => {
+  test('duplicate modal offers the title with (copy) after it', async ({ mainPage }) => {
     const row = await openRowMenu(mainPage)
     const originalTitle = await row.locator('.project-timeline-row').textContent()
     await row.locator('.row-action-button[data-tip="Duplicate"]').click()
 
     const modal = mainPage.locator('.bm-panel')
     await expect(modal).toBeVisible({ timeout: 3000 })
-    const titleInput = modal.locator('.field-input')
-    await expect(titleInput).toBeVisible()
-    const value = await titleInput.inputValue()
-    expect(value).toContain('_duplicate')
-    expect(originalTitle).toBeTruthy()
+    expect(originalTitle?.trim()).toBeTruthy()
+    // The seed has no copies yet, so the first suggestion is the plain one.
+    await expect(modal.locator('input[type="text"]')).toHaveValue(`${originalTitle!.trim()} (copy)`)
   })
 
   test('cancel closes the duplicate modal without creating a copy', async ({ mainPage }) => {
@@ -261,7 +259,7 @@ test.describe('Main app — project management', () => {
 
     const modal = mainPage.locator('.bm-panel')
     await expect(modal).toBeVisible({ timeout: 3000 })
-    await modal.locator('.btn-cancel').click()
+    await modal.locator('[data-cancel]').click()
     await expect(modal).not.toBeVisible({ timeout: 2000 })
   })
 

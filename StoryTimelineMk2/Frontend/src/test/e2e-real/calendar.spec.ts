@@ -1,4 +1,4 @@
-import { test, expect, findPageByRole, waitForNewPage } from './fixtures'
+import { test, expect, findPageByRole, waitForNewPage, closeModals } from './fixtures'
 import type { Page, BrowserContext } from '@playwright/test'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -9,17 +9,8 @@ async function closeAny(mainPage: Page, appContext: BrowserContext) {
     await cal.evaluate(() => window.close()).catch(() => {})
     await new Promise(r => setTimeout(r, 800))
   }
-  const modal = mainPage.locator('.bm-panel')
-  if (await modal.isVisible({ timeout: 500 }).catch(() => false)) {
-    const closeBtn = modal.locator('.icon-btn[data-tip="Close"]')
-    if (await closeBtn.isVisible().catch(() => false)) {
-      await closeBtn.click().catch(() => {})
-    } else {
-      await mainPage.keyboard.press('Escape').catch(() => {})
-    }
-    await mainPage.waitForTimeout(300)
-  }
   await mainPage.bringToFront().catch(() => {})
+  await closeModals(mainPage)
 }
 
 async function openManagerModal(mainPage: Page) {
@@ -718,8 +709,8 @@ test.describe('Calendar deletion — real backend', () => {
     const before = await rows.count()
 
     await rows.first().locator('.action-btn.delete').click()
-    // Confirm modal is a second BaseModal nested inside the manager — target its danger button directly.
-    const confirmBtn = mainPage.locator('.btn-danger')
+    // The confirm is a second BaseModal over the manager. [data-primary] is its Delete, whatever the button is styled as.
+    const confirmBtn = mainPage.locator('.bm-panel', { hasText: 'Delete' }).last().locator('[data-primary]')
     await expect(confirmBtn).toBeVisible({ timeout: 3000 })
     await confirmBtn.click()
 

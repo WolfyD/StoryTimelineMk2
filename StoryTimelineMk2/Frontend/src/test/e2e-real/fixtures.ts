@@ -110,6 +110,20 @@ export async function waitForNewPage(
 }
 
 /**
+ * Close every modal on the page, topmost first: Esc reaches only the top one (`useModal`). The
+ * real-app tests share one app, so a modal one test leaves open covers the page for every test
+ * after it. Call this before clicking anything on a page an earlier test may have used.
+ */
+export async function closeModals(page: Page): Promise<void> {
+  const panels = page.locator('.bm-panel')
+  for (let i = 0; i < 5 && (await panels.count()) > 0; i++) {
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(150)
+  }
+  await expect(panels, 'a modal would not close on Esc').toHaveCount(0, { timeout: 2000 })
+}
+
+/**
  * Close any open timeline windows via the WinForms bridge, then open the first
  * timeline in the project list and wait for it to finish loading.
  *
@@ -133,6 +147,7 @@ export async function openTimelinePage(
     }
   }
 
+  await closeModals(mainPage)
   const firstRow = mainPage.locator('.project-timeline-row-container').first()
   await expect(firstRow).toBeVisible({ timeout: 8000 })
   await firstRow.click()
@@ -268,13 +283,14 @@ export async function deleteCharacter(ch: Page, name: string): Promise<void> {
  * ahead of the seed timeline and every later spec opens an empty timeline.
  */
 export async function deleteTimelineRow(mainPage: Page, title: string): Promise<void> {
+  await closeModals(mainPage)
   const row = mainPage.locator('.project-timeline-row-container', { hasText: title })
   await expect(row).toBeVisible({ timeout: 8000 })
   await row.locator('.ellipsis-button').click()
   await row.locator('.row-action-button[data-tip="Delete"]').click()
   const modal = mainPage.locator('.bm-panel')
   await expect(modal).toBeVisible({ timeout: 3000 })
-  await modal.locator('.btn-danger').click()
+  await modal.locator('[data-primary]').click()
   await expect(row).not.toBeVisible({ timeout: 8000 })
 }
 

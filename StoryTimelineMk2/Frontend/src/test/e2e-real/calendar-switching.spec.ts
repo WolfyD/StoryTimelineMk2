@@ -249,7 +249,7 @@ test.describe('Calendar creation and timeline switching — real backend', () =>
   }) => {
     const tl = await openFirstTimeline(mainPage, appContext, pageErrors)
     await expect(tl.locator('#timeline-workspace canvas').first()).toBeVisible()
-    await expect(tl.locator('#timeline-info')).toBeVisible()
+    await expect(tl.locator('#timeline-info-left')).toBeVisible()
     await expect(tl.locator('#timeline-lod-container')).toBeVisible()
     expect(pageErrors).toHaveLength(0)
   })

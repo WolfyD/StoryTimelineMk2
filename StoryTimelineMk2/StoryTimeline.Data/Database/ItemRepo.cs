@@ -31,6 +31,16 @@ namespace StoryTimelineMk2.Database
                     WHERE hc.show_on_timeline = 0
                       AND (hc.birth_item_id = i.id OR hc.death_item_id = i.id))";
 
+        /// <summary>True when the item exists and <see cref="ExcludeHiddenCharacterItems"/> leaves it out.</summary>
+        public bool IsHiddenCharacterItem(string id)
+        {
+            using var db = new SqliteConnection(_connString);
+            return db.ExecuteScalar<bool>(@"
+                SELECT EXISTS (SELECT 1 FROM items WHERE id = @Id)
+                   AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = @Id" + ExcludeHiddenCharacterItems + ")",
+                new { Id = id });
+        }
+
         public IEnumerable<TimelineItem> GetItemsByTimeline(int timelineId)
         {
             using var db = new SqliteConnection(_connString);

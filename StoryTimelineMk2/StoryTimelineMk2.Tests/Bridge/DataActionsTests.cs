@@ -186,6 +186,55 @@ public class DataActionsTests
     }
 
     [Fact]
+    public void UntickingShowOnTimelineTakesTheItemsOffEveryOpenPage_WithoutDeletingThem()
+    {
+        using var ctx = new DbTestContext();
+        BridgeHub.Clear();
+        var pages = new FakeChannel();
+        BridgeHub.Register(pages);
+        try
+        {
+            var replies = new FakeChannel();
+            var data = new DataActions(replies);
+            Assert.True(data.TryHandle(Msg("CreateProject", """{"title":"Cast"}""")));
+            int tlId = replies.LastPayload.GetInt32();
+
+            var character = CharacterRepoTests.MakeCharacter(tlId, "Risha Vale");
+            character.BirthItemId = Guid.NewGuid().ToString();
+            character.DeathItemId = null;
+            var birth = CharacterRepoTests.MakeGeneratedItem(character.BirthItemId, tlId);
+            string Save() => JsonSerializer.Serialize(new { character, droppedItemIds = Array.Empty<string>(), birthItem = birth, deathItem = (object?)null });
+
+            character.ShowOnTimeline = true;
+            Assert.True(data.TryHandle(Msg("SaveCharacterFull", Save())));
+            Assert.Equal("ItemSaved", pages.Last.GetProperty("action").GetString());
+
+            // Off keeps the item (BL-16: what a writer put on it survives) but every read leaves it
+            // out, so a page that has it drawn must drop it as well. It used to get an ItemSaved
+            // and went on drawing it until it was reloaded.
+            pages.Posted.Clear();
+            character.ShowOnTimeline = false;
+            Assert.True(data.TryHandle(Msg("SaveCharacterFull", Save())));
+            var push = Assert.Single(pages.Posted);
+            Assert.Equal("ItemDeleted", push.GetProperty("action").GetString());
+            Assert.Equal(character.BirthItemId, push.GetProperty("payload").GetProperty("ItemId").GetString());
+            Assert.NotNull(new ItemRepo().GetItemById(character.BirthItemId));
+
+            // Every other path that pushes an item goes through the same broadcast: saving the
+            // hidden birth item from the edit window must not bring it back on the canvases.
+            pages.Posted.Clear();
+            string saveItem = JsonSerializer.Serialize(new
+            {
+                item = birth, tagNames = Array.Empty<string>(), characterAppearances = Array.Empty<object>(),
+                storyRefs = Array.Empty<string>(), chapterRefs = Array.Empty<string>(),
+            });
+            Assert.True(data.TryHandle(Msg("SaveItem", saveItem)));
+            Assert.Equal("ItemDeleted", Assert.Single(pages.Posted).GetProperty("action").GetString());
+        }
+        finally { BridgeHub.Clear(); }
+    }
+
+    [Fact]
     public void MiscSettingsRoundTrip()
     {
         using var ctx = new DbTestContext();
