@@ -1,4 +1,4 @@
-import { BackendAPI } from '@/bridge/api'
+import { BackendAPI, logError } from '@/bridge/api'
 import type { LodLevel } from '@/types/models'
 
 // Per-timeline preferences that live in misc_settings (key + timeline_id) rather than in a
@@ -11,9 +11,18 @@ async function loadPref(key: string, timelineId: number): Promise<string | null>
     const res = await BackendAPI.GetMiscSetting(key, timelineId)
     return res?.value ?? null
   } catch (e) {
-    console.error(`[timelinePrefs] loading ${key} failed:`, e)
+    void logError(`timelinePrefs: loading ${key} failed`, e)
     return null
   }
+}
+
+/**
+ * A stored value the app did not write, or no longer understands. The caller falls back to its default;
+ * this puts the value in app.log, with the parse error when there was one.
+ * ponytail: logged, not shown — the five windows reading these share no notice to show it in.
+ */
+function ignored(what: string, raw: string, cause?: unknown) {
+  void logError(`timelinePrefs: ignoring ${what} ${raw}`, cause ?? new Error(`unusable ${what}: ${raw}`))
 }
 
 function savePref(key: string, timelineId: number, value: string) {
@@ -38,9 +47,9 @@ export async function loadSwatches(timelineId: number): Promise<string[]> {
   try {
     const parsed = JSON.parse(raw)
     if (Array.isArray(parsed) && parsed.length === DEFAULT_SWATCHES.length && parsed.every(c => typeof c === 'string' && HEX.test(c))) return parsed
-    console.error('[timelinePrefs] ignoring malformed swatches:', raw)
+    ignored('malformed swatches', raw)
   } catch (e) {
-    console.error('[timelinePrefs] ignoring unparsable swatches:', raw, e)
+    ignored('unparsable swatches', raw, e)
   }
   return [...DEFAULT_SWATCHES]
 }
@@ -60,7 +69,7 @@ export async function loadDefaultLodMask(timelineId: number): Promise<number> {
   if (raw == null) return ALL_LODS_MASK
   const n = Number(raw)
   if (Number.isInteger(n) && n >= 0) return n
-  console.error('[timelinePrefs] ignoring malformed default LOD mask:', raw)
+  ignored('malformed default LOD mask', raw)
   return ALL_LODS_MASK
 }
 
@@ -165,7 +174,7 @@ export async function loadMapTrailLength(timelineId: number): Promise<number> {
   if (raw == null) return DEFAULT_TRAIL_PERCENT
   const n = Number(raw)
   if (Number.isFinite(n) && n >= 0 && n <= 100) return n
-  console.error('[timelinePrefs] ignoring malformed map trail length:', raw)
+  ignored('malformed map trail length', raw)
   return DEFAULT_TRAIL_PERCENT
 }
 
@@ -219,9 +228,9 @@ export async function loadMapCastView(timelineId: number): Promise<MapCastView> 
     try {
       const v = JSON.parse(raw)
       if (typeof v?.query === 'string' && Array.isArray(v.closed) && v.closed.every((k: unknown) => typeof k === 'string')) return v
-      console.error('[timelinePrefs] ignoring malformed cast window view:', raw)
+      ignored('malformed cast window view', raw)
     } catch (e) {
-      console.error('[timelinePrefs] ignoring unparsable cast window view:', raw, e)
+      ignored('unparsable cast window view', raw, e)
     }
   }
   return { query: '', closed: [] }
@@ -245,9 +254,9 @@ export async function loadGroupColours(timelineId: number): Promise<Record<strin
     try {
       const v = JSON.parse(raw)
       if (v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(c => typeof c === 'string' && HEX.test(c))) return v
-      console.error('[timelinePrefs] ignoring malformed group colours:', raw)
+      ignored('malformed group colours', raw)
     } catch (e) {
-      console.error('[timelinePrefs] ignoring unparsable group colours:', raw, e)
+      ignored('unparsable group colours', raw, e)
     }
   }
   return {}

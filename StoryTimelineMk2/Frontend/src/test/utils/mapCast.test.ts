@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { clockKey, listSections, followSection, type CastPerson } from '@/utils/mapCast'
+import { clockKey, listSections, followSection, isTimed, type CastPerson, type ChartId } from '@/utils/mapCast'
 
 const who = (id: string, name: string): CastPerson => ({ id, name, colour: '', next: false, prev: false })
 const cast = [who('m', 'Mira'), who('c', 'Corin'), who('a', 'Ash')]
@@ -39,5 +39,14 @@ describe('clockKey', () => {
     expect(on('ArrowLeft', '<div role="slider"></div>')).toBeNull()
     expect(on(' ', '<input>')).toBeNull()
     expect(on('ArrowRight', '<button></button>')).toBe('ArrowRight')
+  })
+})
+
+describe('isTimed', () => {
+  it('is true for the charts drawn along time, the ones a drag can zoom into', () => {
+    const timed: ChartId[] = ['story', 'strips', 'heat', 'crowd', 'apart', 'weave']
+    const untimed: ChartId[] = ['tables', 'met', 'sankey']
+    expect(timed.every(isTimed)).toBe(true)
+    expect(untimed.some(isTimed)).toBe(false)
   })
 })
