@@ -1,4 +1,5 @@
 import type { TimelineItem, FilterRule, ItemTagLink, ItemCharacterLink, ItemStoryRefLink } from '@/types/models';
+import { logError } from '@/bridge/api';
 
 export interface FilterItemData {
     item: TimelineItem;
@@ -19,13 +20,29 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
     return { r, g, b };
 }
 
-export function matchesRule(rule: FilterRule, data: FilterItemData): boolean {
-    let params: Record<string, any>;
+/**
+ * Each rule's settings, parsed once rather than once per item per recompute. A rule whose settings
+ * cannot be read matches nothing, and is logged the first time rather than on every recompute.
+ * ponytail: never pruned — one entry per distinct rule text in a session; a WeakMap on the rule
+ * object if that ever matters, but the store replaces rule objects on every edit.
+ */
+const parsedParams = new Map<string, Record<string, any> | null>();
+
+function paramsOf(rule: FilterRule): Record<string, any> | null {
+    if (parsedParams.has(rule.ParamsJson)) return parsedParams.get(rule.ParamsJson)!;
+    let params: Record<string, any> | null = null;
     try {
         params = JSON.parse(rule.ParamsJson);
-    } catch {
-        return false;
+    } catch (ex) {
+        void logError(`filterMatcher: the settings of filter "${rule.Label}" (${rule.Id}) could not be read`, ex);
     }
+    parsedParams.set(rule.ParamsJson, params);
+    return params;
+}
+
+export function matchesRule(rule: FilterRule, data: FilterItemData): boolean {
+    const params = paramsOf(rule);
+    if (!params) return false;
 
     const item = data.item;
 
