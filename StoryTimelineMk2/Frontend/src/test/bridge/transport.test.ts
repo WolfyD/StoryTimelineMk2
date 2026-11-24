@@ -279,4 +279,24 @@ describe('bridge transport without WebView2', () => {
 
 		expect(alertMock).toHaveBeenCalledOnce()
 	})
+
+	// A browser-host action that fails (a blocked pop-up, a refused upload) is written to app.log
+	// like every other failure, and the alert names the log — not only the console.
+	it('logs a failed browser-host action to app.log before telling the user', async () => {
+		const { BackendAPI, socket } = await loadBrowserBridge()
+		socket.open()
+		vi.stubGlobal('open', vi.fn(() => null))
+
+		BackendAPI.send('OpenAddEditItemWindow', { timelineId: 1, itemId: 'i1' })
+		await flush()
+
+		const logged = socket.sent.map((s) => JSON.parse(s)).find((m) => m.action === 'LogFrontendError')
+		expect(logged?.payload.context).toContain('OpenAddEditItemWindow')
+		expect(logged?.payload.message).toMatch(/pop-ups/i)
+		socket.deliver({ messageId: logged.messageId, payload: { logPath: 'C:/logs/app.log' } })
+		await flush()
+
+		expect(alertMock).toHaveBeenCalledOnce()
+		expect(alertMock.mock.calls[0]![0]).toContain('C:/logs/app.log')
+	})
 })

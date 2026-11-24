@@ -260,12 +260,10 @@ async function systemFonts(): Promise<string[]> {
 // A tab has no title bar to drive. Fullscreen is the honest reading of "maximize"; minimize
 // and always-on-top have no browser equivalent at all.
 
-function toggleFullscreen() {
+/** A refusal rejects, so the user hears why the button did nothing. */
+function toggleFullscreen(): Promise<void> {
 	// No await before this call: fullscreen needs the click that got us here.
-	const promise = document.fullscreenElement
-		? document.exitFullscreen()
-		: document.documentElement.requestFullscreen()
-	promise.catch((err) => console.warn('[Browser Host] Fullscreen refused by the browser.', err))
+	return document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
 }
 
 function closeWindow() {

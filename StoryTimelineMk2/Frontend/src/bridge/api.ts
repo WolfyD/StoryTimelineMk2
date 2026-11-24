@@ -231,10 +231,9 @@ function runInBrowser(message: BridgeMessage) {
 			if (message.messageId) handleIncoming({ action: message.action, payload, messageId: message.messageId });
 		},
 		(err: Error) => {
-			console.error(`[Browser Host] '${message.action}' failed:`, err);
-			// ponytail: alert() is all a transport has — a toast needs a store and a mounted
-			// component. A blocked pop-up must not fail silently, so crude beats invisible.
-			window.alert(`${message.action} failed:\n\n${err.message}`);
+			// Logged and shown like any other failure. A caller that awaits it and lets it go
+			// reaches the rejection net too; the dedupe in alertFailure keeps that to one alert.
+			void reportError(`Browser Host: ${message.action}`, err);
 			if (message.messageId) pending.get(message.messageId)?.reject(err);
 		}
 	);
