@@ -17,6 +17,11 @@ useAppTheme()
 
 /** Set when the stored year definition would not parse; see `parseYearDefinition`. */
 const loadError = ref<string | null>(null)
+let openFailed = false   // the calendar never arrived: acknowledging closes the window
+function acknowledgeLoadError() {
+    loadError.value = null
+    if (openFailed) BackendAPI.WindowClose()
+}
 
 // F1 / F2 (BL-39)
 const showHelp      = ref(false)
@@ -194,9 +199,14 @@ watch(months, () => {
 }, { deep: true })
 
 // Year → Months: scale all months proportionally when the user edits yearLength directly
-function onYearLengthInput(newVal: number) {
-    if (isNaN(newVal) || newVal < 1) return
-    const oldTotal = months.value.reduce((s, m) => s + m.length, 0)
+function onYearLengthInput(input: HTMLInputElement) {
+    scaleYear(Number(input.value))
+    // A refused entry (blank, 0) leaves yearLength as it was, so Vue would not repaint the field.
+    input.value = String(yearLength.value)
+}
+function scaleYear(newVal: number) {
+    if (!(newVal >= 1)) return
+    const oldTotal = months.value.reduce((s, m) => s + (Number(m.length) || 0), 0)   // '' as in the watcher above
     if (months.value.length === 0 || oldTotal === 0) {
         yearLength.value = newVal
         return
@@ -344,9 +354,10 @@ function parseFraction(str: string): number {
     return parseFloat(s)
 }
 
-function updateStepFraction(lod: LodLevel, str: string) {
-    const v = parseFraction(str)
+function updateStepFraction(lod: LodLevel, input: HTMLInputElement) {
+    const v = parseFraction(input.value)
     if (!isNaN(v) && v >= 0) lod.stepFraction = v
+    input.value = toFraction(lod.stepFraction)   // a refused entry would otherwise stay on screen
 }
 
 /**
@@ -389,7 +400,7 @@ watch(weekLength, (newLen) => {
     dayNames.value.splice(newLen)
     dayShortNames.value.splice(newLen)
     weekendDays.value = weekendDays.value.filter(d => d < newLen)
-})
+}, { immediate: true })   // a new calendar's names start as Day n too, not as holes that save as null
 
 // ---- Auto-sync LOD step fractions when not manually edited ----
 watch([months, hasSeasons, seasons, hasWeekDef, weekLength, yearLength], () => {
@@ -461,7 +472,19 @@ function parseYearDefinition(json: string) {
 // ---- Load ----
 onMounted(async () => {
     if (!isNew && calendarIdParam) {
-        const cal = await BackendAPI.GetCalendarById(calendarIdParam)
+        let cal
+        try {
+            cal = await BackendAPI.GetCalendarById(calendarIdParam)
+        } catch (e) {
+            // The form is never shown: it would be blank, and a Save would write the blanks over it.
+            void logError('CalendarApp: loading the calendar failed', e)
+            openFailed = true
+            loadError.value = `This calendar could not be opened: ${e instanceof Error ? e.message : String(e)}
+
+` +
+                'The editor will close, so nothing is saved over it.'
+            return
+        }
         if (cal) {
             calId.value = cal.Id
             lodProfileId.value = cal.LodProfileId
@@ -729,7 +752,7 @@ function toggleWeekend(d: number) {
                       type="text"
                       class="tbl-input step-input frac-input"
                       :value="toFraction(lod.stepFraction)"
-                      @change="updateStepFraction(lod, ($event.target as HTMLInputElement).value); lodManuallyEdited = true"
+                      @change="updateStepFraction(lod, $event.target as HTMLInputElement); lodManuallyEdited = true"
                     />
                     <input
                       v-else
@@ -810,7 +833,7 @@ function toggleWeekend(d: number) {
               <div class="field flex-1">
                 <label>Year Length (days)</label>
                 <input type="number" :value="yearLength" min="1" style="width:100px"
-                  @change="onYearLengthInput(Number(($event.target as HTMLInputElement).value))" />
+                  @change="onYearLengthInput($event.target as HTMLInputElement)" />
                 <span v-if="months.length > 0" class="year-hint">auto-computed · edit to scale months</span>
               </div>
               <label class="toggle-label">
@@ -948,7 +971,7 @@ function toggleWeekend(d: number) {
                   <input type="checkbox" v-model="seasonsHaveShortName" />
                   Short names
                 </label>
-                <button class="btn btn-secondary btn-sm" @click="openSeasonDoyModal" :disabled="seasons.length === 0" data-tip="Auto-calculate season start/end days">Auto DOY</button>
+                <button class="btn btn-secondary btn-sm" @click="openSeasonDoyModal" :disabled="seasons.length === 0 || yearLength < 1" data-tip="Auto-calculate season start/end days">Auto DOY</button>
               </div>
               <table class="data-table mt-8">
                 <thead>
@@ -1058,8 +1081,8 @@ function toggleWeekend(d: number) {
     :message="loadError"
     confirm-label="I understand"
     hide-cancel
-    @confirm="loadError = null"
-    @cancel="loadError = null"
+    @confirm="acknowledgeLoadError"
+    @cancel="acknowledgeLoadError"
   />
   <HoverTip />
 </template>
