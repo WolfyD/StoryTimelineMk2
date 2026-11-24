@@ -15,6 +15,18 @@ public class WebViewChannelTests
         public void Post(string json) { lock (Calls) Calls.Add((json, Environment.CurrentManagedThreadId)); }
     }
 
+    /// <summary>Runs <paramref name="post"/> on a thread that is surely not this one. Blocking on a
+    /// Task.Run can inline it onto the waiting thread, which is the window's own: the hop under test
+    /// was then skipped, and the closed-window test failed about one run in four.</summary>
+    private static bool OffThread(Func<bool> post)
+    {
+        bool posted = false;
+        var thread = new Thread(() => posted = post());
+        thread.Start();
+        thread.Join();
+        return posted;
+    }
+
     [Fact]
     public void AMessageFromThePumpIsPostedOnTheWindowsThread()
     {
@@ -24,7 +36,7 @@ public class WebViewChannelTests
         _ = window.Handle;
         var channel = new WebViewChannel(poster.Post, window);
 
-        Assert.True(Task.Run(() => channel.Post(new { action = "Ping" })).Result);
+        Assert.True(OffThread(() => channel.Post(new { action = "Ping" })));
         Application.DoEvents();
 
         var call = Assert.Single(poster.Calls);
@@ -45,7 +57,7 @@ public class WebViewChannelTests
         var channel = new WebViewChannel(poster.Post, window);
         window.Dispose();
 
-        Assert.False(Task.Run(() => channel.Post(new { action = "Ping" })).Result);
+        Assert.False(OffThread(() => channel.Post(new { action = "Ping" })));
         Application.DoEvents();
         Assert.Empty(poster.Calls);
 
