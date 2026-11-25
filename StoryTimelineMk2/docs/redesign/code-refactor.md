@@ -238,14 +238,14 @@ The page keeps the header, the dates and details sections, images, keyboard hand
 | --- | --- | --- |
 | `composables/useYearDefinition.ts` | 230 | calendarDef `parseCalendarConfig` covers months, seasons and memorable days but drops month short names and day names, so it is not a drop-in |
 | `composables/useLodProfile.ts` | 170 | — |
-| `utils/lodFractions.ts` | 35 | `toFraction`, `parseFraction` |
+| ~~`utils/lodFractions.ts`~~ done 5c (2026-11-25), with its own test | 35 | `toFraction`, `parseFraction` |
 | `components/CalendarLodSection.vue` | 125 + CSS | its edits must still set `lodManuallyEdited` |
 | `components/CalendarSection.vue` | 25 | the collapsible header, info button and help bubble that repeat six times; SettingHint is the nearest piece but tips on hover where this toggles on click |
 | the season dialog on `BaseModal` / `useModal` | — | replaces the inline `backdropClose` markup |
 
 `SEASON_PALETTE` and `seasonSegments` are copied in CalendarPanel.vue (7, 98–105); `SEASON_PALETTE` again in CalendarViewModal.vue:36.
 
-**Riskiest coupling.** The watcher at 394–398 runs from the year structure into the LOD profile, skipped when `lodManuallyEdited` is set, and inline template handlers set that flag (721, 732, 741–742). `isScalingMonths` is a plain `let` shared by three sites and reset on `nextTick`; `lodAbsentKeys` is a non-reactive `Set` filled in `onMounted`. The default four-level LOD array appears twice (`onMounted` and `autoSetLod` 110–115). `buildYearDefinition` reads about fourteen refs. `save` and `exportCalendar` duplicate validation and error handling. The year JSON is parsed by hand in four places: here, CalendarViewModal 44–64, YearCalendarApp 46–62 and calendarDef.
+**Riskiest coupling.** The watcher at 394–398 runs from the year structure into the LOD profile, skipped when `lodManuallyEdited` is set, and inline template handlers set that flag (721, 732, 741–742). `isScalingMonths` is a plain `let` shared by three sites and reset on `nextTick`; `lodAbsentKeys` is a non-reactive `Set` filled in `onMounted`. ~~The default four-level LOD array appears twice~~ (one `yearAndWider()` since 5c). `buildYearDefinition` reads about fourteen refs. `save` and `exportCalendar` duplicate validation and error handling. The year JSON is parsed by hand in four places: here, CalendarViewModal 44–64, YearCalendarApp 46–62 and calendarDef.
 
 **Tests.** `test/pages/CalendarApp.test.ts` (415 lines) covers render, `autoSetLod` and fractions, `lodManuallyEdited`, sync order, save validation, the export payload, `applySeasonDOY`, memorable days, the YearDefinition JSON and `seasonSegments`. **It reads 21 setup names through `wrapper.vm`** (`seasons` 17×, `memorableDays` 13×, `lodLevels` 12×, `addMemorableDay` 9×), so the composables' returns must be destructured back into the page's setup scope. Also e2e-real calendar.spec.ts and calendar-switching.spec.ts.
 
@@ -259,8 +259,8 @@ The page keeps the header, the dates and details sections, images, keyboard hand
 
 | Piece | ~Lines | Reuses / notes |
 | --- | --- | --- |
-| `utils/layoutDefaults.ts` | 95 | `initLayout(ls)` |
-| `utils/hexAlpha.ts` + `composables/useAlphaColors.ts` | 60 | nothing to reuse: timelinePrefs `HEX` is the only shared colour regex |
+| ~~`utils/layoutDefaults.ts`~~ done 5c (2026-11-25): `initLayout`, `expandShortHex`, `parseHexAlpha`, `buildHexAlpha` in one file with its own test, not a separate `hexAlpha.ts` | 95 | `initLayout(ls)` |
+| `composables/useAlphaColors.ts` — not done: `alphaPairs` and its watchers write `localLayout`, so it stays with the draft | 60 | nothing to reuse: timelinePrefs `HEX` is the only shared colour regex |
 | `composables/useSettingsDraft.ts` | 110 | timelinePrefs `loadSwatches`/`saveSwatches`, `loadDefaultLodMask`/`saveDefaultLodMask`, `lodMaskSummary` |
 | `composables/useSettingsSearch.ts` | 35 | — |
 | `SettingsGeneralTab` 110 · `SettingsCanvasTab` 215 · `SettingsOverlaysTab` 140 · `SettingsPanelsTab` 145 | 610 | props `local`, `localLayout`, `alphaPairs`, mutated in place; General emits `edit-swatches` and `pick-lod`; SettingHint, FontPicker |

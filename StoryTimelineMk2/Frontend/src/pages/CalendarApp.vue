@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { toFraction, parseFraction } from '@/utils/lodFractions'
 import { ref, watch, onMounted, computed, nextTick } from 'vue'
 import { BackendAPI, logError } from '@/bridge/api'
 import { useAppTheme } from '@/utils/useAppTheme'
@@ -111,13 +112,16 @@ function removeLodLevelManual(i: number) {
     lodLevels.value.splice(i, 1)
 }
 
+/** The four levels every calendar has, years and wider; a fresh array each time, since the editor changes it. */
+const yearAndWider = (): LodLevel[] => [
+    { index: 0, formatKey: 'MILLENNIA', stepFraction: 1000 },
+    { index: 1, formatKey: 'CENTURIES', stepFraction: 100 },
+    { index: 2, formatKey: 'DECADES',   stepFraction: 10 },
+    { index: 3, formatKey: 'YEARS',     stepFraction: 1 },
+]
+
 function autoSetLod() {
-    const levels: LodLevel[] = [
-        { index: 0, formatKey: 'MILLENNIA', stepFraction: 1000 },
-        { index: 1, formatKey: 'CENTURIES', stepFraction: 100 },
-        { index: 2, formatKey: 'DECADES',   stepFraction: 10 },
-        { index: 3, formatKey: 'YEARS',     stepFraction: 1 },
-    ]
+    const levels = yearAndWider()
     if (hasSeasons.value && seasons.value.length > 0)
         levels.push({ index: levels.length, formatKey: 'SEASONS', stepFraction: 1 / seasons.value.length })
     if (months.value.length > 0)
@@ -324,36 +328,6 @@ function removeMemorableDayById(id: string) {
     if (i >= 0) removeMemorableDay(i)
 }
 
-// ---- Fraction conversion ----
-function toFraction(value: number): string {
-    if (!isFinite(value) || value === 0) return '0'
-    if (Number.isInteger(value)) return String(value)
-    const neg = value < 0
-    value = Math.abs(value)
-    let h1 = 1, h2 = 0, k1 = 0, k2 = 1, b = value
-    for (let i = 0; i < 64; i++) {
-        const a = Math.floor(b)
-        const h = a * h1 + h2
-        const k = a * k1 + k2
-        if (Math.abs(h / k - value) < 1e-9 || k > 100_000) {
-            return k === 1 ? `${neg ? '-' : ''}${h}` : `${neg ? '-' : ''}${h}/${k}`
-        }
-        b = 1 / (b - a); h2 = h1; h1 = h; k2 = k1; k1 = k
-    }
-    return String(neg ? -value : value)
-}
-
-function parseFraction(str: string): number {
-    const s = str.trim()
-    const slash = s.indexOf('/')
-    if (slash !== -1) {
-        const num = parseFloat(s.slice(0, slash))
-        const den = parseFloat(s.slice(slash + 1))
-        return isNaN(num) || isNaN(den) || den === 0 ? NaN : num / den
-    }
-    return parseFloat(s)
-}
-
 function updateStepFraction(lod: LodLevel, input: HTMLInputElement) {
     const v = parseFraction(input.value)
     if (!isNaN(v) && v >= 0) lod.stepFraction = v
@@ -515,12 +489,7 @@ onMounted(async () => {
         }
     } else {
         months.value = Array.from({ length: 12 }, (_, i) => ({ name: `Month ${i + 1}`, shortName: `M${i + 1}`, length: 30, season: 0 }))
-        lodLevels.value = [
-            { index: 0, formatKey: 'MILLENNIA', stepFraction: 1000 },
-            { index: 1, formatKey: 'CENTURIES', stepFraction: 100 },
-            { index: 2, formatKey: 'DECADES',   stepFraction: 10 },
-            { index: 3, formatKey: 'YEARS',     stepFraction: 1 },
-        ]
+        lodLevels.value = yearAndWider()
     }
     isLoading.value = false
 })
