@@ -145,10 +145,13 @@ export async function openTimelinePage(
       await page.evaluate(() => {
         window.chrome!.webview!.postMessage({ action: 'WindowClose', payload: null })
       })
-      await page.waitForEvent('close', { timeout: 3000 }).catch(() => {})
     } catch {
       // page may already be closing or detached — ignore
     }
+    // Wait until it is really gone. This used to give up silently after 3 s, and a window still
+    // closing was then the "timeline" waitForNewPage and findPageByRole handed the test, which
+    // lost its flyout or panel when the window finished closing (the About/Help flakes).
+    await expect.poll(() => page.isClosed(), { timeout: 10_000, message: 'an earlier timeline window would not close' }).toBe(true)
   }
 
   await closeModals(mainPage)
