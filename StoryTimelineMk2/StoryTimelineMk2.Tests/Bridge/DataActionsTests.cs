@@ -392,4 +392,34 @@ public class DataActionsTests
         Assert.Equal(error, ex.Message);
         Assert.Empty(channel.Posted);
     }
+
+    [Theory]
+    // A title is not a path: both hosts strip what a file name cannot hold, and keep the rest.
+    [InlineData("Book 1: Origins/Part 2", "Book 1 OriginsPart 2")]
+    [InlineData("Moon/Sun", "MoonSun")]
+    [InlineData("  ", "export")]
+    [InlineData("?*|", "export")]
+    public void AnExportIsNamedAfterItsTitle_WithoutWhatAFileNameCannotHold(string title, string expected)
+        => Assert.Equal(expected, FileNames.Safe(title));
+
+    [Fact]
+    public void OnlyTheFourExportsAreExports_AndABadPayloadFailsBeforeAnythingIsWritten()
+    {
+        Assert.Null(Exports.For(Msg("GetAllTimelines")));
+        // Read before the save dialog, so the failure lands in the dispatcher's net and is answered.
+        var ex = Assert.Throws<ArgumentException>(() => Exports.For(Msg("ExportTimeline")));
+        Assert.Equal("ExportTimeline needs 'id', and it was not sent.", ex.Message);
+    }
+
+    [Fact]
+    public void AStoredCalendarExportsToThePathTheDialogChose()
+    {
+        using var ctx = new DbTestContext();
+        var export = Exports.For(Msg("ExportCalendar", """{"id":"cal_default_gregorian"}"""))!;
+        Assert.EndsWith(".json", export.FileName);
+
+        string path = Path.Combine(ctx.TempDir, "chosen.json");
+        export.WriteTo(path);
+        Assert.Equal(CalendarExporter.Format, JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("format").GetString());
+    }
 }

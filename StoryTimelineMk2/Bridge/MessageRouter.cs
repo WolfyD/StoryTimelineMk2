@@ -175,8 +175,8 @@ namespace StoryTimelineMk2.Bridge
                 case "AddImageToItem":          HandleAddImageToItem(message); break;
                 case "SetCharacterPortrait":    HandleSetCharacterPortrait(message); break;
                 case "SetMapPicture":           HandleSetMapPicture(message); break;
-                case "ExportTimeline":          HandleExportTimeline(message); break;
-                case "ExportSessionChanges":    HandleExportSessionChanges(message); break;
+                case "ExportTimeline":          SaveExport(message, "Export Timeline"); break;
+                case "ExportSessionChanges":    SaveExport(message, "Export session changes"); break;
                 case "BrowseAndPreviewSessionChanges": HandleBrowseAndPreviewSessionChanges(message); break;
                 case "GetSystemFonts":          HandleGetSystemFonts(message); break;
 
@@ -190,7 +190,7 @@ namespace StoryTimelineMk2.Bridge
                 case "WindowSetTopMost":        HandleWindowSetTopMost(message); break;
 
                 // Calendar actions
-                case "ExportCalendar":              HandleExportCalendar(message); break;
+                case "ExportCalendar":              SaveExport(message, "Export calendar"); break;
                 case "ImportCalendar":              HandleImportCalendar(message); break;
                 case "OpenCalendarEditorWindow":    HandleOpenCalendarEditorWindow(message); break;
 
@@ -216,7 +216,7 @@ namespace StoryTimelineMk2.Bridge
                 // App-level settings
                 case "BrowseDataFolder":  HandleBrowseDataFolder(message); break;
                 case "OpenDataFolder":  HandleOpenDataFolder(message); break;
-                case "ExportFullDB":                HandleExportFullDB(message); break;
+                case "ExportFullDB":                SaveExport(message, "Export full database"); break;
                 case "BrowseAndPreviewImport":      HandleBrowseAndPreviewImport(message); break;
                 case "OpenBackupsFolder":           HandleOpenBackupsFolder(message); break;
                 case "BrowseAndPreviewTimelineImport": HandleBrowseAndPreviewTimelineImport(message); break;
@@ -424,58 +424,34 @@ namespace StoryTimelineMk2.Bridge
             ReplyToVue(message.MessageId, fonts);
         }
 
-        private void HandleExportTimeline(BridgeMessage message)
+        /// <summary>
+        /// The four exports (R-D5): what to write and the name to suggest come from the shared
+        /// <see cref="Exports"/>, read before the dialog so a bad payload fails inside Dispatch's net;
+        /// this host only asks where.
+        /// </summary>
+        private void SaveExport(BridgeMessage message, string title)
         {
-            int  id         = message.Payload.GetProperty("id").GetInt32();
-            bool includeIds = message.Payload.TryGetProperty("includeIds", out var ip) && ip.GetBoolean();
-            bool inclMedia  = message.Payload.TryGetProperty("includeMedia", out var im) && im.GetBoolean();
-            // BL-15 phase 3: set from an appearances window, where the export is that one character's.
-            string? characterId = message.Payload.TryGetProperty("characterId", out var cp) && cp.ValueKind == JsonValueKind.String
-                ? cp.GetString()
-                : null;
+            var export = Exports.For(message) ?? throw new InvalidOperationException($"{message.Action} is not an export.");
+            string ext = Path.GetExtension(export.FileName);
+            string filter = ext switch
+            {
+                ".stlm"   => "Story Timeline files (*.stlm)|*.stlm",
+                ".stlc"   => "Story Timeline changes (*.stlc)|*.stlc",
+                ".sqlite" => "SQLite database (*.sqlite)|*.sqlite",
+                _         => "Calendar JSON (*.json)|*.json",
+            } + "|All files (*.*)|*.*";
 
-            var timeline = new TimelineRepo().GetTimelineById(id);
-            string name = string.IsNullOrEmpty(characterId)
-                ? timeline.Title
-                : $"{timeline.Title} - {new CharacterRepo().GetCharacter(characterId)?.Name ?? "character"}";
-            string safeName = string.Concat(name.Split(Path.GetInvalidFileNameChars()));
-
-            AfterDialog(message, "ExportTimeline",
+            AfterDialog(message, message.Action,
                 () => Pick(new SaveFileDialog
                 {
-                    Title      = "Export Timeline",
-                    Filter     = "Story Timeline files (*.stlm)|*.stlm|All files (*.*)|*.*",
-                    FileName   = $"{safeName}.stlm",
-                    DefaultExt = "stlm",
+                    Title      = title,
+                    Filter     = filter,
+                    FileName   = export.FileName,
+                    DefaultExt = ext.TrimStart('.'),
                 }),
                 path =>
                 {
-                    TimelineExporter.ExportToZip(id, path, includeIds, inclMedia, characterId);
-                    return new { status = "ok", path };
-                });
-        }
-
-        /// <summary>BL-33: writes the chosen days' net changes to a .stlc file.</summary>
-        private void HandleExportSessionChanges(BridgeMessage message)
-        {
-            int id = message.Payload.GetProperty("timelineId").GetInt32();
-            // Read before the dialog: a bad payload has to fail here, inside Dispatch's net, not in
-            // the callback where nothing answers the page.
-            var days = SessionChanges.DaysFrom(message.Payload);
-            var timeline = new TimelineRepo().GetTimelineById(id);
-            string safeName = string.Concat(timeline.Title.Split(Path.GetInvalidFileNameChars()));
-
-            AfterDialog(message, "ExportSessionChanges",
-                () => Pick(new SaveFileDialog
-                {
-                    Title      = "Export session changes",
-                    Filter     = "Story Timeline changes (*.stlc)|*.stlc|All files (*.*)|*.*",
-                    FileName   = $"{safeName} - {DateTime.Now:yyyy-MM-dd}.stlc",
-                    DefaultExt = "stlc",
-                }),
-                path =>
-                {
-                    SessionChanges.Write(id, path, days);
+                    export.WriteTo(path);
                     return new { status = "ok", path };
                 });
         }
@@ -492,41 +468,6 @@ namespace StoryTimelineMk2.Bridge
         // -----------------------------------------------------------------------
         // Calendar handlers
         // -----------------------------------------------------------------------
-
-        /// <summary>
-        /// Payload is either <c>{ id }</c> (manager: export the stored calendar) or
-        /// <c>{ calendar }</c> (editor: export the on-screen state, same shape as SaveCalendar).
-        /// </summary>
-        private void HandleExportCalendar(BridgeMessage message)
-        {
-            CalendarItem cal;
-            try
-            {
-                cal = message.Payload.TryGetProperty("calendar", out var calProp)
-                    ? JsonSerializer.Deserialize<CalendarItem>(calProp.GetRawText(), _jsonOpts) ?? throw new Exception("Invalid calendar payload.")
-                    : new CalendarRepo().GetCalendarById(message.Payload.GetProperty("id").GetString()!);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("ExportCalendar", ex);
-                ReplyToVue(message.MessageId, new { status = "error", message = ex.Message });
-                return;
-            }
-
-            AfterDialog(message, "ExportCalendar",
-                () => Pick(new SaveFileDialog
-                {
-                    Title      = "Export calendar",
-                    Filter     = "Calendar JSON (*.json)|*.json|All files (*.*)|*.*",
-                    FileName   = string.Join("_", (cal.Name is { Length: > 0 } n ? n : "calendar").Split(Path.GetInvalidFileNameChars())) + ".json",
-                    DefaultExt = "json",
-                }),
-                path =>
-                {
-                    File.WriteAllText(path, CalendarExporter.ToJson(cal));
-                    return new { status = "ok", path };
-                });
-        }
 
         private void HandleImportCalendar(BridgeMessage message)
             => AfterDialog(message, "ImportCalendar",
@@ -1016,35 +957,6 @@ namespace StoryTimelineMk2.Bridge
         private void HandleOpenDataFolder(BridgeMessage message)
         {
             System.Diagnostics.Process.Start("explorer.exe", AppConfig.Instance.DataRoot);
-        }
-
-        private void HandleExportFullDB(BridgeMessage message)
-        {
-            // With media the export is a .stlm archive, the same format a media backup writes;
-            // without it, the plain .sqlite it has always been.
-            bool includeMedia = message.Payload.TryGetProperty("includeMedia", out var im) && im.GetBoolean();
-
-            string stamp = $"{DateTime.Now:yyyyMMdd_HHmmss}";
-
-            AfterDialog(message, "ExportFullDB",
-                () => Pick(new SaveFileDialog
-                {
-                    Title      = "Export full database",
-                    Filter     = includeMedia
-                        ? "Story Timeline archive (*.stlm)|*.stlm|All files (*.*)|*.*"
-                        : "SQLite database (*.sqlite)|*.sqlite|All files (*.*)|*.*",
-                    FileName   = includeMedia ? $"timeline_export_{stamp}.stlm" : $"timeline_export_{stamp}.sqlite",
-                    DefaultExt = includeMedia ? "stlm" : "sqlite",
-                }),
-                path =>
-                {
-                    if (includeMedia)
-                        BackupService.WriteArchive(path);
-                    else
-                        // Not File.Copy: rows still in the -wal would be left out of the copy.
-                        new ItemRepo().VacuumInto(path);
-                    return new { status = "ok", path };
-                });
         }
 
         private void HandleBrowseAndPreviewImport(BridgeMessage message)
