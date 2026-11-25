@@ -8,7 +8,7 @@ import type { Stage } from 'konva/lib/Stage';
 import { BackendAPI } from '@/bridge/api';
 import { canvasColor, textHalo } from '@/utils/canvasTheme';
 import { characterAbsolute } from '@/utils/characterItems';
-import { PhTreeStructure, PhUserCircle, PhUserFocus } from '@phosphor-icons/vue';
+import TimelineContextMenu, { type ContextMenuState } from './TimelineContextMenu.vue';
 
 import {
 	BREAK_TICKS, absoluteToVisual, visualToAbsolute, clampYear,
@@ -201,7 +201,7 @@ const contextMenu = reactive({
     isOpen: false,
     x: 0,
     y: 0,
-    type: 'canvas', // 'canvas' | 'item' | 'boundary'
+    type: 'addItems' as ContextMenuState['type'],
     itemId: null as string | null,
     itemTitle: '',
     absoluteTime: 0,
@@ -227,16 +227,10 @@ const showMeasureOverlay = computed(() =>
     store.showMeasureInTimeline && (measureFromX.value !== null || measureToX.value !== null)
 );
 
-function setCanvasDistancePoint(which: 'from' | 'to') {
-    if (which === 'from') store.setDistanceFrom(contextMenu.absoluteTime);
-    else store.setDistanceTo(contextMenu.absoluteTime);
-    store.setNotesDistanceTab('distance');
-    closeContextMenu();
-}
-
-function setItemDistancePoint(which: 'from' | 'to' | 'both') {
-    if (which === 'from' || which === 'both') store.setDistanceFrom(contextMenu.itemAbsoluteStart);
-    if (which === 'to'   || which === 'both') store.setDistanceTo(contextMenu.itemAbsoluteEnd);
+function setDistancePoint(which: 'from' | 'to' | 'both') {
+    const onItem = contextMenu.type === 'item';
+    if (which !== 'to')   store.setDistanceFrom(onItem ? contextMenu.itemAbsoluteStart : contextMenu.absoluteTime);
+    if (which !== 'from') store.setDistanceTo(onItem ? contextMenu.itemAbsoluteEnd : contextMenu.absoluteTime);
     store.setNotesDistanceTab('distance');
     closeContextMenu();
 }
@@ -1917,9 +1911,10 @@ onMounted(() => {
     renderWithDimming(props.layoutSettings);
     updateCurrentYearInStore(true);
 
-    const positionMenu = (clientX: number, clientY: number, menuW = 230, menuH = 320) => {
-        contextMenu.x = Math.min(clientX, window.innerWidth  - menuW - 4);
-        contextMenu.y = Math.min(clientY, window.innerHeight - menuH - 4);
+    // Where it opens; TimelineContextMenu pulls it on screen once it is drawn.
+    const positionMenu = (clientX: number, clientY: number) => {
+        contextMenu.x = clientX;
+        contextMenu.y = clientY;
     };
 
     const resolveTimeAtPos = (posX: number, shiftKey: boolean) => {
@@ -1955,7 +1950,7 @@ onMounted(() => {
             contextMenu.type = 'boundary';
             contextMenu.itemId = itemId;
             contextMenu.boundaryLabel = bItem && getTypeId(bItem) === 8 ? 'Timeline Start' : 'Timeline End';
-            positionMenu(e.evt.clientX, e.evt.clientY, 200, 120);
+            positionMenu(e.evt.clientX, e.evt.clientY);
         } else if (targetId && !isRefHit && (targetId.startsWith('box-') || targetId.startsWith('label-') || targetId.startsWith('stem-') || targetId.startsWith('bookmark-'))) {
             const itemId = targetId.split('-').slice(1).join('-');
             const clickedItem = store.items.find(i => getId(i) === itemId);
@@ -1965,12 +1960,12 @@ onMounted(() => {
             contextMenu.itemTypeId = clickedItem ? getTypeId(clickedItem) : 1;
             contextMenu.itemAbsoluteStart = clickedItem ? (getAbsoluteStart(clickedItem) ?? 0) : 0;
             contextMenu.itemAbsoluteEnd   = clickedItem ? (getAbsoluteEnd(clickedItem)   ?? contextMenu.itemAbsoluteStart) : 0;
-            positionMenu(e.evt.clientX, e.evt.clientY, 200, 120);
+            positionMenu(e.evt.clientX, e.evt.clientY);
         } else {
             // Empty canvas right-click → all item types + special
             contextMenu.type = 'addItems';
             contextMenu.itemId = null;
-            positionMenu(e.evt.clientX, e.evt.clientY, 220, 380);
+            positionMenu(e.evt.clientX, e.evt.clientY);
         }
 
         hideCursor();
@@ -2001,7 +1996,7 @@ onMounted(() => {
             contextMenu.type = 'boundary';
             contextMenu.itemId = itemId;
             contextMenu.boundaryLabel = bItem && getTypeId(bItem) === 8 ? 'Timeline Start' : 'Timeline End';
-            positionMenu(e.evt.clientX, e.evt.clientY, 200, 120);
+            positionMenu(e.evt.clientX, e.evt.clientY);
             hideCursor();
             e.evt.stopPropagation();
             contextMenu.isOpen = true;
@@ -2237,130 +2232,21 @@ defineExpose({
         </svg>
     </div>
 
-    <!-- Context menu teleported to body so it escapes canvas overflow/z-index -->
-    <Teleport to="body">
-        <!-- Backdrop: catches outside clicks to close menu -->
-        <div v-if="contextMenu.isOpen"
-             class="context-menu-backdrop"
-             @mousedown.stop="closeContextMenu"
-             @contextmenu.stop.prevent="closeContextMenu">
-        </div>
-
-        <div v-if="contextMenu.isOpen"
-             class="context-menu"
-             :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
-             @click.stop
-             @contextmenu.stop.prevent>
-
-            <!-- Right-click on empty canvas: add item types + special submenu -->
-            <template v-if="contextMenu.type === 'addItems'">
-                <template v-if="!store.readOnly">
-                <button class="menu-item" @click="emit('addItem', 1, contextMenu.absoluteTime, store.currentLodIndex); closeContextMenu()">
-                    <i class="ri-calendar-event-fill"></i> Event
-                </button>
-                <button class="menu-item" @click="emit('addItem', 2, contextMenu.absoluteTime, store.currentLodIndex); closeContextMenu()">
-                    <i class="ri-calendar-2-fill"></i> Period
-                </button>
-                <button class="menu-item" @click="emit('addItem', 3, contextMenu.absoluteTime, store.currentLodIndex); closeContextMenu()">
-                    <i class="ri-hourglass-fill"></i> Age
-                </button>
-                <button class="menu-item" @click="emit('addItem', 4, contextMenu.absoluteTime, store.currentLodIndex); closeContextMenu()">
-                    <i class="ri-image-fill"></i> Picture
-                </button>
-                <button class="menu-item" @click="emit('addItem', 5, contextMenu.absoluteTime, store.currentLodIndex); closeContextMenu()">
-                    <i class="ri-sticky-note-fill"></i> Note
-                </button>
-                <div class="menu-separator"></div>
-                </template>
-                <button class="menu-item dist-from" @click="setCanvasDistancePoint('from')">
-                    <i class="ri-map-pin-2-fill"></i> Distance – From
-                </button>
-                <button class="menu-item dist-to" @click="setCanvasDistancePoint('to')">
-                    <i class="ri-map-pin-time-fill"></i> Distance – To
-                </button>
-                <template v-if="!store.readOnly">
-                <div class="menu-separator"></div>
-                <!-- Special flyout submenu -->
-                <div class="has-submenu">
-                    <div class="menu-item menu-item--special">
-                        <i class="ri-magic-line"></i> Special
-                        <i class="ri-arrow-right-s-line submenu-arrow"></i>
-                    </div>
-                    <div class="submenu">
-                        <button class="menu-item" @click="addBookmark(contextMenu.absoluteTime)">
-                            <i class="ri-bookmark-fill"></i> Bookmark
-                        </button>
-                        <button class="menu-item" :class="{ 'menu-item--disabled': hasTimelineStart }" :disabled="hasTimelineStart" @click="addBoundaryItem(8, contextMenu.absoluteTime)">
-                            <i class="fas ri-quill-pen-ai-fill"></i> Timeline Start
-                        </button>
-                        <button class="menu-item" :class="{ 'menu-item--disabled': hasTimelineEnd }" :disabled="hasTimelineEnd" @click="addBoundaryItem(9, contextMenu.absoluteTime)">
-                            <i class="ri-book-fill"></i> Timeline End
-                        </button>
-                    </div>
-                </div>
-                </template>
-            </template>
-
-            <!-- Right-click / left-click on boundary flag: remove -->
-            <template v-else-if="contextMenu.type === 'boundary'">
-                <div class="menu-header">{{ contextMenu.boundaryLabel }}</div>
-                <button class="menu-item danger" @click="removeBoundaryItem(contextMenu.itemId!)">
-                    <i class="ri-delete-bin-line"></i> Remove marker
-                </button>
-            </template>
-
-            <!-- Right-click on item -->
-            <template v-else-if="contextMenu.type === 'item'">
-                <div class="menu-header" :data-tip="contextMenu.itemTitle">{{ contextMenu.itemTitle }}</div>
-                <template v-if="!store.readOnly">
-                <button class="menu-item" @click="emit('itemClick', contextMenu.itemId!); closeContextMenu()">
-                    <i class="ri-edit-line"></i> Edit
-                </button>
-                <button
-                    v-if="contextMenu.itemTypeId === 7"
-                    class="menu-item"
-                    @click="emit('editCharacter', contextMenu.itemId!); closeContextMenu()"
-                >
-                    <PhUserCircle :size="16" /> Edit character
-                </button>
-                <div class="menu-separator"></div>
-                </template>
-                <!-- Outside the read-only guard: it only ever opens another read-only window. -->
-                <button
-                    v-if="contextMenu.itemTypeId === 7"
-                    class="menu-item"
-                    @click="emit('characterTimeline', contextMenu.itemId!); closeContextMenu()"
-                >
-                    <PhUserFocus :size="16" /> Their timeline
-                </button>
-                <button
-                    v-if="contextMenu.itemTypeId === 7"
-                    class="menu-item"
-                    @click="emit('familyTree', contextMenu.itemId!); closeContextMenu()"
-                >
-                    <PhTreeStructure :size="16" /> Family tree
-                </button>
-                <button class="menu-item dist-from" @click="setItemDistancePoint('from')">
-                    <i class="ri-map-pin-2-fill"></i> Distance – From
-                </button>
-                <button class="menu-item dist-to" @click="setItemDistancePoint('to')">
-                    <i class="ri-map-pin-time-fill"></i> Distance – To
-                </button>
-                <template v-if="contextMenu.itemTypeId === 2 || contextMenu.itemTypeId === 3">
-                    <button class="menu-item dist-both" @click="setItemDistancePoint('both')">
-                        <i class="ri-ruler-2-line"></i> Calculate Distance
-                    </button>
-                </template>
-                <template v-if="!store.readOnly">
-                <div class="menu-separator"></div>
-                <button class="menu-item danger" @click="deleteItem(contextMenu.itemId!)">
-                    <i class="ri-delete-bin-line"></i> Delete
-                </button>
-                </template>
-            </template>
-
-        </div>
-    </Teleport>
+    <!-- Teleported to body so it escapes the canvas's overflow and z-index -->
+    <TimelineContextMenu v-if="contextMenu.isOpen"
+        :menu="contextMenu" :read-only="store.readOnly"
+        :has-timeline-start="hasTimelineStart" :has-timeline-end="hasTimelineEnd"
+        @close="closeContextMenu"
+        @add-item="t => { emit('addItem', t, contextMenu.absoluteTime, store.currentLodIndex); closeContextMenu() }"
+        @distance="setDistancePoint"
+        @bookmark="addBookmark(contextMenu.absoluteTime)"
+        @boundary="t => addBoundaryItem(t, contextMenu.absoluteTime)"
+        @remove-boundary="removeBoundaryItem(contextMenu.itemId!)"
+        @edit="emit('itemClick', contextMenu.itemId!); closeContextMenu()"
+        @edit-character="emit('editCharacter', contextMenu.itemId!); closeContextMenu()"
+        @character-timeline="emit('characterTimeline', contextMenu.itemId!); closeContextMenu()"
+        @family-tree="emit('familyTree', contextMenu.itemId!); closeContextMenu()"
+        @delete="deleteItem(contextMenu.itemId!)" />
 </template>
 
 <style scoped lang="scss">
@@ -2407,128 +2293,5 @@ defineExpose({
     pointer-events: none;
     z-index: 10;
     white-space: nowrap;
-}
-
-.context-menu-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-menu-backdrop);
-}
-
-.context-menu {
-    position: fixed;
-    z-index: var(--z-menu);
-    min-width: 190px;
-    background-color: #1e293b;
-    border: 1px solid #334155;
-    border-radius: 8px;
-    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.5);
-    display: flex;
-    flex-direction: column;
-    padding: 6px 0;
-    font-family: sans-serif;
-    color: #f8fafc;
-
-    .menu-header {
-        padding: 8px 12px;
-        font-size: 0.85rem;
-        font-weight: 600;
-        color: var(--app-text-muted, #94a3b8);
-        border-bottom: 1px solid #334155;
-        margin-bottom: 4px;
-    }
-
-    .menu-separator {
-        height: 1px;
-        background-color: #334155;
-        margin: 4px 0;
-    }
-
-    .menu-item {
-        background: none;
-        border: none;
-        color: #f8fafc;
-        text-align: left;
-        padding: 8px 12px;
-        font-size: 0.9rem;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        width: 100%;
-        transition: background-color 0.1s ease;
-
-        &:hover {
-            background-color: #334155;
-        }
-
-        &.danger {
-            color: #ef4444;
-            &:hover { background-color: rgba(239, 68, 68, 0.1); }
-        }
-
-        &.dist-from {
-            color: #34d399;
-            &:hover { background-color: rgba(52, 211, 153, 0.1); }
-        }
-        &.dist-to {
-            color: #60a5fa;
-            &:hover { background-color: rgba(96, 165, 250, 0.1); }
-        }
-        &.dist-both {
-            color: #a78bfa;
-            &:hover { background-color: rgba(167, 139, 250, 0.1); }
-        }
-
-        &.menu-item--disabled {
-            opacity: 0.4;
-            cursor: not-allowed;
-            &:hover { background-color: transparent; }
-        }
-    }
-
-    /* Flyout submenu */
-    .has-submenu {
-        position: relative;
-
-        .menu-item--special {
-            color: #a78bfa;
-            border-top: 1px solid #334155;
-            margin-top: 2px;
-
-            i:first-child { color: #a78bfa; }
-
-            .submenu-arrow {
-                margin-left: auto;
-                font-size: 1.1em;
-                transition: transform 0.15s;
-            }
-        }
-
-        &:hover .menu-item--special {
-            background-color: #2d1f6e;
-            color: #c4b5fd;
-            i:first-child { color: #c4b5fd; }
-        }
-
-        .submenu {
-            display: none;
-            position: absolute;
-            left: 100%;
-            top: -6px;
-            min-width: 190px;
-            background-color: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 8px;
-            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
-            flex-direction: column;
-            padding: 6px 0;
-            z-index: var(--z-menu-sub);
-        }
-
-        &:hover .submenu {
-            display: flex;
-        }
-    }
 }
 </style>
