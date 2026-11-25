@@ -1,6 +1,4 @@
-import { useTimelineStore } from '@/stores/timelineStore';
-import { onPush, reportError, type BridgeMessage } from './transport';
-import { world } from './actions/world';
+import { onPush, type BridgeMessage } from './transport';
 
 /**
  * The pushes that are not replies — InitReload, ItemSaved and the host's other notifications —
@@ -17,31 +15,19 @@ export function onHostMessage(listener: (message: BridgeMessage) => void): () =>
 	return () => hostListeners.delete(listener);
 }
 
+/**
+ * The timeline store's share of the pushes. The store sets it as it loads, so the bridge never
+ * imports a store and the store → api → pushes → store loop is gone (Dup-14). It runs before the
+ * page listeners, as the store branches always did, so they see the store already updated.
+ */
+let storePush: (message: BridgeMessage) => void = () => {};
+export function onStorePush(handler: (message: BridgeMessage) => void) {
+	storePush = handler;
+}
+
 onPush((data) => {
-	if (data.action == 'InitReload') {
-		const store = useTimelineStore();
-		store.loadTimelines();
-	} else if (data.action === 'ItemSaved') {
-		const store = useTimelineStore();
-		store.upsertItem(data.payload.Item, data.payload.Tags, data.payload.Characters, data.payload.StoryRefs, data.payload.HasPicture);
-	} else if (data.action === 'ItemDeleted') {
-		useTimelineStore().removeItem(data.payload.ItemId);
-	} else if (data.action === 'StoriesChanged') {
-		// Only a window with story links loaded has titles to fix.
-		const store = useTimelineStore();
-		if (store.itemStoryMap.size) {
-			world.GetAllStories().then(s => store.syncStories(s ?? []), err => reportError('StoriesChanged', err));
-		}
-	} else if (data.action === 'TagsChanged') {
-		useTimelineStore().syncTag(data.payload.Id, data.payload.Into ?? null);
-	} else if (data.action === 'HiddenRangesChanged') {
-		const store = useTimelineStore();
-		if (store.currentProject?.Id === data.payload.TimelineId) store.setHiddenRanges(data.payload.Ranges);
-	} else if (data.action === 'NoteSaved') {
-		useTimelineStore().syncNote(data.payload);
-	} else if (data.action === 'NoteDeleted') {
-		useTimelineStore().removeNote(data.payload.NoteId);
-	} else if (data.action === 'CalendarsChanged') {
+	storePush(data);
+	if (data.action === 'CalendarsChanged') {
 		// Calendar editor window closed — any open calendar list reloads itself.
 		window.dispatchEvent(new Event('calendars-changed'));
 	} else if (data.action === 'AchievementUnlocked') {

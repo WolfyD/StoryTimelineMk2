@@ -1,10 +1,12 @@
 import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
-import { type TimelineProject, type TimelineProjectContainer, type TimelineItem, type FullTimelineProject, type TimelineSettings, type LodLevel, type Calendar, type LayoutSettings, type HiddenRange, type TimelineNote, type CharacterItem, type ItemTagLink, type ItemCharacterLink, type ItemStoryRefLink, type FilterRule, type FilterPreset, type FilterState } from '@/types/models';
+import { type TimelineProject, type TimelineProjectContainer, type TimelineItem, type FullTimelineProject, type TimelineSettings, type LodLevel, type Calendar, type LayoutSettings, type HiddenRange, type TimelineNote, type CharacterItem, type ItemTagLink, type ItemCharacterLink, type ItemStoryRefLink } from '@/types/models';
 import { BackendAPI, logError } from '@/bridge/api';
+import { onStorePush } from '@/bridge/pushes';
+import { reportError } from '@/bridge/transport';
 import { buildFormatRegistry, tickDistanceOf, MAX_YEAR, type CalendarFormatConfig, type FormatRegistryType } from '@/utils/timelineLayout';
 import { parseCalendarConfig } from '@/utils/calendarDef';
-import { applyFilters, buildItemDataMap } from '@/utils/filterMatcher';
+import { useFilterState, FILTER_AND_KEY, FILTER_PANEL_KEY, FILTER_DISPLAY_KEY } from './timeline/useFilterState';
 import { relationOtherId } from '@/utils/characterRelations';
 import { parseRailPins, type RailPins } from '@/utils/railPins';
 
@@ -26,9 +28,6 @@ const YEAR_OFFSET_ON_KEY = 'year_offset_on';
 const PANELS_KEY = 'panels_open';
 const VIEW_KEY = 'last_view';   // "centre,lod"
 const RAIL_PINS_KEY = 'rail_pins';   // app-wide: what the user pinned to the sidebar, and where
-const FILTER_AND_KEY = 'filter_and_mode';
-const FILTER_PANEL_KEY = 'filter_panel_open';
-const FILTER_DISPLAY_KEY = 'filter_display_mode';   // app-wide
 export const ON_SCREEN_CONTROLS_KEY = 'on_screen_controls';   // app-wide
 export const LOW_RESOURCE_KEY = 'low_resource_mode';   // app-wide
 export const SHOW_FPS_KEY = 'show_fps';   // app-wide
@@ -68,11 +67,6 @@ export const useTimelineStore = defineStore('timeline', () => {
 	const itemCharacterMap = ref<Map<string, ItemCharacterLink[]>>(new Map());
 	const itemStoryMap = ref<Map<string, ItemStoryRefLink[]>>(new Map());
 	const itemPictureSet = ref<Set<string>>(new Set());
-	const filterRules = ref<FilterRule[]>([]);
-	const filterAndMode = ref<boolean>(false);
-	const filterDisplayMode = ref<'hidden' | 'dimmed'>('hidden');
-	const filterPanelOpen = ref<boolean>(false);
-	const filterPresets = ref<FilterPreset[]>([]);
 	const centerAbsoluteTime = ref<number>(0); // fractional center position (e.g. 1495.8), unlike currentNowYear which is floored
 	const distanceFrom = ref<number | null>(null);
 	const distanceTo = ref<number | null>(null);
@@ -170,21 +164,11 @@ export const useTimelineStore = defineStore('timeline', () => {
 	const pastItems = computed(() => items.value.filter(i => i.Year < currentNowYear.value));
 	const futureItems = computed(() => items.value.filter(i => i.Year >= currentNowYear.value));
 
-	const _filterResults = computed(() => {
-		const dataMap = buildItemDataMap(
-			items.value,
-			itemTagMap.value,
-			itemCharacterMap.value,
-			itemStoryMap.value,
-			itemPictureSet.value,
-		);
-		return applyFilters(items.value, filterRules.value, filterAndMode.value, dataMap);
-	});
-
-	const filteredItems = computed(() => _filterResults.value.visible);
-	const dimmableItems = computed(() =>
-		filterDisplayMode.value === 'dimmed' ? _filterResults.value.dimmed : []
-	);
+	const {
+		filterRules, filterAndMode, filterDisplayMode, filterPanelOpen, filterPresets, filteredItems, dimmableItems,
+		setFilterRuleState, upsertFilterRule, deleteFilterRule, clearAllFilters, setFilterAndMode, setFilterDisplayMode, setFilterPanelOpen,
+		loadFilterPresets, saveFilterPreset, loadFilterPreset, deleteFilterPreset,
+	} = useFilterState({ items, itemTagMap, itemCharacterMap, itemStoryMap, itemPictureSet, currentProject, loadNotice });
 
 	// ==========================================
 	// 3. Actions (Functions to mutate the state)
@@ -642,105 +626,6 @@ export const useTimelineStore = defineStore('timeline', () => {
 		await BackendAPI.SetMiscSetting(RAIL_PINS_KEY, JSON.stringify(pins), 0);
 	}
 
-	async function setFilterRuleState(id: string, state: FilterState) {
-		const idx = filterRules.value.findIndex(r => r.Id === id);
-		if (idx < 0) return;
-		const updated: FilterRule = { ...filterRules.value[idx]!, State: state };
-		filterRules.value = filterRules.value.map(r => r.Id === id ? updated : r);
-		await BackendAPI.SaveFilterRule(updated);
-	}
-
-	async function upsertFilterRule(rule: FilterRule) {
-		const idx = filterRules.value.findIndex(r => r.Id === rule.Id);
-		if (idx >= 0) {
-			filterRules.value = filterRules.value.map(r => r.Id === rule.Id ? rule : r);
-		} else {
-			filterRules.value = [...filterRules.value, rule].sort((a, b) => a.SortOrder - b.SortOrder);
-		}
-		await BackendAPI.SaveFilterRule(rule);
-	}
-
-	async function deleteFilterRule(id: string) {
-		filterRules.value = filterRules.value.filter(r => r.Id !== id);
-		await BackendAPI.DeleteFilterRule(id);
-	}
-
-	async function setFilterAndMode(mode: boolean) {
-		filterAndMode.value = mode;
-		await BackendAPI.SetMiscSetting(FILTER_AND_KEY, mode ? '1' : '0', currentProject.value?.Id ?? 0);
-	}
-
-	async function setFilterDisplayMode(mode: 'hidden' | 'dimmed') {
-		filterDisplayMode.value = mode;
-		await BackendAPI.SetMiscSetting(FILTER_DISPLAY_KEY, mode, 0);
-	}
-
-	async function setFilterPanelOpen(open: boolean) {
-		filterPanelOpen.value = open;
-		await BackendAPI.SetMiscSetting(FILTER_PANEL_KEY, open ? '1' : '0', currentProject.value?.Id ?? 0);
-	}
-
-	async function loadFilterPresets() {
-		const result = await BackendAPI.GetFilterPresets();
-		filterPresets.value = result?.presets ?? [];
-	}
-
-	async function saveFilterPreset(name: string) {
-		const preset: FilterPreset = {
-			Id: crypto.randomUUID(),
-			Name: name,
-			RulesJson: JSON.stringify(filterRules.value.map(r => ({ ...r, TimelineId: 0 }))),
-			AndMode: filterAndMode.value ? 1 : 0,
-		};
-		await BackendAPI.SaveFilterPreset(preset);
-		filterPresets.value = [...filterPresets.value, preset];
-	}
-
-	async function loadFilterPreset(presetId: string) {
-		const preset = filterPresets.value.find(p => p.Id === presetId);
-		if (!preset) return;
-		const tlId = currentProject.value?.Id ?? 0;
-		let rules: FilterRule[] = [];
-		try {
-			rules = (JSON.parse(preset.RulesJson) as FilterRule[]).map((r, i) => ({
-				...r,
-				Id: crypto.randomUUID(),
-				TimelineId: tlId,
-				SortOrder: i,
-			}));
-		} catch (ex) {
-			// A preset whose rules will not parse cannot be applied, and clicking it used to do nothing at all.
-			void logError(`timelineStore: filter preset rules could not be read (${preset.Id})`, ex);
-			loadNotice.value = { title: 'Filter preset not applied', message: `The filter preset "${preset.Name}" could not be read.` };
-			return;
-		}
-		const oldRules = filterRules.value;
-		const andMode = preset.AndMode === 1;
-		// Persist to DB before updating in-memory state so a failure leaves the store consistent.
-		// Write the new rules first, then drop the old ones: deleting first meant a failure in the
-		// middle left the timeline with no filters at all — the old set gone, the new set never
-		// written. The new rules carry fresh ids, so both sets coexist for the moment in between.
-		await Promise.all([
-			...rules.map(r => BackendAPI.SaveFilterRule(r)),
-			BackendAPI.SetMiscSetting(FILTER_AND_KEY, andMode ? '1' : '0', tlId),
-		]);
-		await Promise.all(oldRules.map(r => BackendAPI.DeleteFilterRule(r.Id)));
-		filterRules.value = rules;
-		filterAndMode.value = andMode;
-	}
-
-	async function deleteFilterPreset(id: string) {
-		filterPresets.value = filterPresets.value.filter(p => p.Id !== id);
-		await BackendAPI.DeleteFilterPreset(id);
-	}
-
-	async function clearAllFilters() {
-		filterRules.value = filterRules.value.map(r => ({ ...r, State: 'neutral' as FilterState }));
-		// Awaited like every other writer in here. It used to fire off one unawaited save per
-		// rule, so a backend that refused them said nothing and the panel looked cleared until
-		// the next reload put the filters back.
-		await Promise.all(filterRules.value.map(r => BackendAPI.SaveFilterRule(r)));
-	}
 
 
 	function pulseItem(id: string) {
@@ -811,4 +696,33 @@ export const useTimelineStore = defineStore('timeline', () => {
 		// constants
 		ItemTypes
 	};
+});
+
+// What the host pushes about this window's data: another window saved an item, merged a tag.
+// Through the store, not the closures above, so a spy on the store sees it.
+onStorePush((data) => {
+	if (data.action === 'InitReload') {
+		const store = useTimelineStore();
+		store.loadTimelines();
+	} else if (data.action === 'ItemSaved') {
+		const store = useTimelineStore();
+		store.upsertItem(data.payload.Item, data.payload.Tags, data.payload.Characters, data.payload.StoryRefs, data.payload.HasPicture);
+	} else if (data.action === 'ItemDeleted') {
+		useTimelineStore().removeItem(data.payload.ItemId);
+	} else if (data.action === 'StoriesChanged') {
+		// Only a window with story links loaded has titles to fix.
+		const store = useTimelineStore();
+		if (store.itemStoryMap.size) {
+			BackendAPI.GetAllStories().then(s => store.syncStories(s ?? []), err => reportError('StoriesChanged', err));
+		}
+	} else if (data.action === 'TagsChanged') {
+		useTimelineStore().syncTag(data.payload.Id, data.payload.Into ?? null);
+	} else if (data.action === 'HiddenRangesChanged') {
+		const store = useTimelineStore();
+		if (store.currentProject?.Id === data.payload.TimelineId) store.setHiddenRanges(data.payload.Ranges);
+	} else if (data.action === 'NoteSaved') {
+		useTimelineStore().syncNote(data.payload);
+	} else if (data.action === 'NoteDeleted') {
+		useTimelineStore().removeNote(data.payload.NoteId);
+	}
 });

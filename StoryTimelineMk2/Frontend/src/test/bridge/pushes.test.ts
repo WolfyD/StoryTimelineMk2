@@ -30,6 +30,21 @@ beforeEach(async () => {
 const reply = (payload: unknown) => push({ messageId: postMessage().mock.calls.at(-1)![0].messageId, payload })
 
 describe('pushes from the backend', () => {
+  it('the bridge imports no store, so the store -> api -> pushes loop cannot come back', () => {
+    const sources = import.meta.glob('/src/bridge/**/*.ts', { query: '?raw', import: 'default', eager: true })
+    expect(Object.keys(sources).length).toBeGreaterThan(3)
+    for (const [file, src] of Object.entries(sources))
+      expect(src as string, file).not.toMatch(/^import[^;]*from '@\/stores\//m)
+  })
+
+  it('the store has taken a push in before the page listeners hear of it', () => {
+    const order: string[] = []
+    vi.spyOn(store, 'removeItem').mockImplementation(() => { order.push('store') })
+    api.BackendAPI.onHostMessage(() => order.push('page'))
+    push({ action: 'ItemDeleted', payload: { ItemId: 'gone' } })
+    expect(order).toEqual(['store', 'page'])
+  })
+
   it('an item saved or deleted elsewhere is put in, or taken out of, this window', () => {
     const upsert = vi.spyOn(store, 'upsertItem').mockImplementation(() => {})
     const remove = vi.spyOn(store, 'removeItem').mockImplementation(() => {})

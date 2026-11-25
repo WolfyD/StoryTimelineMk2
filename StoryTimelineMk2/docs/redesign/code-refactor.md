@@ -319,7 +319,7 @@ About 200 lines stay. `plural` replaces `count` at 323, 335, 480, 515, 529, 814,
 | Piece | ~Lines | Holds |
 | --- | --- | --- |
 | `bridge/transport.ts` | 290 | 41–304 plus reply correlation and the webview listener; exports `BridgeError`, `logError`, `installErrorReporting`, `post`, `sendRequest`, `IS_BROWSER_HOST`; keeps the one-time side effects |
-| `bridge/pushes.ts` | 55 | the push branch of `handleIncoming`, `hostListeners`, `onHostMessage`; the only file that imports the stores, which ends the circular import |
+| `bridge/pushes.ts` | 55 | the push branch of `handleIncoming`, `hostListeners`, `onHostMessage`; since 5c it imports no store: the timeline store hands it `onStorePush` |
 | `bridge/api/timelines.ts` | 130 | 333–397, 720–739, 741–787 |
 | `bridge/api/items.ts` | 140 | 399–459, 873–887, 889–922, 940–966 |
 | `bridge/api/world.ts` | 260 | 461–535, 537–657, 659–718 |
@@ -341,7 +341,7 @@ Composables called inside the store's setup and spread into its return, so `useT
 
 | Piece | ~Lines | Holds / reuses |
 | --- | --- | --- |
-| `stores/timeline/useFilterState.ts` | 200 | the filter refs, link maps, `filteredItems`, `dimmableItems`, the filter and preset actions, `syncStories`, `syncTag`, one `indexLinks(response)` for the three grouping loops; filterMatcher |
+| ~~`stores/timeline/useFilterState.ts`~~ done 5c (2026-11-25), 152 lines: the filter refs, `filteredItems`/`dimmableItems` and the fourteen actions; the link maps stayed in the store, which writes them while loading and in `upsertItem` | 200 | the filter refs, link maps, `filteredItems`, `dimmableItems`, the filter and preset actions, `syncStories`, `syncTag`, one `indexLinks(response)` for the three grouping loops; filterMatcher |
 | `stores/timeline/useViewState.ts` | 150 | centre, viewport and LOD refs, `tickDistance`, `lodZoomIn/Out`, `openView`, `firstLook`, `pulseItem`; timelineLayout `tickDistanceOf` |
 | `stores/timeline/useMiscToggles.ts` | 90 | the toggles, `performantPanning`, year offset with its watcher, `load(tlId)` |
 | `stores/timeline/useReference.ts` | 60 | `reference`, `referenceError`, load / clear / restore |
@@ -371,7 +371,7 @@ Numbered Dup-1… so they don't collide with the audit's B/R numbers or the deci
 | Dup-11 | stage export: blob / copy / save / `noNativeMenu` | MapApp 3,756–3,816; RelationsApp 2,201, 2,237–2,242, 2,255, 2,276 | `composables/useStageExport.ts` over imageExport |
 | Dup-12 | `SEASON_PALETTE`, `seasonSegments`, and the year JSON parsed by hand | CalendarApp; CalendarPanel 7, 98–105; CalendarViewModal 36, 44–64; YearCalendarApp 46–62 | `utils/calendarDef.ts` |
 | Dup-13 | misc-setting keys as string literals | timelineStore 381–390 and 606–659 | ~~one `KEYS` object~~ done 5a: module-level constants beside `REFERENCE_KEY`; the three App Settings uses are exported |
-| Dup-14 | the store ↔ api circular import | api.ts 1–39, timelineStore | `bridge/pushes.ts` exists (5a); the loop ends with the store split, 5c |
+| Dup-14 | the store ↔ api circular import | api.ts 1–39, timelineStore | ~~ended~~ 5c (2026-11-25): the store sets `onStorePush` as it loads and holds its own push branches, so no bridge file imports a store; a test reads `bridge/` to keep it so, another that the store hears a push before the page listeners |
 | Dup-15 | `[3, 6, 8, 9]`, the type ids that take a range | TimelineCanvas 199, 1,899; EditItem 189 | ~~one `RANGE_TYPE_IDS`~~ done 5a as `SIDELESS_TYPE_IDS`: 6, 8 and 9 aren't ranges; what they share is having no side |
 | Dup-16 | the cubic easing and the pulse tween, each written twice | TimelineCanvas 543, 1,810 | one `ease` in timelineLayout |
 | Dup-17 | error formatting ×7, the `OpenCharactersWindow` catch ×2 | RelationsApp 757, 2,288 and five more | Dup-1's helper |
