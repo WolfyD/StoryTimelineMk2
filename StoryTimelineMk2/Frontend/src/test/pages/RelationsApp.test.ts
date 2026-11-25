@@ -856,6 +856,16 @@ describe('RelationsApp — the right-click menu', () => {
         expect(disc('bo').findOne('.sel').attrs.visible).toBe(true)
     })
 
+    it('opened in a corner of the window, it is pulled whole back inside by its drawn size', async () => {
+        const w = await open()
+        const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 190, height: 220 } as DOMRect)
+        disc('bo').fire('contextmenu', { clientX: window.innerWidth - 2, clientY: window.innerHeight - 2 })
+        await flushPromises()
+        expect(w.find('.rel-menu').attributes('style')).toContain(`left: ${window.innerWidth - 194}px`)
+        expect(w.find('.rel-menu').attributes('style')).toContain(`top: ${window.innerHeight - 224}px`)
+        rect.mockRestore()
+    })
+
     it('offers Unpin only in the knots', async () => {
         const w = await open()
         await mode(w, 'Arc')

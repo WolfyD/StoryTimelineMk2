@@ -10,6 +10,7 @@ import Konva from 'konva'
 import { BackendAPI, logError } from '@/bridge/api'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import HoverTip from '@/components/HoverTip.vue'
+import { keepOnScreen } from '@/utils/modal'
 import { useSideWidth } from '@/composables/useSideWidth'
 import { mediaUrl } from '@/utils/mediaUrl'
 import { initials, lifespan } from '@/utils/characterItems'
@@ -117,6 +118,10 @@ const pathFrom = ref('')
 const pathTo = ref('')
 /** An open right-click menu. `id` is who it is about, or `''` for the one about the view. */
 const menu = ref<{ x: number; y: number; id: string } | null>(null)
+const menuEl = ref<HTMLElement | null>(null)
+// Opened at the pointer, then pulled whole into the window as drawn: right-clicked near the bottom
+// or the right edge it used to hang off the screen.
+watch(menu, m => { if (m) void nextTick(() => keepOnScreen(menuEl.value, m)) })
 /** The template's narrowing of `menu?.id` is not worth fighting; this is the same thing, typed. */
 const menuId = computed(() => menu.value?.id ?? '')
 /** Said out loud for a moment after something worked, where the errors are said for longer. */
@@ -2631,7 +2636,7 @@ function unpinOne(id: string) {
         </div>
 
         <!-- ── Right-click menu ──────────────────────────────────────── -->
-        <div v-if="menu" class="rel-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }">
+        <div v-if="menu" ref="menuEl" class="rel-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }">
             <template v-if="menuId">
                 <button @click="openTheirTimeline(menuId)">
                     <PhCrosshair :size="14" /> Their timeline
