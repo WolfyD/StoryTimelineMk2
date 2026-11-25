@@ -2,7 +2,7 @@
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { mediaUrl } from '@/utils/mediaUrl';
 import { parseCalendarDef, parseCalendarConfig } from '@/utils/calendarDef'
-import { holdDate, placeDate, type HeldDate } from '@/utils/lodDates'
+import { holdDate, placeDate, findBestSubYearLod, type HeldDate } from '@/utils/lodDates'
 import { DEFAULT_CALENDAR_CONFIG, type CalendarFormatConfig } from '@/utils/timelineLayout'
 import { blankCharacter, characterEntity } from '@/utils/characterItems'
 import HighlightedTextarea from '@/components/HighlightedTextarea.vue'
@@ -68,13 +68,14 @@ const ITEM_TYPES = [
 // ---------------------------------------------------------------------------
 // Core item state
 // ---------------------------------------------------------------------------
-const item = ref<TimelineItem>({
+/** A new item of this type, as the form opens it and as loadData resets it. */
+const blankItem = (TypeId: number, TimelineId: number): TimelineItem => ({
   Id: crypto.randomUUID(),
   Title: '',
   Description: '',
   Content: '',
   StoryId: null,
-  TypeId: defaultType,
+  TypeId,
   Year: 0,
   EndYear: 0,
   AbsoluteStart: 0,
@@ -84,7 +85,7 @@ const item = ref<TimelineItem>({
   Page: '',
   Color: '#4a90d9',
   CreationGranularity: 3,
-  TimelineId: timelineId,
+  TimelineId,
   ItemIndex: 0,
   Placement: 0,
   Centered: false,
@@ -97,7 +98,9 @@ const item = ref<TimelineItem>({
   Importance: 5,
   MinLodLevel: 3,
   LodVisibilityMask: 255,
+  LocationId: null,
 })
+const item = ref<TimelineItem>(blankItem(defaultType, timelineId))
 
 // Separate start/end year+subYear refs (written back to item on save)
 const startYear    = ref(0)
@@ -190,7 +193,7 @@ const hasSide     = computed(() => !SIDELESS_TYPE_IDS.includes(item.value.TypeId
 // Types drawn as a box on a stem — the only ones "Centered" changes (events, notes)
 const hasStemBox  = computed(() => item.value.TypeId === 1 || item.value.TypeId === 5)
 // BL-72: only a span can run off the edge. Period and Age are the two drawn as a bar.
-const hasOpenEnds = computed(() => item.value.TypeId === 2 || item.value.TypeId === 3)
+const hasOpenEnds = isRangeType
 
 const filteredCharacters = computed(() => {
   const q = charPickerFilter.value.toLowerCase()
@@ -199,22 +202,6 @@ const filteredCharacters = computed(() => {
     .filter(c => !linked.has(c.Id))
     .filter(c => !q || c.Name.toLowerCase().includes(q))
 })
-
-// Given a fractional year position (0..1) and the calendar's LOD profile, find the
-// coarsest sub-year LOD that can represent the position without ambiguity.
-// Tries seasons, then months; falls back to the finest available (days = month+day).
-function findBestSubYearLod(frac: number, profile: LodLevel[]): number {
-    const lods = profile
-        .filter(l => l.stepFraction > 0 && l.stepFraction < 1)
-        .sort((a, b) => b.stepFraction - a.stepFraction) // coarsest first
-    for (const lod of lods) {
-        if (lod.stepFraction < 0.05) break // stop before weeks / days in this pass
-        const nearest = Math.round(frac / lod.stepFraction) * lod.stepFraction
-        // "Close" = within 25% of one step from the nearest tick
-        if (Math.abs(frac - nearest) <= lod.stepFraction * 0.25) return lod.index
-    }
-    return lods[lods.length - 1]?.index ?? 5 // finest available (days shows month+day)
-}
 
 // ---------------------------------------------------------------------------
 // Load
@@ -225,37 +212,7 @@ async function loadData(tId: number, iId: string | null, dtype: number, absTime:
   // no waiting for navigation or V8 re-init.
   isLoading.value = true
   isNew.value = !iId
-  item.value = {
-    Id: crypto.randomUUID(),
-    Title: '',
-    Description: '',
-    Content: '',
-    StoryId: null,
-    TypeId: dtype,
-    Year: 0,
-    EndYear: 0,
-    AbsoluteStart: 0,
-    AbsoluteEnd: 0,
-    BookTitle: '',
-    Chapter: '',
-    Page: '',
-    Color: '#4a90d9',
-    CreationGranularity: 3,
-    TimelineId: tId,
-    ItemIndex: 0,
-    Placement: 0,
-    Centered: false,
-    ShowTitle: false,
-    OpenStart: false,
-    OpenEnd: false,
-    OpenFade: false,
-    ItemNotes: '',
-    ShowInNotes: true,
-    Importance: 5,
-    MinLodLevel: 3,
-    LodVisibilityMask: 255,
-    LocationId: null,
-  }
+  item.value = blankItem(dtype, tId)
   startYear.value    = 0
   startSubYear.value = 0
   endYear.value      = 0
@@ -608,7 +565,6 @@ function dismissTagSuggestions() {
   setTimeout(() => { tagSuggestions.value = [] }, 150)
 }
 
-
 // ---------------------------------------------------------------------------
 // Place (BL-16)
 // ---------------------------------------------------------------------------
@@ -700,7 +656,6 @@ function showOnMap() {
   })
 }
 
-
 // ---------------------------------------------------------------------------
 // Characters
 // ---------------------------------------------------------------------------
@@ -711,17 +666,16 @@ function openCharPicker() {
   showCharPicker.value   = true
 }
 
+/** A link to `char`, mentioned-only or not as the timeline's default says. */
+function appearanceOf(char: CharacterItem, Role: string | null): ItemCharacterAppearance {
+  return { CharacterId: char.Id, CharacterName: char.Name, CharacterColor: char.Color, Role, MentionedOnly: defaultMentionedOnly.value }
+}
+
 function confirmAddCharacter() {
   if (!pendingCharId.value) return
   const char = allCharacters.value.find(c => c.Id === pendingCharId.value)
   if (!char) return
-  characterAppearances.value.push({
-    CharacterId: char.Id,
-    CharacterName: char.Name,
-    CharacterColor: char.Color,
-    Role: pendingCharRole.value || null,
-    MentionedOnly: defaultMentionedOnly.value,
-  })
+  characterAppearances.value.push(appearanceOf(char, pendingCharRole.value || null))
   dismissedChars.value.delete(char.Id)   // added by hand: the save clears the stored dismissal too
   showCharPicker.value = false
 }
@@ -748,14 +702,7 @@ function attachDetectedCharacters(ids: string[]) {
     if (characterAppearances.value.some(a => a.CharacterId === id)) continue
     const char = allCharacters.value.find(c => c.Id === id)
     if (!char) continue
-    characterAppearances.value.push({
-      CharacterId: char.Id,
-      CharacterName: char.Name,
-      CharacterColor: char.Color,
-      Role: null,
-      AutoDetected: true,
-      MentionedOnly: defaultMentionedOnly.value,
-    })
+    characterAppearances.value.push({ ...appearanceOf(char, null), AutoDetected: true })
   }
 }
 
@@ -1716,7 +1663,6 @@ async function removeImage(pictureId: string) {
   color: var(--app-text-muted, #94a3b8);
   user-select: none;
 }
-
 
 // ---- Header ----
 .header-section {

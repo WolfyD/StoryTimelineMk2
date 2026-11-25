@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { holdDate, placeDate, stepOf, toAbsolute, toSubtick } from '@/utils/lodDates'
+import { findBestSubYearLod, holdDate, placeDate, stepOf, toAbsolute, toSubtick } from '@/utils/lodDates'
 import {
 	buildFormatRegistry, dayOfYearAt, DEFAULT_CALENDAR_CONFIG, type CalendarFormatConfig,
 } from '@/utils/timelineLayout'
@@ -178,5 +178,18 @@ describe('placeDate', () => {
 	it('places from the step when there is nothing held — a brand new date', () => {
 		expect(placeDate(1372, 2, SEASONS, null, REAL, SEEDED)).toBeCloseTo(1372 + 244 / 365, 9)
 		expect(placeDate(null, 2, SEASONS, null, REAL, SEEDED)).toBeNull()
+	})
+})
+
+describe('findBestSubYearLod: the coarsest sub-year rung a new item clicked at this point reads as', () => {
+	const DAYS = [...LOD, { index: 6, formatKey: 'days', stepFraction: 1 / 365 }]
+	it('on a season boundary a season; on a month boundary a month; elsewhere the finest there is', () => {
+		expect(findBestSubYearLod(0.5, LOD)).toBe(4)
+		expect(findBestSubYearLod(1 / 12, LOD)).toBe(5)
+		expect(findBestSubYearLod(0.12, DAYS)).toBe(6)
+		expect(findBestSubYearLod(0.04, DAYS), "within a quarter-season of 0").toBe(4)
+	})
+	it('a profile with no sub-year rung falls back to 5', () => {
+		expect(findBestSubYearLod(0.3, [{ index: 3, formatKey: 'years', stepFraction: 1 }])).toBe(5)
 	})
 })

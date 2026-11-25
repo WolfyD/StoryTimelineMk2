@@ -145,3 +145,19 @@ export function holdDate(
 		fraction: absolute === null || absolute === undefined || year === null ? 0 : absolute - year,
 	}
 }
+
+// Given a fractional year position (0..1) and the calendar's LOD profile, find the
+// coarsest sub-year LOD that can represent the position without ambiguity.
+// Tries seasons, then months; falls back to the finest available (days = month+day).
+export function findBestSubYearLod(frac: number, profile: LodLevel[]): number {
+	const lods = profile
+		.filter(l => l.stepFraction > 0 && l.stepFraction < 1)
+		.sort((a, b) => b.stepFraction - a.stepFraction) // coarsest first
+	for (const lod of lods) {
+		if (lod.stepFraction < 0.05) break // stop before weeks / days in this pass
+		const nearest = Math.round(frac / lod.stepFraction) * lod.stepFraction
+		// "Close" = within 25% of one step from the nearest tick
+		if (Math.abs(frac - nearest) <= lod.stepFraction * 0.25) return lod.index
+	}
+	return lods[lods.length - 1]?.index ?? 5 // finest available (days shows month+day)
+}
