@@ -267,7 +267,7 @@ describe('RelationsApp — opening', () => {
         api.GetTimelineRelations.mockRejectedValueOnce(new Error('the database is gone'))
         const w = await open()
         expect(w.find('.rel-error').text()).toBe('Could not load the relations: the database is gone')
-        expect(logError).toHaveBeenCalledWith('RelationsApp: load failed', expect.any(Error))
+        expect(logError).toHaveBeenCalledWith('RelationsApp: Could not load the relations', expect.any(Error))
     })
 
     it('pre-warmed with no ids, waits for the host, then loads and puts the ids in the URL for F5', async () => {
@@ -339,7 +339,7 @@ describe('RelationsApp — what it remembers', () => {
         vi.advanceTimersByTime(600)
         await flushPromises()
         expect(w.find('.rel-error').text()).toBe('Could not remember where you put them: disk full')
-        expect(logError).toHaveBeenCalledWith('RelationsApp: saving pinned positions failed', expect.any(Error))
+        expect(logError).toHaveBeenCalledWith('RelationsApp: Could not remember where you put them', expect.any(Error))
     })
 
     it('Unpin all forgets every position', async () => {
@@ -830,7 +830,7 @@ describe('RelationsApp — discs on the stage', () => {
         disc('bo').fire('dblclick')
         await flushPromises()
         expect(w.find('.rel-error').text()).toBe('Could not open the characters window: no window')
-        expect(logError).toHaveBeenCalledWith('RelationsApp: OpenCharactersWindow failed', expect.any(Error))
+        expect(logError).toHaveBeenCalledWith('RelationsApp: Could not open the characters window', expect.any(Error))
     })
 
     it('the pointer shows a hand over a disc', async () => {
@@ -980,7 +980,7 @@ describe('RelationsApp — pictures', () => {
         await shot(w, 'Copy the picture to the clipboard').trigger('click')
         await flushPromises()
         expect(w.find('.rel-error').text()).toBe('Could not copy the picture: this window has no clipboard access — use Save instead')
-        expect(logError).toHaveBeenCalledWith('RelationsApp: copyImage failed', expect.any(Error))
+        expect(logError).toHaveBeenCalledWith('RelationsApp: Could not copy the picture', expect.any(Error))
     })
 
     it('Save says so when there is nothing drawn to save', async () => {

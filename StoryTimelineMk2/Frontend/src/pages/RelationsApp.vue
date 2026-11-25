@@ -7,7 +7,8 @@
  */
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import Konva from 'konva'
-import { BackendAPI, logError } from '@/bridge/api'
+import { BackendAPI } from '@/bridge/api'
+import { failureReporter } from '@/utils/failureReporter'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import HoverTip from '@/components/HoverTip.vue'
 import { keepOnScreen } from '@/utils/modal'
@@ -40,6 +41,8 @@ const relations = ref<CharacterRelationship[]>([])
 const types = ref<RelationshipType[]>([])
 const loading = ref(true)
 const error = ref('')
+/** Into the banner, and the whole exception to the log. */
+const failed = failureReporter(error, 'RelationsApp')
 
 /** BL-88: opened as the family tree window — the genogram alone, no sidebar, re-rooted by the host. */
 const treeOnly = params.get('only') === 'tree'
@@ -413,8 +416,7 @@ async function load() {
         crossFade.value = await crossFadePref.load()
         groupColours.value = await loadGroupColours(timelineId.value)
     } catch (ex) {
-        error.value = `Could not load the relations: ${ex instanceof Error ? ex.message : String(ex)}`
-        void logError('RelationsApp: load failed', ex)
+        failed('Could not load the relations', ex)
     } finally {
         loading.value = false
     }
@@ -460,8 +462,7 @@ async function loadPinned(): Promise<Record<string, { x: number; y: number }>> {
         return parsed && typeof parsed === 'object' ? parsed : {}
     } catch (ex) {
         // A lost layout is not worth an error dialog over the window it was opening: the banner.
-        void logError('RelationsApp: pinned positions unreadable, starting loose', ex)
-        error.value = `Could not read where you put them, so they start loose: ${ex instanceof Error ? ex.message : String(ex)}`
+        failed('Could not read where you put them, so they start loose', ex)
         return {}
     }
 }
@@ -470,8 +471,7 @@ function savePinnedSoon() {
     window.clearTimeout(saveTimer)
     saveTimer = window.setTimeout(() => {
         BackendAPI.SetMiscSetting(POSITIONS_KEY, JSON.stringify(pinned), timelineId.value).catch(ex => {
-            error.value = `Could not remember where you put them: ${ex instanceof Error ? ex.message : String(ex)}`
-            void logError('RelationsApp: saving pinned positions failed', ex)
+            failed('Could not remember where you put them', ex)
         })
     }, 600)
 }
@@ -495,8 +495,7 @@ function rememberedSlider(key: string, what: string, fallback = 50) {
                 stored = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : fallback
             } catch (ex) {
                 // Same reasoning as the pinned positions: a forgotten slider is not a dialog.
-                void logError(`RelationsApp: ${what} unreadable, starting at ${fallback}`, ex)
-                error.value = `Could not read the ${what}, so it starts at ${fallback}: ${ex instanceof Error ? ex.message : String(ex)}`
+                failed(`Could not read the ${what}, so it starts at ${fallback}`, ex)
                 stored = fallback
             }
             return stored
@@ -506,8 +505,7 @@ function rememberedSlider(key: string, what: string, fallback = 50) {
             if (value === stored) return
             timer = window.setTimeout(() => {
                 BackendAPI.SetMiscSetting(key, String(value), timelineId.value).then(() => { stored = value }).catch(ex => {
-                    error.value = `Could not remember the ${what}: ${ex instanceof Error ? ex.message : String(ex)}`
-                    void logError(`RelationsApp: saving ${what} failed`, ex)
+                    failed(`Could not remember the ${what}`, ex)
                 })
             }, 600)
         },
@@ -762,10 +760,7 @@ function buildNode(c: CharacterItem, draggable: boolean): Konva.Group {
     })
     group.on('dblclick dbltap', evt => {
         evt.cancelBubble = true
-        BackendAPI.OpenCharactersWindow(timelineId.value, c.Id).catch(ex => {
-            error.value = `Could not open the characters window: ${ex instanceof Error ? ex.message : String(ex)}`
-            void logError('RelationsApp: OpenCharactersWindow failed', ex)
-        })
+        openInCharacters(c.Id)
     })
     group.on('contextmenu', evt => {
         evt.evt.preventDefault()
@@ -2249,8 +2244,7 @@ async function copyImage() {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': await stageBlob() })])
         say('Picture copied.')
     } catch (ex) {
-        error.value = `Could not copy the picture: ${ex instanceof Error ? ex.message : String(ex)}`
-        void logError('RelationsApp: copyImage failed', ex)
+        failed('Could not copy the picture', ex)
     }
 }
 
@@ -2266,8 +2260,7 @@ async function saveImage() {
         a.click()
         say('Picture saved.')
     } catch (ex) {
-        error.value = `Could not save the picture: ${ex instanceof Error ? ex.message : String(ex)}`
-        void logError('RelationsApp: saveImage failed', ex)
+        failed('Could not save the picture', ex)
     } finally {
         // The click is synchronous, so the download has the URL by now; holding it would leak the
         // whole bitmap for as long as the window is open.
@@ -2293,8 +2286,7 @@ function openTheirTimeline(id: string) {
 function openInCharacters(id: string) {
     menu.value = null
     BackendAPI.OpenCharactersWindow(timelineId.value, id).catch(ex => {
-        error.value = `Could not open the characters window: ${ex instanceof Error ? ex.message : String(ex)}`
-        void logError('RelationsApp: OpenCharactersWindow failed', ex)
+        failed('Could not open the characters window', ex)
     })
 }
 
