@@ -197,6 +197,8 @@ const getTypeName = (item: any) => {
     return "Event";
 };
 
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
 const contextMenu = reactive({
     isOpen: false,
     x: 0,
@@ -263,21 +265,18 @@ const clampToBoundaries = (time: number): number => {
 const hasTimelineStart = computed(() => store.items.some(i => getTypeId(i) === 8));
 const hasTimelineEnd   = computed(() => store.items.some(i => getTypeId(i) === 9));
 
-const addBoundaryItem = async (typeId: 8 | 9, absoluteTime: number) => {
+/** A marker the menu drops at a moment: a bookmark, or the timeline's start or end flag. */
+const addMarker = async (absoluteTime: number, marker: Pick<TimelineItem, 'TypeId' | 'Title' | 'Color' | 'Importance'>) => {
     closeContextMenu();
     const year = Math.floor(absoluteTime);
-    const id   = crypto.randomUUID();
     const item: TimelineItem = {
-        Id: id, Title: typeId === 8 ? 'Timeline Start' : 'Timeline End',
-        Description: '', Content: '', StoryId: null,
-        TypeId: typeId,
-        Year: year, AbsoluteStart: absoluteTime,
-        EndYear: year, AbsoluteEnd: absoluteTime,
+        Id: crypto.randomUUID(), Description: '', Content: '', StoryId: null,
+        Year: year, AbsoluteStart: absoluteTime, EndYear: year, AbsoluteEnd: absoluteTime,
         BookTitle: '', Chapter: '', Page: '',
-        Color: typeId === 8 ? '#22c55e' : '#ef4444',
         CreationGranularity: store.currentLodIndex,
         TimelineId: props.timelineInfo.Id,
-        ItemIndex: 0, ShowInNotes: false, Importance: 0, MinLodLevel: 0, LodVisibilityMask: 255,
+        ItemIndex: 0, ShowInNotes: false, MinLodLevel: 0, LodVisibilityMask: 255,
+        ...marker,
     };
     const result = await BackendAPI.SaveItem(item, [], [], [], []);
     if (result?.status === 'ok') {
@@ -289,31 +288,12 @@ const addBoundaryItem = async (typeId: 8 | 9, absoluteTime: number) => {
     }
 };
 
-const addBookmark = async (absoluteTime: number) => {
-    closeContextMenu();
-    const year = Math.floor(absoluteTime);
-    const id = crypto.randomUUID();
-    const bm: TimelineItem = {
-        Id: id, Title: `Bookmark ${year}`,
-        Description: '', Content: '', StoryId: null,
-        TypeId: 6,
-        Year: year, AbsoluteStart: absoluteTime,
-        EndYear: year, AbsoluteEnd: absoluteTime,
-        BookTitle: '', Chapter: '', Page: '',
-        Color: '#4b5563',
-        CreationGranularity: store.currentLodIndex,
-        TimelineId: props.timelineInfo.Id,
-        ItemIndex: 0, ShowInNotes: false, Importance: 5, MinLodLevel: 0, LodVisibilityMask: 255,
-    };
-    const result = await BackendAPI.SaveItem(bm, [], [], [], []);
-    if (result?.status === 'ok') {
-        store.addItem({ ...bm, Id: result.itemId });
-        if (props.layoutSettings) {
-            renderGrid(gridLayer, props.layoutSettings);
-            renderWithDimming(props.layoutSettings);
-        }
-    }
-};
+const addBoundaryItem = (typeId: 8 | 9, absoluteTime: number) => addMarker(absoluteTime, typeId === 8
+    ? { TypeId: 8, Title: 'Timeline Start', Color: '#22c55e', Importance: 0 }
+    : { TypeId: 9, Title: 'Timeline End',   Color: '#ef4444', Importance: 0 });
+
+const addBookmark = (absoluteTime: number) =>
+    addMarker(absoluteTime, { TypeId: 6, Title: `Bookmark ${Math.floor(absoluteTime)}`, Color: '#4b5563', Importance: 5 });
 
 const removeBoundaryItem = async (itemId: string) => {
     closeContextMenu();
@@ -533,7 +513,7 @@ watch(() => store.currentLodIndex, (newIdx, oldIdx) => {
         function step(currentTime: number) {
             const elapsed = currentTime - startTime;
             const progress = Math.min(elapsed / duration, 1);
-            const ease = 1 - Math.pow(1 - progress, 3); // Cubic ease-out
+            const ease = easeOutCubic(progress);
 
             // Dynamically stretch the math over time
             viewport.lodStepFraction = oldStep + (targetStep - oldStep) * ease;
@@ -1577,59 +1557,37 @@ watch(() => store.pulseItemId, (id) => {
 
     // Mini mode: pulse the pin dot or bar rect
     const miniEl = miniNodeCache.get(id);
-    if (miniEl) {
-        const target = (miniEl.kind === 'pin' ? miniEl.dot : miniEl.rect) as Konva.Shape;
-        const glowIn = new Konva.Tween({
-            node: target,
-            duration: 0.3,
-            shadowBlur: 12,
-            shadowColor: canvasColor('--app-accent-hover', '#818cf8'),
-            shadowOpacity: 0.95,
-            shadowOffsetX: 0,
-            shadowOffsetY: 0,
-            easing: Konva.Easings.EaseOut,
-            onFinish() {
-                new Konva.Tween({
-                    node: target,
-                    duration: 0.9,
-                    shadowBlur: 0,
-                    shadowOpacity: 0,
-                    easing: Konva.Easings.EaseOut,
-                    onFinish() { glowIn.destroy(); },
-                }).play();
-            },
-        });
-        glowIn.play();
-        return;
-    }
+    if (miniEl) { pulse((miniEl.kind === 'pin' ? miniEl.dot : miniEl.rect) as Konva.Shape, 12); return; }
 
     const els = nodeCache.get(id);
-    if (!els) return;
-    const target = els.box ?? els.stem;
-    if (!target) return;
+    const target = els?.box ?? els?.stem;
+    if (target) pulse(target, 32);
+});
 
+/** A glow that swells and fades on one node. */
+function pulse(node: Konva.Node, blur: number) {
     const glowIn = new Konva.Tween({
-        node: target,
+        node,
         duration: 0.3,
-        shadowBlur: 32,
-        shadowColor: '#818cf8',
+        shadowBlur: blur,
+        shadowColor: canvasColor('--app-accent-hover', '#818cf8'),
         shadowOpacity: 0.95,
         shadowOffsetX: 0,
         shadowOffsetY: 0,
         easing: Konva.Easings.EaseOut,
         onFinish() {
             new Konva.Tween({
-                node: target,
+                node,
                 duration: 0.9,
                 shadowBlur: 0,
                 shadowOpacity: 0,
                 easing: Konva.Easings.EaseOut,
-                onFinish() { glowIn.destroy() },
+                onFinish() { glowIn.destroy(); },
             }).play();
         },
     });
     glowIn.play();
-});
+}
 
 function updateCursor(mouseX: number, mouseY: number) {
     if (store.lowResourceMode) return;   // the marker re-renders an overlay on every mousemove
@@ -1788,7 +1746,7 @@ function animateJumpToYear(targetYear: number, durationMs: number = 600) {
 
         const elapsed = currentTime - startTime;
         const progress = Math.min(elapsed / durationMs, 1);
-        const easeProgress = 1 - Math.pow(1 - progress, 3);
+        const easeProgress = easeOutCubic(progress);
 
         viewport.centerTime = startYear + (yearDifference * easeProgress);
 
@@ -1917,6 +1875,21 @@ onMounted(() => {
         contextMenu.y = clientY;
     };
 
+    // A boundary flag opens the same menu on a right-click and a left-click.
+    const openBoundaryMenu = (itemId: string, evt: MouseEvent) => {
+        const bItem = store.items.find(i => getId(i) === itemId);
+        contextMenu.type = 'boundary';
+        contextMenu.itemId = itemId;
+        contextMenu.boundaryLabel = bItem && getTypeId(bItem) === 8 ? 'Timeline Start' : 'Timeline End';
+        positionMenu(evt.clientX, evt.clientY);
+        hideCursor();
+        contextMenu.isOpen = true;
+    };
+
+    // The item an item's box, label, stem or bookmark node was drawn for; null for anything else.
+    const hitItemId = (targetId: string) =>
+        /^(box|label|stem|bookmark)-/.test(targetId) ? targetId.slice(targetId.indexOf('-') + 1) : null;
+
     const resolveTimeAtPos = (posX: number, shiftKey: boolean) => {
         if (!store.layoutSettings) return { absoluteTime: 0, year: 0, fraction: 0 };
         const step = viewport.lodStepFraction;
@@ -1943,16 +1916,13 @@ onMounted(() => {
 
         const targetId = e.target.id();
         const isRefHit = targetId.includes('-ref:');   // BL-66 underlay: right-click falls through to the add menu
+        const itemId = isRefHit ? null : hitItemId(targetId);
 
-        if (targetId && targetId.startsWith('boundary-') && !store.readOnly) {
-            const itemId = targetId.slice('boundary-'.length);
-            const bItem = (store.items || []).find(i => getId(i) === itemId);
-            contextMenu.type = 'boundary';
-            contextMenu.itemId = itemId;
-            contextMenu.boundaryLabel = bItem && getTypeId(bItem) === 8 ? 'Timeline Start' : 'Timeline End';
-            positionMenu(e.evt.clientX, e.evt.clientY);
-        } else if (targetId && !isRefHit && (targetId.startsWith('box-') || targetId.startsWith('label-') || targetId.startsWith('stem-') || targetId.startsWith('bookmark-'))) {
-            const itemId = targetId.split('-').slice(1).join('-');
+        if (targetId.startsWith('boundary-') && !store.readOnly) {
+            openBoundaryMenu(targetId.slice('boundary-'.length), e.evt);
+            return;
+        }
+        if (itemId) {
             const clickedItem = store.items.find(i => getId(i) === itemId);
             contextMenu.type = 'item';
             contextMenu.itemId = itemId;
@@ -1982,24 +1952,16 @@ onMounted(() => {
         if (!pos) return;
 
         const targetId = e.target.id();
-        if (targetId && (targetId.startsWith('box-') || targetId.startsWith('label-') || targetId.startsWith('stem-') || targetId.startsWith('bookmark-'))) {
-            const itemId = targetId.split('-').slice(1).join('-');
+        const itemId = hitItemId(targetId);
+        if (itemId) {
             if (itemId.startsWith('ref:')) {   // BL-66 underlay: Alt+click views the reference item, a plain click is inert
                 if (e.evt.altKey) emit('viewReferenceItem', itemId.slice(4));
             }
             else if (e.evt.shiftKey) emit('itemClick', itemId);   // Shift+click → straight to the edit window
             else emit('viewItem', itemId);
-        } else if (targetId && targetId.startsWith('boundary-') && !store.readOnly) {
-            // Left-click on boundary flag → show remove menu
-            const itemId = targetId.slice('boundary-'.length);
-            const bItem = (store.items || []).find(i => getId(i) === itemId);
-            contextMenu.type = 'boundary';
-            contextMenu.itemId = itemId;
-            contextMenu.boundaryLabel = bItem && getTypeId(bItem) === 8 ? 'Timeline Start' : 'Timeline End';
-            positionMenu(e.evt.clientX, e.evt.clientY);
-            hideCursor();
+        } else if (targetId.startsWith('boundary-') && !store.readOnly) {
             e.evt.stopPropagation();
-            contextMenu.isOpen = true;
+            openBoundaryMenu(targetId.slice('boundary-'.length), e.evt);
         }
     });
 
