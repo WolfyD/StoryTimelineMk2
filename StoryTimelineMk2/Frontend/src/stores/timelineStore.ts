@@ -6,8 +6,10 @@ import { onStorePush } from '@/bridge/pushes';
 import { reportError } from '@/bridge/transport';
 import { buildFormatRegistry, tickDistanceOf, MAX_YEAR, type CalendarFormatConfig, type FormatRegistryType } from '@/utils/timelineLayout';
 import { parseCalendarConfig } from '@/utils/calendarDef';
+import { withoutMarkers } from './timeline/markers';
+import { useCharacterFocus } from './timeline/useCharacterFocus';
+import { useReference, REFERENCE_KEY } from './timeline/useReference';
 import { useFilterState, FILTER_AND_KEY, FILTER_PANEL_KEY, FILTER_DISPLAY_KEY } from './timeline/useFilterState';
-import { relationOtherId } from '@/utils/characterRelations';
 import { parseRailPins, type RailPins } from '@/utils/railPins';
 
 interface LastDeletedState {
@@ -19,10 +21,9 @@ interface LastDeletedState {
 }
 
 /** Without the two boundary markers: they are the timeline's ends, not items anyone added. */
-export const withoutMarkers = (list: TimelineItem[]) => list.filter(i => i.TypeId !== 8 && i.TypeId !== 9);
+export { withoutMarkers };
 
 // The misc_settings rows the store reads and writes. Per timeline unless marked app-wide (timeline 0).
-const REFERENCE_KEY = 'reference_timeline';
 const YEAR_OFFSET_KEY = 'year_offset';
 const YEAR_OFFSET_ON_KEY = 'year_offset_on';
 const PANELS_KEY = 'panels_open';
@@ -31,6 +32,16 @@ const RAIL_PINS_KEY = 'rail_pins';   // app-wide: what the user pinned to the si
 export const ON_SCREEN_CONTROLS_KEY = 'on_screen_controls';   // app-wide
 export const LOW_RESOURCE_KEY = 'low_resource_mode';   // app-wide
 export const SHOW_FPS_KEY = 'show_fps';   // app-wide
+
+/** Links grouped under the item they belong to. */
+function byItem<T extends { ItemId: string }>(links: T[]): Map<string, T[]> {
+	const map = new Map<string, T[]>();
+	for (const l of links) {
+		const list = map.get(l.ItemId);
+		if (list) list.push(l); else map.set(l.ItemId, [l]);
+	}
+	return map;
+}
 
 export const useTimelineStore = defineStore('timeline', () => {
 	// ==========================================
@@ -82,58 +93,13 @@ export const useTimelineStore = defineStore('timeline', () => {
 	// The gallery, notes and contents band above the canvas. Per timeline: a picture-heavy story
 	// wants it, a bare chronology does not.
 	const panelsOpen = ref<boolean>(true);
-	// BL-15 phase 3: an appearances window. The id is set from the URL before the load, the
-	// character itself comes out of the load — session-only, never written back.
-	const characterFocusId = ref<string | null>(null);
-	const characterFocus = ref<CharacterItem | null>(null);
-	// BL-17: the birth and death items of everyone the focus is related to — a life reads better
-	// with the family in it. Filled from the relations once, at load, and read by belongsToFocus.
-	const focusKinItemIds = ref<Set<string>>(new Set());
 	/** Something the user has to hear about — mostly a failure the window lives with. TimelineApp and
 	 *  App show it in ConfirmModal, so any component on those pages can raise one instead of alert(). */
 	const loadNotice = ref<{ title: string; message: string } | null>(null);
-
-	/** Boundary markers carry the timeline's extent, so they belong to every character. */
-	function belongsToFocus(item: TimelineItem, charLinks?: ItemCharacterLink[]): boolean {
-		const c = characterFocus.value;
-		if (!c) return true;
-		if (item.TypeId >= 8 || item.Id === c.BirthItemId || item.Id === c.DeathItemId) return true;
-		if (focusKinItemIds.value.has(item.Id)) return true;
-		return (charLinks ?? itemCharacterMap.value.get(item.Id) ?? []).some(l => l.CharacterId === c.Id);
-	}
-
-	/**
-	 * Who counts as family: relations, not surnames — an in-law shares no name and belongs, a
-	 * namesake who is nobody's relative does not. Only the two generated items can be shown, so a
-	 * relative with <em>Show on timeline</em> off stays absent, same as they are everywhere else.
-	 */
-	async function loadKinItemIds(focus: CharacterItem): Promise<Set<string>> {
-		const ids = new Set<string>();
-		try {
-			const res = await BackendAPI.GetCharacterRelations(focus.Id);
-			const kin = new Set((res?.Relations ?? []).map(r => relationOtherId(r, focus.Id)));
-			for (const c of allTimelineCharacters.value) {
-				if (!kin.has(c.Id)) continue;
-				if (c.BirthItemId) ids.add(c.BirthItemId);
-				if (c.DeathItemId) ids.add(c.DeathItemId);
-			}
-		} catch (ex) {
-			// The window still works without the family, so this must not take the whole load down.
-			void logError('timelineStore: Could not load the relations for the character window', ex);
-			const why = ex instanceof Error ? ex.message : String(ex);
-			loadNotice.value = {
-				title: `${focus.Name}'s family could not be loaded`,
-				message: `Only their own items are shown.\n\n${why}`,
-			};
-		}
-		return ids;
-	}
+	const { characterFocusId, characterFocus, focusKinItemIds, belongsToFocus, loadKinItemIds }
+		= useCharacterFocus({ itemCharacterMap, allTimelineCharacters, loadNotice });
 
 	const readOnly = ref<boolean>(false); // BL-66: reference window — view only, no edit affordances
-	// BL-66 step 2: another timeline drawn underneath this one. Which one, and the `shift` in years,
-	// are remembered per timeline in misc settings; the items themselves are re-fetched each time.
-	const reference = ref<{ project: TimelineProject; items: TimelineItem[]; shift: number } | null>(null);
-	const referenceError = ref<string | null>(null);   // surfaced by ReferenceTimelineModal
 	// BL-41: a second year numbering for the ruler — native years below the axis, these above — so an
 	// in-world era can be read against a real-world one. Set in the reference modal beside the
 	// reference timeline's own shift, which is the same idea applied to another timeline's items.
@@ -184,19 +150,8 @@ export const useTimelineStore = defineStore('timeline', () => {
 	}
 
 	let _loadSeq = 0;
-
-	async function loadReference(id: number, shift = 0) {
-		const response: FullTimelineProject = await BackendAPI.LoadTimelineData(id);
-		if (!response?.Project) throw new Error((response as any)?.message ?? `Timeline ${id} returned no data`);
-		reference.value = {
-			project: response.Project,
-			items: withoutMarkers(response.Items ?? []),   // boundaries are the active timeline's business
-			shift,
-		};
-		referenceError.value = null;
-	}
-
-	function clearReference() { reference.value = null; referenceError.value = null; }
+	const { reference, referenceError, loadReference, clearReference, restoreReference }
+		= useReference({ currentProject, loadNotice, loadSeq: () => _loadSeq });
 
 	const railPins = ref<RailPins>(parseRailPins(null));   // the defaults until the saved row is read
 
@@ -273,34 +228,6 @@ export const useTimelineStore = defineStore('timeline', () => {
 		void BackendAPI.SetMiscSetting(YEAR_OFFSET_KEY, String(Math.trunc(yearOffset.value) || 0), tlId);
 	});
 
-	// One watcher instead of a save call at each mutation site: picking a reference, removing it and
-	// nudging the shift all land here. The writes are idempotent, so a restore re-writing what it
-	// just read costs nothing.
-	watch(() => [reference.value?.project.Id, reference.value?.shift], () => {
-		const tlId = currentProject.value?.Id;
-		if (!tlId) return;
-		const r = reference.value;
-		void BackendAPI.SetMiscSetting(REFERENCE_KEY, r ? JSON.stringify({ id: r.project.Id, shift: r.shift }) : '', tlId);
-	});
-
-	// Restores whatever was drawn underneath this timeline last time. A reference that will not load
-	// (deleted, renumbered) is dropped rather than retried, and the reason shows in the reference modal.
-	async function restoreReference(raw: string | null | undefined, seq: number) {
-		let saved: { id?: number; shift?: number } | null = null;
-		if (raw) { try { saved = JSON.parse(raw); } catch { saved = null; } }
-		if (!saved?.id) { if (reference.value) clearReference(); return; }
-		try {
-			await loadReference(saved.id, saved.shift ?? 0);
-		} catch (err) {
-			void logError('timelineStore: restoring reference timeline failed', err);
-			if (seq !== _loadSeq) return;
-			clearReference();
-			referenceError.value = `The timeline drawn underneath could not be loaded and was removed: ${(err as Error).message}`;
-			// The modal is where that line lives, and nobody opens it to find out why a reference vanished.
-			loadNotice.value = { title: 'Reference timeline removed', message: referenceError.value };
-		}
-	}
-
 	async function loadTimelineData (id:number) {
 		const seq = ++_loadSeq;
 		try {
@@ -323,27 +250,9 @@ export const useTimelineStore = defineStore('timeline', () => {
 			const tagLinks = response.ItemTags ?? [];
 			const charLinks = response.ItemCharacters ?? [];
 			const storyLinks = response.ItemStoryRefs ?? [];
-			const tagMapNew = new Map<string, ItemTagLink[]>();
-			const charMapNew = new Map<string, ItemCharacterLink[]>();
-			const storyMapNew = new Map<string, ItemStoryRefLink[]>();
-			for (const t of tagLinks) {
-				const arr = tagMapNew.get(t.ItemId) ?? [];
-				arr.push(t);
-				tagMapNew.set(t.ItemId, arr);
-			}
-			for (const c of charLinks) {
-				const arr = charMapNew.get(c.ItemId) ?? [];
-				arr.push(c);
-				charMapNew.set(c.ItemId, arr);
-			}
-			for (const s of storyLinks) {
-				const arr = storyMapNew.get(s.ItemId) ?? [];
-				arr.push(s);
-				storyMapNew.set(s.ItemId, arr);
-			}
-			itemTagMap.value = tagMapNew;
-			itemCharacterMap.value = charMapNew;
-			itemStoryMap.value = storyMapNew;
+			itemTagMap.value = byItem(tagLinks);
+			itemCharacterMap.value = byItem(charLinks);
+			itemStoryMap.value = byItem(storyLinks);
 			itemPictureSet.value = new Set(response.ItemsWithPictures ?? []);
 
 			const seenTags = new Map<number, string>();
@@ -626,35 +535,22 @@ export const useTimelineStore = defineStore('timeline', () => {
 		await BackendAPI.SetMiscSetting(RAIL_PINS_KEY, JSON.stringify(pins), 0);
 	}
 
-
-
 	function pulseItem(id: string) {
 		if (_pulseTimer) clearTimeout(_pulseTimer)
 		pulseItemId.value = id
 		_pulseTimer = setTimeout(() => { pulseItemId.value = null }, 1400)
 	}
 
-	function lodZoomIn(){
-		if(!lodProfile.value?.length) return;
-		const sorted = [...lodProfile.value].sort((a, b) => a.index - b.index);
-		const pos = sorted.findIndex(l => l.index === currentLodIndex.value);
-		if (pos < sorted.length - 1) {
-			const next = sorted[pos + 1]!;
-			currentLodIndex.value = next.index;
-			currentLodTitle.value = next.formatKey;
-		}
-	};
-
-	function lodZoomOut(){
-		if(!lodProfile.value?.length) return;
-		const sorted = [...lodProfile.value].sort((a, b) => a.index - b.index);
-		const pos = sorted.findIndex(l => l.index === currentLodIndex.value);
-		if (pos > 0) {
-			const prev = sorted[pos - 1]!;
-			currentLodIndex.value = prev.index;
-			currentLodTitle.value = prev.formatKey;
-		}
-	};
+	/** One rung finer (+1) or coarser (-1). Off either end nothing changes; from a rung not in the profile, in goes to the first. */
+	function lodStep(dir: 1 | -1) {
+		const sorted = [...(lodProfile.value ?? [])].sort((a, b) => a.index - b.index);
+		const next = sorted[sorted.findIndex(l => l.index === currentLodIndex.value) + dir];
+		if (!next) return;
+		currentLodIndex.value = next.index;
+		currentLodTitle.value = next.formatKey;
+	}
+	const lodZoomIn = () => lodStep(1);
+	const lodZoomOut = () => lodStep(-1);
 
 	/**
 	 * BL-80: pixels per tick at the rung on screen now. The canvas tweens its own copy over a LOD

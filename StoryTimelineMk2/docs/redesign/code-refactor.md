@@ -342,10 +342,10 @@ Composables called inside the store's setup and spread into its return, so `useT
 | Piece | ~Lines | Holds / reuses |
 | --- | --- | --- |
 | ~~`stores/timeline/useFilterState.ts`~~ done 5c (2026-11-25), 152 lines: the filter refs, `filteredItems`/`dimmableItems` and the fourteen actions; the link maps stayed in the store, which writes them while loading and in `upsertItem` | 200 | the filter refs, link maps, `filteredItems`, `dimmableItems`, the filter and preset actions, `syncStories`, `syncTag`, one `indexLinks(response)` for the three grouping loops; filterMatcher |
-| `stores/timeline/useViewState.ts` | 150 | centre, viewport and LOD refs, `tickDistance`, `lodZoomIn/Out`, `openView`, `firstLook`, `pulseItem`; timelineLayout `tickDistanceOf` |
-| `stores/timeline/useMiscToggles.ts` | 90 | the toggles, `performantPanning`, year offset with its watcher, `load(tlId)` |
-| `stores/timeline/useReference.ts` | 60 | `reference`, `referenceError`, load / clear / restore |
-| `stores/timeline/useCharacterFocus.ts` | 50 | characterRelations `relationOtherId` |
+| `stores/timeline/useViewState.ts` — not done: `loadTimelineData` writes the LOD and view refs and `openView` reads the items, so it would be plumbing, not a separation | 150 | centre, viewport and LOD refs, `tickDistance`, `lodZoomIn/Out`, `openView`, `firstLook`, `pulseItem`; timelineLayout `tickDistanceOf` |
+| `stores/timeline/useMiscToggles.ts` — not done: the load sets every toggle from one `Promise.all`, and each setter is three lines | 90 | the toggles, `performantPanning`, year offset with its watcher, `load(tlId)` |
+| ~~`stores/timeline/useReference.ts`~~ done 5c, 65 lines; `withoutMarkers` moved to `stores/timeline/markers.ts` (the store re-exports it) so the slice does not import the store | 60 | `reference`, `referenceError`, load / clear / restore |
+| ~~`stores/timeline/useCharacterFocus.ts`~~ done 5c, 60 lines | 50 | characterRelations `relationOtherId` |
 | core `timelineStore.ts` | 250 | project, items, notes, hidden ranges, undo, `loadNotice`, `loadTimelineData`, `upsertItem`, `calendarConfig`, `activeFormatRegistry` |
 
 **Riskiest coupling.** `loadTimelineData` writes every slice and checks `_loadSeq` at 308, 312 and 393; `restoreReference` takes the same sequence number. `upsertItem` spans core, filters and focus. Six misc-setting keys are string literals in both the load (381–390) and the setters (606–659). Duplicated logic: `lodZoomIn`/`lodZoomOut` (731–751), the three grouping loops (332–346), four copy-on-write blocks in `upsertItem` (487–516), the tag sort in both `syncTag` and `upsertItem`. `loadNotice` is written from six components and `readOnly`/`characterFocusId` from TimelineApp.

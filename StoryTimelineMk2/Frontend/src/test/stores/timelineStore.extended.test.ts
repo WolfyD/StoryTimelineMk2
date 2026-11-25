@@ -451,6 +451,19 @@ describe('timelineStore (extended)', () => {
       store.lodZoomOut()
       expect(store.currentLodIndex).toBe(0)
     })
+
+    it('steps by rung order, not array order; from a rung not in the profile only zooming in moves, to the first', () => {
+      const store = useTimelineStore()
+      store.lodProfile = makeLodProfile().reverse()
+      store.currentLodIndex = 2
+      store.lodZoomOut()
+      expect(store.currentLodIndex).toBe(1)
+      store.currentLodIndex = 99
+      store.lodZoomOut()
+      expect(store.currentLodIndex).toBe(99)
+      store.lodZoomIn()
+      expect(store.currentLodIndex).toBe(0)
+    })
   })
 
   // ── pastItems computed ───────────────────────────────────────────────────
