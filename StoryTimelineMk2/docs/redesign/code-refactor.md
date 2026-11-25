@@ -217,7 +217,7 @@ The page keeps the header, the dates and details sections, images, keyboard hand
 
 | Piece | ~Lines | Reuses |
 | --- | --- | --- |
-| one archive stylesheet, the two unscoped blocks as they are | 1,047 | — |
+| ~~one archive stylesheet, the two unscoped blocks as they are~~ done 5c (2026-11-25): `styles/archive.scss`, pulled in with `@use` like `mapShared`; the compiled CSS is byte-for-byte the old blocks'. ArchiveApp.vue 1,770 → 717 lines | 1,047 | — |
 | `composables/useArchiveData.ts` | 130 | archiveItems (`archiveRows`, `whereabouts`, `looseEnds`) |
 | `composables/useArchiveTrash.ts` | 110 | `plural` replaces the `KIND_NAMES` singular/plural pairs |
 | `composables/useArchiveClose.ts` | 60 | — |
