@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { seasonSegments as seasonSegmentsOf } from '@/utils/calendarDef'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { getYearStartDow, dayOfYearToMonthDay } from '@/utils/calendarMath'
 import type { LayoutSettings } from '@/types/models'
 
-const SEASON_PALETTE = ['#e8944a', '#5ba55b', '#5b8ec4', '#b36eb3', '#d4a843', '#5baaaa', '#c0636b', '#6baec0']
 
 const props = defineProps<{ layoutSettings: LayoutSettings | null }>()
 
@@ -96,13 +96,7 @@ function isInCurrentWeek(dayOfMonth: number): boolean {
 }
 
 // ── Season track segments (proportional to day-count, same as CalendarApp) ───
-const seasonSegments = computed(() =>
-    cfg.value.seasons.map((s, i) => {
-        let len = s.end - s.start + 1
-        if (len <= 0) len += (cfg.value.yearLength || 365)
-        return { name: s.name || `Season ${i + 1}`, length: Math.max(len, 1), color: SEASON_PALETTE[i % SEASON_PALETTE.length]! }
-    })
-)
+const seasonSegments = computed(() => seasonSegmentsOf(cfg.value.seasons, cfg.value.yearLength || 365))
 
 // ── Current season index ─────────────────────────────────────────────────────
 const currentSeasonIdx = computed(() => {

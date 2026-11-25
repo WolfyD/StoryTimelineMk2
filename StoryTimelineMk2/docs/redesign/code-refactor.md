@@ -369,12 +369,12 @@ Numbered Dup-1… so they don't collide with the audit's B/R numbers or the deci
 | Dup-9 | pointer-capture resize saved to localStorage | MapApp `startDockResize` 146–163; MapCastApp `resizeCard` 244–258 | a `useDragSize`; `useSideWidth` fits neither as it is |
 | Dup-10 | `clockKey` handling with button blur | MapApp 1,834–1,845; MapCastApp 88–93 | `utils/mapCast.ts` |
 | Dup-11 | stage export: blob / copy / save / `noNativeMenu` | MapApp 3,756–3,816; RelationsApp 2,201, 2,237–2,242, 2,255, 2,276 | `composables/useStageExport.ts` over imageExport |
-| Dup-12 | `SEASON_PALETTE`, `seasonSegments`, and the year JSON parsed by hand | CalendarApp; CalendarPanel 7, 98–105; CalendarViewModal 36, 44–64; YearCalendarApp 46–62 | `utils/calendarDef.ts` |
+| Dup-12 | `SEASON_PALETTE`, `seasonSegments`, and the year JSON parsed by hand | CalendarApp; CalendarPanel 7, 98–105; CalendarViewModal 36, 44–64; YearCalendarApp 46–62 | `utils/calendarDef.ts` — palette and segments done 5c (`seasonColor`, `seasonSegments`, tested); the hand parsing of the year JSON is not |
 | Dup-13 | misc-setting keys as string literals | timelineStore 381–390 and 606–659 | ~~one `KEYS` object~~ done 5a: module-level constants beside `REFERENCE_KEY`; the three App Settings uses are exported |
 | Dup-14 | the store ↔ api circular import | api.ts 1–39, timelineStore | ~~ended~~ 5c (2026-11-25): the store sets `onStorePush` as it loads and holds its own push branches, so no bridge file imports a store; a test reads `bridge/` to keep it so, another that the store hears a push before the page listeners |
 | Dup-15 | `[3, 6, 8, 9]`, the type ids that take a range | TimelineCanvas 199, 1,899; EditItem 189 | ~~one `RANGE_TYPE_IDS`~~ done 5a as `SIDELESS_TYPE_IDS`: 6, 8 and 9 aren't ranges; what they share is having no side |
 | Dup-16 | the cubic easing and the pulse tween, each written twice | TimelineCanvas 543, 1,810 | ~~one `ease` in timelineLayout~~ done 5c: `easeOutCubic` and `pulse` local to TimelineCanvas, their only user |
-| Dup-17 | error formatting ×7, the `OpenCharactersWindow` catch ×2 | RelationsApp 757, 2,288 and five more | Dup-1's helper |
+| Dup-17 | error formatting ×7, the `OpenCharactersWindow` catch ×2 | RelationsApp 757, 2,288 and five more | ~~Dup-1's helper~~ done 5c |
 | Dup-18 | per-page `localStorage` prefs | RelationsApp 446–519 (`rememberedSlider`, `loadPinned`); MapCastApp 114–136, 234–270; MapApp 146–163 | export timelinePrefs `loadPref` / `savePref` (7–21) |
 | Dup-19 | hard-coded shortcut hints | EditItem 1,008, 1,012 | ~~`keyHint('edit', …)`~~ done 5a |
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { toFraction, parseFraction } from '@/utils/lodFractions'
 import { ref, watch, onMounted, computed, nextTick } from 'vue'
+import { seasonSegments as seasonSegmentsOf } from '@/utils/calendarDef'
 import { BackendAPI, logError } from '@/bridge/api'
 import { useAppTheme } from '@/utils/useAppTheme'
 import { useShortcuts } from '@/utils/shortcuts'
@@ -247,17 +248,7 @@ interface SeasonEntry { name: string; shortName: string; start: number; end: num
 const seasons = ref<SeasonEntry[]>([])
 
 // ---- Season track ----
-const SEASON_PALETTE = ['#e8944a', '#5ba55b', '#5b8ec4', '#b36eb3', '#d4a843', '#5baaaa', '#c0636b', '#6baec0']
-
-interface SeasonSegment { name: string; length: number; color: string }
-const seasonSegments = computed((): SeasonSegment[] => {
-    if (!hasSeasons.value || seasons.value.length === 0) return []
-    return seasons.value.map((s, i) => {
-        let len = s.end - s.start + 1
-        if (len <= 0) len += yearLength.value
-        return { name: s.name || `Season ${i + 1}`, length: Math.max(len, 1), color: SEASON_PALETTE[i % SEASON_PALETTE.length]! }
-    })
-})
+const seasonSegments = computed(() => hasSeasons.value ? seasonSegmentsOf(seasons.value, yearLength.value) : [])
 
 // ---- Season DOY modal ----
 const showSeasonDoyModal = ref(false)

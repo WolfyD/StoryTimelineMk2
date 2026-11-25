@@ -95,3 +95,16 @@ export function parseCalendarDef(yearDefinition: string): CalendarDef {
 		weekCount: cfg.weekLength > 0 ? Math.ceil(cfg.yearLength / cfg.weekLength) : 52,
 	}
 }
+
+/** The colours the calendar views give seasons, in order, and round again past eight. */
+const SEASON_PALETTE = ['#e8944a', '#5ba55b', '#5b8ec4', '#b36eb3', '#d4a843', '#5baaaa', '#c0636b', '#6baec0']
+export const seasonColor = (i: number): string => SEASON_PALETTE[i % SEASON_PALETTE.length]!
+
+/** Each season as a share of the year: its days, wrapping past the year's end, and at least one. */
+export function seasonSegments(seasons: { name: string; start: number; end: number }[], yearLength: number) {
+    return seasons.map((s, i) => {
+        let len = s.end - s.start + 1
+        if (len <= 0) len += yearLength
+        return { name: s.name || `Season ${i + 1}`, length: Math.max(len, 1), color: seasonColor(i) }
+    })
+}

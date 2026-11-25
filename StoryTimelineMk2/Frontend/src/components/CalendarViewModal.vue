@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { seasonColor } from '@/utils/calendarDef'
 import { PhX, PhPencilSimple, PhArrowLeft, PhCalendarDots } from '@phosphor-icons/vue'
 import BaseModal from './BaseModal.vue'
 import { BackendAPI, logError } from '@/bridge/api'
@@ -33,7 +34,6 @@ const seasons     = ref<SeasonEntry[]>([])
 const lodLevels   = ref<LodLevel[]>([])
 const memDays     = ref<MemDay[]>([])
 
-const SEASON_PALETTE = ['#e8944a', '#5ba55b', '#5b8ec4', '#b36eb3', '#d4a843', '#5baaaa', '#c0636b', '#6baec0']
 
 /** Throws on a corrupt definition: onMounted logs it and says so, rather than showing defaults. */
 function parseYD(json: string) {
@@ -214,7 +214,7 @@ function memDayDescription(d: MemDay): string {
                                     <td class="num">{{ m.length }}</td>
                                     <td v-if="hasSeasons" class="season-chip-cell">
                                         <span class="season-chip"
-                                            :style="{ background: SEASON_PALETTE[m.season % SEASON_PALETTE.length] + '33', borderColor: SEASON_PALETTE[m.season % SEASON_PALETTE.length] }">
+                                            :style="{ background: seasonColor(m.season) + '33', borderColor: seasonColor(m.season) }">
                                             {{ seasons[m.season]?.name ?? `S${m.season + 1}` }}
                                         </span>
                                     </td>
@@ -265,7 +265,7 @@ function memDayDescription(d: MemDay): string {
                             <tbody>
                                 <tr v-for="(s, i) in seasons" :key="i">
                                     <td>
-                                        <span class="season-dot" :style="{ background: SEASON_PALETTE[i % SEASON_PALETTE.length] }"></span>
+                                        <span class="season-dot" :style="{ background: seasonColor(i) }"></span>
                                     </td>
                                     <td>{{ s.name }}</td>
                                     <td class="muted">{{ s.shortName || '—' }}</td>

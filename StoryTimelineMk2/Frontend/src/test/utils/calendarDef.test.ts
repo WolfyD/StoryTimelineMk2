@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@/bridge/api', () => ({ logError: vi.fn(async () => 'logged') }))
 
-import { parseCalendarConfig, parseCalendarDef } from '@/utils/calendarDef'
+import { parseCalendarConfig, parseCalendarDef, seasonColor, seasonSegments } from '@/utils/calendarDef'
 import { DEFAULT_CALENDAR_CONFIG } from '@/utils/timelineLayout'
 import { logError } from '@/bridge/api'
 
@@ -49,4 +49,22 @@ describe('parseCalendarDef', () => {
   it('an empty definition has no dropdowns rather than the Gregorian ones', () => {
     expect(parseCalendarDef('')).toEqual({ monthNames: [], monthLengths: [], seasonNames: [], weekCount: 53 })
   })
+})
+
+
+describe('season track', () => {
+    it('colours go round again past eight', () => {
+        expect(seasonColor(0)).toBe('#e8944a')
+        expect(seasonColor(8)).toBe(seasonColor(0))
+    })
+    it('a season is as long as its days; one wrapping past the year end counts on from the start; never less than one', () => {
+        const segs = seasonSegments([
+            { name: 'Spring', start: 80, end: 171 },
+            { name: '', start: 355, end: 79 },
+            { name: 'Odd', start: 10, end: 10 - 365 },
+        ], 365)
+        expect(segs.map(s => s.length)).toEqual([92, 90, 1])
+        expect(segs[1]!.name).toBe('Season 2')
+        expect(segs.map(s => s.color)).toEqual([seasonColor(0), seasonColor(1), seasonColor(2)])
+    })
 })
