@@ -22,14 +22,14 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleGetBookChapters(BridgeMessage message)
         {
-            string? bookId = message.Payload.GetProperty("bookId").GetString();
-            var chapters = new BookRepo().GetChaptersForBook(bookId!);
+            string bookId = message.Str("bookId");
+            var chapters = new BookRepo().GetChaptersForBook(bookId);
             ReplyToVue(message.MessageId, chapters);
         }
 
         private void HandleGetArchiveStories(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             ReplyToVue(message.MessageId, new StoryRepo().GetArchiveStories(timelineId));
         }
 
@@ -39,8 +39,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleSaveStory(BridgeMessage message)
         {
-            var payload = JsonSerializer.Deserialize<SaveStoryPayload>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveStory received an empty payload.");
+            var payload = message.Body<SaveStoryPayload>();
             var story = payload.Story ?? throw new InvalidOperationException("SaveStory received no story.");
             new StoryRepo().SaveStory(story, payload.TimelineId);
             ReplyToVue(message.MessageId, new { status = "ok", story });
@@ -56,23 +55,21 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteStory(BridgeMessage message)
         {
-            string id = message.Payload.GetProperty("id").GetString()
-                ?? throw new InvalidOperationException("DeleteStory received no id.");
+            string id = message.Str("id");
             new StoryRepo().DeleteStory(id);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             BridgeHub.Broadcast("StoriesChanged", new { });
         }
 
         private void HandleGetArchiveBooks(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             ReplyToVue(message.MessageId, new BookRepo().GetArchiveBooks(timelineId));
         }
 
         private void HandleSaveBook(BridgeMessage message)
         {
-            var book = JsonSerializer.Deserialize<BookItem>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveBook received an empty payload.");
+            var book = message.Body<BookItem>();
             new BookRepo().SaveBook(book);
             ReplyToVue(message.MessageId, new { status = "ok", book });
             BridgeHub.Broadcast("StoriesChanged", new { });
@@ -80,8 +77,7 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveChapter(BridgeMessage message)
         {
-            var chapter = JsonSerializer.Deserialize<ChapterItem>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveChapter received an empty payload.");
+            var chapter = message.Body<ChapterItem>();
             new BookRepo().SaveChapter(chapter);
             ReplyToVue(message.MessageId, new { status = "ok", chapter });
             BridgeHub.Broadcast("StoriesChanged", new { });
@@ -89,19 +85,17 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteBook(BridgeMessage message)
         {
-            string id = message.Payload.GetProperty("id").GetString()
-                ?? throw new InvalidOperationException("DeleteBook received no id.");
+            string id = message.Str("id");
             new BookRepo().DeleteBook(id);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             BridgeHub.Broadcast("StoriesChanged", new { });
         }
 
         private void HandleDeleteChapter(BridgeMessage message)
         {
-            string id = message.Payload.GetProperty("id").GetString()
-                ?? throw new InvalidOperationException("DeleteChapter received no id.");
+            string id = message.Str("id");
             new BookRepo().DeleteChapter(id);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             BridgeHub.Broadcast("StoriesChanged", new { });
         }
     }

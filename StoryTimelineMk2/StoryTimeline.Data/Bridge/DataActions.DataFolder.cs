@@ -111,15 +111,14 @@ namespace StoryTimelineMk2.Bridge
             string interval = message.Payload.GetProperty("interval").GetString() ?? "never";
             AppConfig.Instance.BackupInterval = interval;
             AppConfig.Instance.Save();
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleImportTimeline(BridgeMessage message)
         {
-            string path = message.Payload.GetProperty("path").GetString()
-                ?? throw new Exception("Missing path parameter.");
+            string path = message.Str("path");
             TimelineExporter.ImportFromZip(path);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleExecuteImportDB(BridgeMessage message)

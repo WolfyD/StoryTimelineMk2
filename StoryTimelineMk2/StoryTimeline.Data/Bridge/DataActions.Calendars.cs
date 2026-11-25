@@ -17,23 +17,22 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleGetCalendarById(BridgeMessage message)
         {
-            string? id = message.Payload.GetProperty("id").GetString();
-            var cal = new CalendarRepo().GetCalendarById(id!);
+            string id = message.Str("id");
+            var cal = new CalendarRepo().GetCalendarById(id);
             ReplyToVue(message.MessageId, cal);
         }
 
         private void HandleSaveCalendar(BridgeMessage message)
         {
-            var cal = JsonSerializer.Deserialize<CalendarItem>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new ArgumentException("Invalid payload");
+            var cal = message.Body<CalendarItem>();
             new CalendarRepo().SaveCalendarWithLod(cal);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleDeleteCalendar(BridgeMessage message)
         {
-            string? id = message.Payload.GetProperty("id").GetString();
-            int reassigned = new CalendarRepo().DeleteCalendar(id!);
+            string id = message.Str("id");
+            int reassigned = new CalendarRepo().DeleteCalendar(id);
             ReplyToVue(message.MessageId, new { status = "ok", reassigned });
         }
 

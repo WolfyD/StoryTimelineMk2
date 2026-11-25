@@ -37,7 +37,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleGetTimelineLayout(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             ReplyToVue(message.MessageId, new TimelineRepo().GetTimelineById(timelineId).LayoutSettings);
         }
 
@@ -57,15 +57,14 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveLayoutSettings(BridgeMessage message)
         {
-            var ls = JsonSerializer.Deserialize<LayoutSettingsItem>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new ArgumentException("Invalid payload");
+            var ls = message.Body<LayoutSettingsItem>();
             new LayoutSettingsRepo().SaveLayoutSettings(ls);
             ReplyToVue(message.MessageId, new { status = "ok", layoutSettings = ls });
         }
 
         private void HandleResetLayoutPreset(BridgeMessage message)
         {
-            var id = message.Payload.GetProperty("id").GetString()!;
+            var id = message.Str("id");
             DbInitializer.ResetBuiltinPreset(id);
             var fresh = new LayoutSettingsRepo().GetById(id);
             ReplyToVue(message.MessageId, new { status = "ok", layoutSettings = fresh });

@@ -18,6 +18,7 @@ namespace StoryTimelineMk2.Bridge
     public sealed partial class DataActions
     {
         private static readonly JsonSerializerOptions _jsonOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        internal static JsonSerializerOptions JsonOpts => _jsonOpts;
 
         /// <summary>
         /// Set by the host: does the OS report a dark theme preference? Reported to the page by
@@ -219,12 +220,43 @@ namespace StoryTimelineMk2.Bridge
             ReplyToVue(message.MessageId, new { status = "ok", logPath = Logger.LogPath });
         }
 
+        private void ReplyOk(BridgeMessage message) => ReplyToVue(message.MessageId, new { status = "ok" });
+
         private static string RequiredPath(BridgeMessage message)
         {
             var path = message.Payload.TryGetProperty("path", out var p) ? p.GetString() : null;
             if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Missing path parameter.");
             if (!File.Exists(path)) throw new FileNotFoundException($"File not found: {path}", path);
             return path;
+        }
+    }
+
+    /// <summary>
+    /// The payload parts a handler cannot do without. A missing or mistyped one fails with the action
+    /// and the key named, where a bare <c>GetProperty</c> said only "The given key was not present in
+    /// the dictionary." The tests' <c>BridgeSource.RequiredKeys</c> reads these calls by name.
+    /// </summary>
+    internal static class PayloadReads
+    {
+        public static int Int(this BridgeMessage message, string key) =>
+            Required(message, key, JsonValueKind.Number, "a number").GetInt32();
+
+        public static string Str(this BridgeMessage message, string key) =>
+            Required(message, key, JsonValueKind.String, "text").GetString()!;
+
+        /// <summary>The whole payload as <typeparamref name="T"/>.</summary>
+        public static T Body<T>(this BridgeMessage message) where T : class =>
+            (message.Payload.ValueKind == JsonValueKind.Object
+                ? JsonSerializer.Deserialize<T>(message.Payload.GetRawText(), DataActions.JsonOpts) : null)
+            ?? throw new ArgumentException($"{message.Action} received an empty payload.");
+
+        private static JsonElement Required(BridgeMessage message, string key, JsonValueKind kind, string what)
+        {
+            if (message.Payload.ValueKind != JsonValueKind.Object || !message.Payload.TryGetProperty(key, out var el))
+                throw new ArgumentException($"{message.Action} needs '{key}', and it was not sent.");
+            if (el.ValueKind != kind)
+                throw new ArgumentException($"{message.Action} needs '{key}' as {what}, and got {el.ValueKind}.");
+            return el;
         }
     }
 }

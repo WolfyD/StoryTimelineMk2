@@ -12,7 +12,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleGetCharacterRelations(BridgeMessage message)
         {
-            string characterId = message.Payload.GetProperty("characterId").GetString()!;
+            string characterId = message.Str("characterId");
             var repo = new CharacterRepo();
             ReplyToVue(message.MessageId, new
             {
@@ -27,7 +27,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleGetTimelineRelations(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             var repo = new CharacterRepo();
             ReplyToVue(message.MessageId, new
             {
@@ -39,9 +39,7 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveCharacterRelation(BridgeMessage message)
         {
-            var relation = JsonSerializer.Deserialize<CharacterRepo.CharacterRelationship>(
-                message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveCharacterRelation received an empty payload.");
+            var relation = message.Body<CharacterRepo.CharacterRelationship>();
             if (relation.Character1Id == relation.Character2Id)
                 throw new InvalidOperationException("A character cannot be related to themselves.");
 
@@ -52,14 +50,13 @@ namespace StoryTimelineMk2.Bridge
         private void HandleDeleteCharacterRelation(BridgeMessage message)
         {
             new CharacterRepo().DeleteRelationship(message.Payload.GetProperty("id").GetInt64());
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         /// <summary>BL-88: the Archive's batch relation — see <see cref="CharacterRepo.BulkRelate"/>.</summary>
         private void HandleBulkRelate(BridgeMessage message)
         {
-            var bulk = JsonSerializer.Deserialize<CharacterRepo.BulkRelation>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("BulkRelate received an empty payload.");
+            var bulk = message.Body<CharacterRepo.BulkRelation>();
             ReplyToVue(message.MessageId, new { status = "ok", affected = new CharacterRepo().BulkRelate(bulk) });
         }
 
@@ -70,9 +67,7 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveRelationshipType(BridgeMessage message)
         {
-            var type = JsonSerializer.Deserialize<CharacterRepo.RelationshipType>(
-                message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveRelationshipType received an empty payload.");
+            var type = message.Body<CharacterRepo.RelationshipType>();
             if (string.IsNullOrWhiteSpace(type.Id) || string.IsNullOrWhiteSpace(type.Name))
                 throw new InvalidOperationException("A relationship type needs an id and a name.");
 
@@ -82,8 +77,8 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteRelationshipType(BridgeMessage message)
         {
-            new CharacterRepo().DeleteRelationshipType(message.Payload.GetProperty("id").GetString()!);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            new CharacterRepo().DeleteRelationshipType(message.Str("id"));
+            ReplyOk(message);
         }
     }
 }

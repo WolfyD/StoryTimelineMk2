@@ -60,8 +60,8 @@ internal static class BridgeSource
     }
 
     /// <summary>
-    /// The payload keys each action's handler cannot do without: every <c>message.Payload.GetProperty("k")</c>
-    /// in the method its <c>case "X": HandleX(message)</c> calls. <c>TryGetProperty</c> is optional and not
+    /// The payload keys each action's handler cannot do without: every <c>message.Payload.GetProperty("k")</c>,
+    /// <c>message.Int("k")</c> and <c>message.Str("k")</c> in the method its <c>case "X": HandleX(message)</c> calls. <c>TryGetProperty</c> is optional and not
     /// counted. ponytail: a handler that reads the payload through a local, or inline in its case, is not
     /// seen; widen the parse if one of those ever drifts.
     /// </summary>
@@ -77,7 +77,7 @@ internal static class BridgeSource
             Match sig = Regex.Match(text, @"\b" + c.Groups[2].Value + @"\(BridgeMessage message\)\s*\{");
             if (!sig.Success) continue;
             string body = Balanced(text, sig.Index + sig.Length - 1);
-            keys[c.Groups[1].Value] = new(Regex.Matches(body, @"message\.Payload\.GetProperty\(""([A-Za-z]+)""\)")
+            keys[c.Groups[1].Value] = new(Regex.Matches(body, @"message\.(?:Payload\.GetProperty|Int|Str)\(""([A-Za-z]+)""\)")
                 .Select(m => m.Groups[1].Value));
         }
         return keys;

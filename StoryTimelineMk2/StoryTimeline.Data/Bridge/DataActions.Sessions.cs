@@ -11,7 +11,7 @@ namespace StoryTimelineMk2.Bridge
         /// today alone.</summary>
         private void HandleGetSessionChanges(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("timelineId").GetInt32();
+            int id = message.Int("timelineId");
             ReplyToVue(message.MessageId, new
             {
                 status  = "ok",
@@ -23,20 +23,20 @@ namespace StoryTimelineMk2.Bridge
         /// what the export screen offers as a range.</summary>
         private void HandleGetSessionHistory(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("timelineId").GetInt32();
+            int id = message.Int("timelineId");
             ReplyToVue(message.MessageId, new { status = "ok", history = SessionChanges.History(id) });
         }
 
         private void HandlePruneSessionDays(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("timelineId").GetInt32();
+            int id = message.Int("timelineId");
             ReplyToVue(message.MessageId, new { status = "ok", pruned = SessionChanges.PruneEmptyDays(id) });
         }
 
         /// <summary><c>days</c>: the neighbouring sealed days to fold into one.</summary>
         private void HandleMergeSessionDays(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("timelineId").GetInt32();
+            int id = message.Int("timelineId");
             SessionChanges.MergeDays(id, SessionChanges.DaysFrom(message.Payload) ?? new List<string>());
             ReplyToVue(message.MessageId, new { status = "ok", history = SessionChanges.History(id) });
         }

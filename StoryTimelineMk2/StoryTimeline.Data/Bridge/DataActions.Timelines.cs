@@ -67,14 +67,14 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteTimeline(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("id").GetInt32();
+            int id = message.Int("id");
             new TimelineRepo().DeleteTimeline(id);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleDuplicateTimeline(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("id").GetInt32();
+            int id = message.Int("id");
             string newTitle = message.Payload.GetProperty("newTitle").GetString() ?? "Duplicate";
             int newId = new TimelineRepo().DuplicateTimeline(id, newTitle);
             ReplyToVue(message.MessageId, new { status = "ok", newId });
@@ -82,16 +82,16 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveTimelineInfo(BridgeMessage message)
         {
-            int id          = message.Payload.GetProperty("id").GetInt32();
+            int id          = message.Int("id");
             string title    = message.Payload.GetProperty("title").GetString() ?? "";
             string author   = message.Payload.GetProperty("author").GetString() ?? "";
             string desc     = message.Payload.GetProperty("description").GetString() ?? "";
-            int startYear   = message.Payload.GetProperty("startYear").GetInt32();
+            int startYear   = message.Int("startYear");
             string? color      = message.Payload.TryGetProperty("color", out var cp)  ? cp.GetString()  : null;
             string? calendarId = message.Payload.TryGetProperty("calendarId", out var cal) ? cal.GetString() : null;
 
             new TimelineRepo().UpdateTimelineInfo(id, title, author, desc, startYear, color, calendarId);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         /// <summary>
@@ -100,7 +100,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleGetTimelineCalendar(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             ReplyToVue(message.MessageId, new TimelineRepo().GetTimelineById(timelineId).Calendar);
         }
 
@@ -131,7 +131,7 @@ namespace StoryTimelineMk2.Bridge
             new TimelineRepo().SetLayoutPreset(timelineId, layoutPresetId);
 
             OnSettingsApplied?.Invoke(settings);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         // Both arrive fire-and-forget (BackendAPI.send), so there is no reply to give; the host
@@ -165,7 +165,7 @@ namespace StoryTimelineMk2.Bridge
             settings.TimelineMinimised = minimised;
             repo.SaveSettings(settings);
 
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
     }
 }

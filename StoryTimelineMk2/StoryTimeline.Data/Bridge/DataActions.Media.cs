@@ -8,18 +8,17 @@ namespace StoryTimelineMk2.Bridge
     {
         private void HandleGetArchiveMedia(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             ReplyToVue(message.MessageId, new MediaRepo().GetArchiveMedia(timelineId));
         }
 
         private void HandleSavePictureInfo(BridgeMessage message)
         {
-            string id = message.Payload.GetProperty("id").GetString()
-                ?? throw new InvalidOperationException("SavePictureInfo received no id.");
+            string id = message.Str("id");
             new MediaRepo().SavePictureInfo(id,
                 message.Payload.GetProperty("title").GetString(),
                 message.Payload.GetProperty("description").GetString());
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         /// <summary>
@@ -29,21 +28,19 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleDeletePicture(BridgeMessage message)
         {
-            string id = message.Payload.GetProperty("id").GetString()
-                ?? throw new InvalidOperationException("DeletePicture received no id.");
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            string id = message.Str("id");
+            int timelineId = message.Int("timelineId");
             var repo = new MediaRepo();
             var shown = repo.ShownItemsUsing(id, timelineId);
             repo.DeleteMedia(id);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             foreach (string itemId in shown) BroadcastItemSaved(itemId);
         }
 
         /// <summary>BL-88: the items it changed are pushed again, so the canvas and the side panel follow.</summary>
         private void HandleBulkEditMedia(BridgeMessage message)
         {
-            var edit = JsonSerializer.Deserialize<MediaRepo.BulkMediaEdit>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("BulkEditMedia received an empty payload.");
+            var edit = message.Body<MediaRepo.BulkMediaEdit>();
             var touched = new MediaRepo().BulkEdit(edit);
             ReplyToVue(message.MessageId, new { status = "ok", affected = touched.Count });
             foreach (string itemId in touched) BroadcastItemSaved(itemId);
@@ -51,10 +48,10 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleRemoveImageFromItem(BridgeMessage message)
         {
-            var pictureId = message.Payload.GetProperty("pictureId").GetString()!;
-            var itemId    = message.Payload.GetProperty("itemId").GetString()!;
+            var pictureId = message.Str("pictureId");
+            var itemId    = message.Str("itemId");
             new MediaRepo().UnlinkAndPruneImage(pictureId, itemId);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleGetAllPictures(BridgeMessage message)
@@ -64,15 +61,15 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleLinkImageToItem(BridgeMessage message)
         {
-            var pictureId = message.Payload.GetProperty("pictureId").GetString()!;
-            var itemId    = message.Payload.GetProperty("itemId").GetString()!;
+            var pictureId = message.Str("pictureId");
+            var itemId    = message.Str("itemId");
             new MediaRepo().LinkPictureToItem(pictureId, itemId);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleAddImagesToItem(BridgeMessage message)
         {
-            var itemId = message.Payload.GetProperty("itemId").GetString()!;
+            var itemId = message.Str("itemId");
             var paths = message.Payload.GetProperty("paths").EnumerateArray().Select(e => e.GetString()!);
             ReplyToVue(message.MessageId, new { status = "ok", Pictures = AddImagesToItem(itemId, paths) });
         }

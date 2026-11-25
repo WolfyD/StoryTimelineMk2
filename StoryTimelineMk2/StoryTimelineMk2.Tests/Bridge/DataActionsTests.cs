@@ -376,4 +376,20 @@ public class DataActionsTests
         }
         finally { theme.LayoutPresetId = before; }
     }
+
+    [Theory]
+    // The page's error then says what was wrong, not "The given key was not present in the dictionary".
+    [InlineData("DeleteMap", "{}", "DeleteMap needs 'mapId', and it was not sent.")]
+    [InlineData("DeleteMap", """{"mapId":null}""", "DeleteMap needs 'mapId' as text, and got Null.")]
+    [InlineData("GetMaps", """{"timelineId":"3"}""", "GetMaps needs 'timelineId' as a number, and got String.")]
+    [InlineData("GetMaps", "null", "GetMaps needs 'timelineId', and it was not sent.")]
+    [InlineData("SaveMap", "null", "SaveMap received an empty payload.")]
+    [InlineData("SaveFilterRule", "[]", "SaveFilterRule received an empty payload.")]
+    public void AMissingOrMistypedPayloadPartIsNamedInTheError(string action, string payload, string error)
+    {
+        var channel = new FakeChannel();
+        var ex = Assert.Throws<ArgumentException>(() => new DataActions(channel).TryHandle(Msg(action, payload)));
+        Assert.Equal(error, ex.Message);
+        Assert.Empty(channel.Posted);
+    }
 }

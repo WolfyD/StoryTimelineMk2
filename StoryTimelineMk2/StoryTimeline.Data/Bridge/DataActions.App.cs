@@ -31,7 +31,7 @@ namespace StoryTimelineMk2.Bridge
             var value = message.Payload.GetProperty("value").GetBoolean();
             AppConfig.Instance.PerformantPanning = value;
             AppConfig.Instance.Save();
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleSaveNotificationSettings(BridgeMessage message)
@@ -41,7 +41,7 @@ namespace StoryTimelineMk2.Bridge
             if (message.Payload.TryGetProperty("achievementSound", out var as_))
                 AppConfig.Instance.AchievementSound = as_.GetBoolean();
             AppConfig.Instance.Save();
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleSaveChromeTheme(BridgeMessage message)
@@ -59,7 +59,7 @@ namespace StoryTimelineMk2.Bridge
             // Every open page recolours itself from this, and a timeline that follows the theme
             // refetches its layout (D-47). The forms are the host's, through the hook above.
             BridgeHub.Broadcast("ChromeThemeChanged", theme);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         /// <summary>
@@ -80,19 +80,19 @@ namespace StoryTimelineMk2.Bridge
             cfg.ActiveThemeId = message.Payload.TryGetProperty("activeThemeId", out var active)
                 && active.ValueKind == JsonValueKind.String ? active.GetString() : null;
             cfg.Save();
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleTriggerTestAchievement(BridgeMessage message)
         {
             StatsService.TriggerTestAchievement(message.Payload.GetProperty("key").GetString() ?? "");
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleTriggerRandom(BridgeMessage message, string tier)
         {
             StatsService.TriggerRandom(tier);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleListAchievementKeys(BridgeMessage message)
@@ -126,8 +126,8 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSkipVersion(BridgeMessage message)
         {
-            UpdateChecker.SkipVersion(message.Payload.GetProperty("version").GetString()!);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            UpdateChecker.SkipVersion(message.Str("version"));
+            ReplyOk(message);
         }
     }
 }

@@ -10,7 +10,7 @@ namespace StoryTimelineMk2.Bridge
         /// <summary>Every map in the timeline with its pins attached — the whole tree in one call.</summary>
         private void HandleGetMaps(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             ReplyToVue(message.MessageId, new MapRepo().GetMaps(timelineId));
         }
 
@@ -20,7 +20,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleEnsureMapViews(BridgeMessage message)
         {
-            string mapId = message.Payload.GetProperty("mapId").GetString()!;
+            string mapId = message.Str("mapId");
             var map = new MapRepo().GetMap(mapId)
                 ?? throw new InvalidOperationException($"There is no map with id '{mapId}'.");
             ReplyToVue(message.MessageId, map);
@@ -29,49 +29,43 @@ namespace StoryTimelineMk2.Bridge
         /// <summary>The saved map goes back, because a new one's id is made in the repo.</summary>
         private void HandleSaveMap(BridgeMessage message)
         {
-            var map = JsonSerializer.Deserialize<MapItem>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveMap received an empty payload.");
+            var map = message.Body<MapItem>();
             new MapRepo().SaveMap(map);
             ReplyToVue(message.MessageId, new { status = "ok", map });
         }
 
         private void HandleDeleteMap(BridgeMessage message)
         {
-            string mapId = message.Payload.GetProperty("mapId").GetString()
-                ?? throw new InvalidOperationException("DeleteMap received no mapId.");
+            string mapId = message.Str("mapId");
             new MapRepo().DeleteMap(mapId);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         private void HandleSaveLocation(BridgeMessage message)
         {
-            var location = JsonSerializer.Deserialize<LocationItem>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveLocation received an empty payload.");
+            var location = message.Body<LocationItem>();
             new MapRepo().SaveLocation(location);
             ReplyToVue(message.MessageId, new { status = "ok", location });
         }
 
         private void HandleDeleteLocation(BridgeMessage message)
         {
-            string locationId = message.Payload.GetProperty("locationId").GetString()
-                ?? throw new InvalidOperationException("DeleteLocation received no locationId.");
+            string locationId = message.Str("locationId");
             new MapRepo().DeleteLocation(locationId);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         /// <summary>BL-88: see <see cref="MapRepo.BulkEdit"/>. No push: the map window listens for none, and shows it when next opened.</summary>
         private void HandleBulkEditPlaces(BridgeMessage message)
         {
-            var edit = JsonSerializer.Deserialize<MapRepo.BulkPlaceEdit>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("BulkEditPlaces received an empty payload.");
+            var edit = message.Body<MapRepo.BulkPlaceEdit>();
             ReplyToVue(message.MessageId, new { status = "ok", affected = new MapRepo().BulkEdit(edit) });
         }
 
         /// <summary>What happened at this place — the pin's detail panel.</summary>
         private void HandleGetLocationItems(BridgeMessage message)
         {
-            string locationId = message.Payload.GetProperty("locationId").GetString()
-                ?? throw new InvalidOperationException("GetLocationItems received no locationId.");
+            string locationId = message.Str("locationId");
             ReplyToVue(message.MessageId, new MapRepo().GetLocationItems(locationId).ToList());
         }
 
@@ -81,7 +75,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleGetMapEvents(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             ReplyToVue(message.MessageId, new MapRepo().GetMapEvents(timelineId));
         }
 
@@ -92,13 +86,13 @@ namespace StoryTimelineMk2.Bridge
         private void HandleMapCast(BridgeMessage message)
         {
             BridgeHub.Broadcast("MapCast", message.Payload);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         /// <summary>The browser half of <c>SetMapPicture</c> (BL-16), paired the same way as the portrait.</summary>
         private void HandleSetMapPictureFromPath(BridgeMessage message)
         {
-            string mapId = message.Payload.GetProperty("mapId").GetString()!;
+            string mapId = message.Str("mapId");
             ReplyToVue(message.MessageId, new { status = "ok", Map = ImportMapPicture(mapId, RequiredPath(message)) });
         }
 

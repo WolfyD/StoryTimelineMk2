@@ -8,23 +8,23 @@ namespace StoryTimelineMk2.Bridge
     {
         private void HandleGetFilterRules(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             var rules = new FilterRuleRepo().GetByTimeline(timelineId);
             ReplyToVue(message.MessageId, new { status = "ok", rules });
         }
 
         private void HandleSaveFilterRule(BridgeMessage message)
         {
-            var rule = JsonSerializer.Deserialize<FilterRuleItem>(message.Payload.GetRawText(), _jsonOpts);
-            new FilterRuleRepo().Save(rule!);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            var rule = message.Body<FilterRuleItem>();
+            new FilterRuleRepo().Save(rule);
+            ReplyOk(message);
         }
 
         private void HandleDeleteFilterRule(BridgeMessage message)
         {
-            string? id = message.Payload.GetProperty("id").GetString();
-            new FilterRuleRepo().Delete(id!);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            string id = message.Str("id");
+            new FilterRuleRepo().Delete(id);
+            ReplyOk(message);
         }
 
         private void HandleGetFilterPresets(BridgeMessage message)
@@ -35,33 +35,33 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveFilterPreset(BridgeMessage message)
         {
-            var preset = JsonSerializer.Deserialize<FilterPresetItem>(message.Payload.GetRawText(), _jsonOpts);
-            new FilterPresetRepo().Save(preset!);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            var preset = message.Body<FilterPresetItem>();
+            new FilterPresetRepo().Save(preset);
+            ReplyOk(message);
         }
 
         private void HandleDeleteFilterPreset(BridgeMessage message)
         {
-            string? id = message.Payload.GetProperty("id").GetString();
-            new FilterPresetRepo().Delete(id!);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            string id = message.Str("id");
+            new FilterPresetRepo().Delete(id);
+            ReplyOk(message);
         }
 
         private void HandleGetMiscSetting(BridgeMessage message)
         {
-            string? key = message.Payload.GetProperty("key").GetString();
+            string key = message.Str("key");
             int timelineId = message.Payload.TryGetProperty("timelineId", out var tl) ? tl.GetInt32() : 0;
-            string value = new MiscSettingsRepo().Get(key!, timelineId);
+            string value = new MiscSettingsRepo().Get(key, timelineId);
             ReplyToVue(message.MessageId, new { status = "ok", value });
         }
 
         private void HandleSetMiscSetting(BridgeMessage message)
         {
-            string? key = message.Payload.GetProperty("key").GetString();
-            string? value = message.Payload.GetProperty("value").GetString();
+            string key = message.Str("key");
+            string value = message.Str("value");
             int timelineId = message.Payload.TryGetProperty("timelineId", out var tl) ? tl.GetInt32() : 0;
-            new MiscSettingsRepo().Set(key!, value!, timelineId);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            new MiscSettingsRepo().Set(key, value, timelineId);
+            ReplyOk(message);
         }
     }
 }

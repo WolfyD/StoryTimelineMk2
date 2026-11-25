@@ -10,7 +10,7 @@ namespace StoryTimelineMk2.Bridge
     {
         private void HandleGetTimelineCharacters(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             var characters = new CharacterRepo().GetCharactersByTimeline(timelineId);
             ReplyToVue(message.MessageId, characters);
         }
@@ -21,8 +21,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleSaveCharacter(BridgeMessage message)
         {
-            var character = JsonSerializer.Deserialize<CharacterItem>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveCharacter received an empty payload.");
+            var character = message.Body<CharacterItem>();
             new CharacterRepo().SaveCharacter(character);
             ReplyToVue(message.MessageId, new { status = "ok", character });
         }
@@ -33,8 +32,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleSaveCharacterFull(BridgeMessage message)
         {
-            var payload = JsonSerializer.Deserialize<SaveCharacterFullPayload>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("SaveCharacterFull received an empty payload.");
+            var payload = message.Body<SaveCharacterFullPayload>();
             var character = payload.Character
                 ?? throw new InvalidOperationException("SaveCharacterFull received no character.");
 
@@ -60,10 +58,10 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteCharacter(BridgeMessage message)
         {
-            string id = message.Payload.GetProperty("id").GetString()!;
+            string id = message.Str("id");
             string[] owned = new CharacterRepo().DeleteCharacter(id);
 
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             // The timeline drawing them is not the window that deleted them.
             foreach (string itemId in owned) BridgeHub.Broadcast("ItemDeleted", new { ItemId = itemId });
         }
@@ -71,14 +69,14 @@ namespace StoryTimelineMk2.Bridge
         private void HandleDismissCharacterLink(BridgeMessage message)
         {
             new ItemRepo().DismissCharacterLink(
-                message.Payload.GetProperty("itemId").GetString()!,
-                message.Payload.GetProperty("characterId").GetString()!);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+                message.Str("itemId"),
+                message.Str("characterId"));
+            ReplyOk(message);
         }
 
         private void HandleGetCharacterAppearances(BridgeMessage message)
         {
-            string characterId = message.Payload.GetProperty("characterId").GetString()!;
+            string characterId = message.Str("characterId");
             ReplyToVue(message.MessageId, new CharacterRepo().GetAppearances(characterId));
         }
 
@@ -89,7 +87,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleGetCharacterIdForItem(BridgeMessage message)
         {
-            string itemId = message.Payload.GetProperty("itemId").GetString()!;
+            string itemId = message.Str("itemId");
             ReplyToVue(message.MessageId, new { characterId = new CharacterRepo().GetCharacterIdByItem(itemId) });
         }
 
@@ -104,7 +102,7 @@ namespace StoryTimelineMk2.Bridge
                 ItemId = message.Payload.GetProperty("itemId").GetString(),
                 AbsoluteStart = message.Payload.GetProperty("absoluteStart").GetDouble(),
             });
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
         }
 
         /// <summary>
@@ -114,7 +112,7 @@ namespace StoryTimelineMk2.Bridge
         /// </summary>
         private void HandleSetCharacterPortraitFromPath(BridgeMessage message)
         {
-            string characterId = message.Payload.GetProperty("characterId").GetString()!;
+            string characterId = message.Str("characterId");
             ReplyToVue(message.MessageId, new { status = "ok", Picture = ImportPortrait(characterId, RequiredPath(message)) });
         }
 

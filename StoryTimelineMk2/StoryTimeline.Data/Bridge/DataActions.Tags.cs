@@ -14,7 +14,7 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleGetTopTags(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             int limit = message.Payload.TryGetProperty("limit", out var l) ? l.GetInt32() : 8;
             ReplyToVue(message.MessageId, new TagRepo().GetTopTags(timelineId, limit));
         }
@@ -27,26 +27,26 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleRenameTag(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("id").GetInt32();
+            int id = message.Int("id");
             string name = message.Payload.GetProperty("name").GetString() ?? "";
             string stored = new TagRepo().RenameTag(id, name);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             BridgeHub.Broadcast("TagsChanged", new { Id = id, Into = new { TagId = id, TagName = stored } });
         }
 
         private void HandleMergeTag(BridgeMessage message)
         {
-            int fromId = message.Payload.GetProperty("fromId").GetInt32();
-            int intoId = message.Payload.GetProperty("intoId").GetInt32();
+            int fromId = message.Int("fromId");
+            int intoId = message.Int("intoId");
             string into = new TagRepo().MergeTag(fromId, intoId);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             // Every window holding the old tag on an item swaps it for the survivor.
             BridgeHub.Broadcast("TagsChanged", new { Id = fromId, Into = new { TagId = intoId, TagName = into } });
         }
 
         private void HandleDeleteTag(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("id").GetInt32();
+            int id = message.Int("id");
             int unlinked = new TagRepo().DeleteTag(id);
             ReplyToVue(message.MessageId, new { status = "ok", unlinked });
             BridgeHub.Broadcast("TagsChanged", new { Id = id, Into = (object?)null });

@@ -14,7 +14,7 @@ namespace StoryTimelineMk2.Bridge
             if (message.Payload.TryGetProperty("itemId", out var idProp))
                 itemId = idProp.GetString();
 
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
+            int timelineId = message.Int("timelineId");
             int typeId = 1;
             if (message.Payload.TryGetProperty("typeId", out var tProp) && tProp.TryGetInt32(out int ty))
                 typeId = ty;
@@ -66,8 +66,8 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveItem(BridgeMessage message)
         {
-            var payload = JsonSerializer.Deserialize<SaveItemPayload>(message.Payload.GetRawText(), _jsonOpts);
-            var item = JsonSerializer.Deserialize<TimelineItem>(payload!.Item.GetRawText(), _jsonOpts);
+            var payload = message.Body<SaveItemPayload>();
+            var item = JsonSerializer.Deserialize<TimelineItem>(payload.Item.GetRawText(), _jsonOpts);
 
             var itemRepo = new ItemRepo();
             string savedId = itemRepo.SaveItemFull(item!, payload.TagNames, payload.CharacterAppearances,
@@ -127,9 +127,9 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteItem(BridgeMessage message)
         {
-            string? itemId = message.Payload.GetProperty("itemId").GetString();
-            new ItemRepo().DeleteItem(itemId!);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            string itemId = message.Str("itemId");
+            new ItemRepo().DeleteItem(itemId);
+            ReplyOk(message);
 
             // Same reason as the ItemSaved broadcast: whoever deleted it is usually not the window
             // drawing it. Without this, unticking "Show on timeline" leaves a ghost until reload.
@@ -138,8 +138,8 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleGetItemsForYear(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
-            int year       = message.Payload.GetProperty("year").GetInt32();
+            int timelineId = message.Int("timelineId");
+            int year       = message.Int("year");
 
             var items = new ItemRepo().GetItemsByYear(timelineId, year);
             ReplyToVue(message.MessageId, new { status = "ok", items });
@@ -147,8 +147,8 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleShiftTimelineItems(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
-            int delta      = message.Payload.GetProperty("delta").GetInt32();
+            int timelineId = message.Int("timelineId");
+            int delta      = message.Int("delta");
             if (delta == 0) { ReplyToVue(message.MessageId, new { status = "ok", affected = 0 }); return; }
             int affected = new ItemRepo().ShiftItems(timelineId, delta);
             ReplyToVue(message.MessageId, new { status = "ok", affected });
@@ -156,8 +156,8 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSetTimelineItemsLodMask(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
-            int mask       = message.Payload.GetProperty("mask").GetInt32();
+            int timelineId = message.Int("timelineId");
+            int mask       = message.Int("mask");
             int affected = new ItemRepo().SetLodMask(timelineId, mask);
             ReplyToVue(message.MessageId, new { status = "ok", affected });
         }
@@ -166,8 +166,7 @@ namespace StoryTimelineMk2.Bridge
         /// broadcast as a save once the batch has committed, so every canvas redraws it.</summary>
         private void HandleBulkEditItems(BridgeMessage message)
         {
-            var edit = JsonSerializer.Deserialize<ItemRepo.BulkItemEdit>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new InvalidOperationException("BulkEditItems received an empty payload.");
+            var edit = message.Body<ItemRepo.BulkItemEdit>();
             int affected = new ItemRepo().BulkEdit(edit);
             ReplyToVue(message.MessageId, new { status = "ok", affected });
             // ponytail: one ItemSaved per item, four reads each; a batch push if a thousand-item edit lags.
@@ -176,8 +175,7 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleSaveNote(BridgeMessage message)
         {
-            var note = JsonSerializer.Deserialize<NoteItem>(message.Payload.GetRawText(), _jsonOpts)
-                ?? throw new ArgumentException("SaveNote: invalid payload");
+            var note = message.Body<NoteItem>();
             note.Id = new NoteRepo().SaveNote(note);
             ReplyToVue(message.MessageId, new { status = "ok", noteId = note.Id });
             // The Archive edits notes too; the timeline's Notes panel follows without a reload.
@@ -186,17 +184,17 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteNote(BridgeMessage message)
         {
-            string noteId = message.Payload.GetProperty("noteId").GetString()!;
+            string noteId = message.Str("noteId");
             new NoteRepo().DeleteNote(noteId);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             BridgeHub.Broadcast("NoteDeleted", new { NoteId = noteId });
         }
 
         private void HandleSaveHiddenRange(BridgeMessage message)
         {
-            int timelineId = message.Payload.GetProperty("timelineId").GetInt32();
-            int startYear  = message.Payload.GetProperty("startYear").GetInt32();
-            int endYear    = message.Payload.GetProperty("endYear").GetInt32();
+            int timelineId = message.Int("timelineId");
+            int startYear  = message.Int("startYear");
+            int endYear    = message.Int("endYear");
             string? label  = message.Payload.TryGetProperty("label", out var lp) ? lp.GetString() : null;
             int id = 0;
             if (message.Payload.TryGetProperty("id", out var idProp) && idProp.TryGetInt32(out int existingId))
@@ -211,9 +209,9 @@ namespace StoryTimelineMk2.Bridge
 
         private void HandleDeleteHiddenRange(BridgeMessage message)
         {
-            int id = message.Payload.GetProperty("id").GetInt32();
+            int id = message.Int("id");
             int? timelineId = new HiddenRangeRepo().Delete(id);
-            ReplyToVue(message.MessageId, new { status = "ok" });
+            ReplyOk(message);
             if (timelineId is int tl) BroadcastHiddenRanges(tl);
         }
 
