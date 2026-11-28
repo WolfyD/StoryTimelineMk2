@@ -1,0 +1,38 @@
+// What the relations window and its sidebar share: the sidebar's knobs and the picture panel over the
+// stage are drawn from the same few pieces. Pulled into each scoped block with @use, so it stays
+// scoped there.
+
+.rel-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.76rem;
+    text-transform: capitalize;
+    cursor: pointer;
+
+    b { color: var(--app-accent-hover, #818cf8); }
+}
+
+.rel-hint {
+    margin: 0;
+    font-size: 0.7rem;
+    line-height: 1.4;
+    color: var(--app-text-dim, #64748b);
+}
+
+.rel-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border: 1px solid var(--app-border, #2d3a56);
+    border-radius: var(--app-radius-sm, 4px);
+    background: transparent;
+    color: var(--app-text-muted, #94a3b8);
+    font: inherit;
+    font-size: 0.72rem;
+    cursor: pointer;
+
+    &:hover { color: var(--app-text, #e2e8f0); border-color: var(--app-accent, #6366f1); }
+    &.on { color: var(--app-text, #e2e8f0); border-color: var(--app-accent, #6366f1); }
+}
