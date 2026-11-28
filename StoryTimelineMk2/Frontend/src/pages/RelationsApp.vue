@@ -28,6 +28,10 @@ import {
 } from '@phosphor-icons/vue'
 import type { CharacterItem, CharacterRelationship, RelationshipType } from '@/types/models'
 import { loadGroupColours } from '@/utils/timelinePrefs'
+import {
+    factionsOf, chordMatrix as chordMatrixOf, chordRows as chordRowsOf, chordPickLabel as chordPickLabelOf,
+    inPick, type ChordBy, type ChordPick,
+} from '@/utils/relationsChord'
 import { plural } from '@/utils/plural'
 
 const params = new URLSearchParams(location.search)
@@ -171,157 +175,15 @@ const clusters = computed(() => L.communities(sorted.value.map(c => c.Id), visib
  */
 const isForce = computed(() => mode.value === 'clusters')
 
-/**
- * The cast split by faction for the sociogram. Alphabetical, so the ring keeps its order across
- * sessions instead of reshuffling itself every time somebody changes houses.
- */
 /** Who is in which faction, flat — the matrix groups rows by it, the sociogram draws boxes. */
 const factionOf = computed(() => new Map(characters.value.map(c => [c.Id, c.Faction ?? ''])))
-
-const factions = computed(() => {
-    const by = new Map<string, string[]>()
-    const loose: string[] = []
-    for (const c of sorted.value) {
-        const name = c.Faction?.trim()
-        if (!name) { loose.push(c.Id); continue }
-        const members = by.get(name)
-        if (members) members.push(c.Id)
-        else by.set(name, [c.Id])
-    }
-    const groups = [...by.entries()]
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([name, ids]) => ({ name, ids }))
-    return { groups, loose }
-})
-/** What goes round the chord circle. A faction groups people; a kind groups the ties themselves. */
-type ChordBy = 'faction' | 'kind'
+const factions = computed(() => factionsOf(sorted.value))
 const chordBy = ref<ChordBy>('faction')
-/** The last arc or ribbon clicked. `b === null` is a whole arc, `a === b` a group's own loop. */
-const chordPick = ref<{ a: number; b: number | null } | null>(null)
-
-/** Everyone the writer never put in a faction still gets an arc — belonging to nothing is a fact. */
-const NO_FACTION = 'No faction'
-
-/**
- * The circle's groups and the square of ties between them, in whichever of the two readings is
- * switched on.
- *
- * **Faction** is the straight one: a group is a set of people, `counts[i][j]` is the ties running
- * between two of them and `counts[i][i]` the ties that stay at home.
- *
- * **Kind** groups the ties instead, and a person can be in several groups at once, so it asks a
- * different question: of everyone with a family tie, how many also have a hostile one? A ribbon is
- * the people who have both, and a group's own loop is the people who have only that kind. It is
- * about the cast, not about any one pair — two people almost never have two relations between
- * them, so a ribbon counted per pair would be an empty circle on real data.
- */
-const chordMatrix = computed(() => {
-    const zeros = (n: number) => Array.from({ length: n }, () => Array.from({ length: n }, () => 0))
-
-    if (chordBy.value === 'kind') {
-        const names = categories.value
-        const idx = new Map(names.map((n, i) => [n, i]))
-        const has = new Map<string, Set<number>>()
-        for (const e of visibleEdges.value) {
-            const k = idx.get(e.category)
-            if (k === undefined) continue
-            for (const id of [e.aId, e.bId]) {
-                const there = has.get(id)
-                if (there) there.add(k)
-                else has.set(id, new Set([k]))
-            }
-        }
-        const counts = zeros(names.length)
-        for (const set of has.values()) {
-            const ks = [...set]
-            if (ks.length === 1) { counts[ks[0]!]![ks[0]!]! += 1; continue }
-            for (let a = 0; a < ks.length; a++) {
-                for (let b = a + 1; b < ks.length; b++) {
-                    counts[ks[a]!]![ks[b]!]! += 1
-                    counts[ks[b]!]![ks[a]!]! += 1
-                }
-            }
-        }
-        return { by: 'kind' as const, names, counts, has, of: new Map<string, number>() }
-    }
-
-    const { groups, loose } = factions.value
-    const names = groups.map(g => g.name)
-    if (loose.length) names.push(NO_FACTION)
-    const of = new Map<string, number>()
-    for (const [i, g] of groups.entries()) for (const id of g.ids) of.set(id, i)
-    for (const id of loose) of.set(id, names.length - 1)
-
-    const counts = zeros(names.length)
-    for (const e of visibleEdges.value) {
-        const i = of.get(e.aId)
-        const j = of.get(e.bId)
-        if (i === undefined || j === undefined) continue
-        counts[i]![j]! += 1
-        if (i !== j) counts[j]![i]! += 1
-    }
-    return { by: 'faction' as const, names, counts, has: new Map<string, Set<number>>(), of }
-})
-
-/** Does a tie between groups `i` and `j` belong to what was clicked? */
-function inPick(i: number, j: number, pick: { a: number; b: number | null }): boolean {
-    if (pick.b === null) return i === pick.a || j === pick.a
-    return (i === pick.a && j === pick.b) || (i === pick.b && j === pick.a)
-}
-
-/** What the clicked arc or ribbon is actually made of: ties by name, or people by name. */
-const chordRows = computed(() => {
-    const pick = chordPick.value
-    const m = chordMatrix.value
-    if (!pick) return []
-    const nameOf = (id: string) => charById.value.get(id)?.Name ?? 'someone'
-    const rows: { key: string; id: string; text: string; sub: string; color: string }[] = []
-
-    if (m.by === 'kind') {
-        for (const [id, set] of m.has) {
-            const keep = pick.b === null
-                ? set.has(pick.a)
-                // A group's own loop is the people who have that kind and nothing else, which is
-                // exactly what the matrix counted — so the list has to agree with the ribbon.
-                : pick.a === pick.b
-                    ? set.size === 1 && set.has(pick.a)
-                    : set.has(pick.a) && set.has(pick.b)
-            if (!keep) continue
-            rows.push({
-                key: id, id, text: nameOf(id),
-                sub: [...set].map(k => m.names[k] ?? '').sort().join(', '),
-                color: G.categoryColor(m.names[pick.a] ?? ''),
-            })
-        }
-        return rows.sort((a, b) => a.text.localeCompare(b.text))
-    }
-
-    for (const e of visibleEdges.value) {
-        const i = m.of.get(e.aId)
-        const j = m.of.get(e.bId)
-        if (i === undefined || j === undefined || !inPick(i, j, pick)) continue
-        rows.push({
-            key: String(e.id), id: e.aId,
-            text: `${nameOf(e.aId)} — ${nameOf(e.bId)}`,
-            sub: e.kind,
-            color: G.categoryColor(e.category),
-        })
-    }
-    return rows.sort((a, b) => a.text.localeCompare(b.text))
-})
-
-/** The heading over that list: what was clicked, and how much of it there is. */
-const chordPickLabel = computed(() => {
-    const pick = chordPick.value
-    const m = chordMatrix.value
-    if (!pick) return ''
-    const a = m.names[pick.a] ?? ''
-    const what = plural(chordRows.value.length, m.by === 'kind' ? 'character' : 'tie')
-    if (pick.b === null) return `${a} — ${what}`
-    if (pick.a === pick.b) return m.by === 'kind' ? `${a} only — ${what}` : `Inside ${a} — ${what}`
-    const joiner = m.by === 'kind' ? 'and' : '↔'
-    return `${a} ${joiner} ${m.names[pick.b] ?? ''} — ${what}`
-})
+const chordPick = ref<ChordPick | null>(null)
+const chordMatrix = computed(() => chordMatrixOf(chordBy.value, visibleEdges.value, categories.value, factions.value))
+const chordRows = computed(() => chordRowsOf(chordPick.value, chordMatrix.value, visibleEdges.value,
+    id => charById.value.get(id)?.Name ?? 'someone'))
+const chordPickLabel = computed(() => chordPickLabelOf(chordPick.value, chordMatrix.value, chordRows.value.length))
 
 const modeHint = computed(() => MODE_HINTS[mode.value])
 
@@ -650,8 +512,6 @@ function portrait(c: CharacterItem, circle: Konva.Circle) {
 
 /** How far outside the portrait disc the genogram's sex frame and death cross sit. */
 const FRAME_R = 34
-/** One generation's worth of stage, the natural unit for "is this tie near or far". */
-const TREE_ROW_PX = G.TREE_ROW
 /** Below this a portrait is a dot and a name is a smudge, so there is no point fitting past it. */
 const MIN_READABLE_SCALE = 0.45
 
@@ -674,16 +534,6 @@ function genderFrame(c: CharacterItem): Konva.Shape {
         offsetX: FRAME_R * 0.9, offsetY: FRAME_R * 0.9,
         rotation: key === 'M' ? 0 : 45,
     })
-}
-
-/**
- * How solid an overlaid tie draws, by how far it has to reach. Full within a couple of rows,
- * tailing off to a quarter beyond about ten — see the comment where it is used.
- */
-function overlayFade(distance: number): number {
-    const far = TREE_ROW_PX * 10
-    if (distance <= TREE_ROW_PX * 2) return 0.9
-    return 0.9 - 0.65 * Math.min(1, (distance - TREE_ROW_PX * 2) / (far - TREE_ROW_PX * 2))
 }
 
 /** Dead: a cross through the frame, which is how a genogram has always said it. */
@@ -846,7 +696,7 @@ function tick() {
         width: stage.width(),
         height: stage.height(),
         clusterOf: mode.value === 'clusters' ? clusters.value : undefined,
-        clusterRoom: knotRoomPx(knotRoom.value),
+        clusterRoom: L.knotRoomPx(knotRoom.value),
         alpha,
     })
     alpha *= G.ALPHA_DECAY
@@ -912,26 +762,6 @@ function paintGraph() {
 
 // ── Knots ─────────────────────────────────────────────────────────────────────
 
-/**
- * What the distance slider means, in px of room a knot claims per √member. The bottom of the
- * range is roughly where the knots touch — the old behaviour, minus the stacking — and the top
- * pushes them right apart, at the cost of a smaller picture, since the view then has to zoom out
- * to fit.
- *
- * `mid` is the middle of the dial, and it is a fixed point rather than whatever the arithmetic
- * lands on: the top of the range has been raised twice (78 → 160 → 200), and each of those on a
- * single curve would have dragged the midpoint up with it and changed what every saved setting
- * drew on reopening. Two geometric halves instead, so 50 always means 46px whatever the top says.
- */
-const KNOT_ROOM = { min: 14, mid: 46, max: 200 }
-
-/** The slider's 0–100 as px per √member. See `KNOT_ROOM`. */
-function knotRoomPx(v: number): number {
-    return v < 50
-        ? KNOT_ROOM.min * (KNOT_ROOM.mid / KNOT_ROOM.min) ** (v / 50)
-        : KNOT_ROOM.mid * (KNOT_ROOM.max / KNOT_ROOM.mid) ** ((v - 50) / 50)
-}
-
 /** A knot of one is a stray, not a group; a blob drawn round a lone character is just noise. */
 const HULL_MIN = 2
 const HULL_FILL = 0.16
@@ -995,7 +825,7 @@ function paintHulls(byId: Map<string, G.SimNode>) {
             const name = characters.value.find(c => c.Id === lead)?.Name ?? ''
             hullGroup.add(new Konva.Text({
                 name: `hullname-${k}`,
-                text: `${name} and ${ids.length - 1} other${ids.length === 2 ? '' : 's'}`,
+                text: `${name} and ${plural(ids.length - 1, 'other')}`,
                 fontSize: 13,
                 fontStyle: '600',
                 fill: color,
@@ -1363,11 +1193,8 @@ function buildTree() {
             // A bow is three points; the tension rounds it into the curve. A sawtooth is already
             // the shape it wants to be, and smoothing it would round the teeth off.
             tension: hostile ? 0 : 0.5,
-            // Faded by how far it reaches. A chart of eighty people is wide, and at full strength
-            // the ties between opposite ends of it cross everything and drown the family under
-            // them. Near ties are the ones a genogram is read for; distant ones stay visible as a
-            // hint that the two are connected at all, which is as much as a line that long can say.
-            opacity: overlayFade(Math.hypot(b.x - a.x, b.y - a.y)),
+            // Faded by how far it reaches: near ties are the ones a genogram is read for.
+            opacity: L.overlayFade(Math.hypot(b.x - a.x, b.y - a.y)),
             listening: false,
         }))
     }

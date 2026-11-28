@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest'
 import {
 	arcLayout, chainColumns, chainLayout, CHAIN_GAP, CHAIN_HALO_MAX, CHAIN_HALO_R, CHAIN_ROW,
 	chordLayout, communities,
-	clusterSeed, convexHull, fitView, matrixOrder, sociogramLayout, SOCIO_HEADER,
+	clusterSeed, convexHull, fitView, KNOT_ROOM, knotRoomPx, matrixOrder, overlayFade, sociogramLayout, SOCIO_HEADER,
 } from '@/utils/relationsLayouts'
-import { stepForces } from '@/utils/relationsGraph'
+import { stepForces, TREE_ROW } from '@/utils/relationsGraph'
 import type { GraphEdge, SimNode } from '@/utils/relationsGraph'
 
 let nextId = 1
@@ -570,5 +570,24 @@ describe('fitView', () => {
 
 	it('refuses to shrink past 0.15, however big the layout gets', () => {
 		expect(fitView({ w: 1e6, h: 1e6 }, STAGE).k).toBe(0.15)
+	})
+})
+
+describe('knotRoomPx', () => {
+	it('the ends and the middle of the dial are fixed; between, it only grows', () => {
+		expect(knotRoomPx(0)).toBeCloseTo(KNOT_ROOM.min)
+		expect(knotRoomPx(50)).toBeCloseTo(46)
+		expect(knotRoomPx(100)).toBeCloseTo(KNOT_ROOM.max)
+		for (let v = 1; v <= 100; v++) expect(knotRoomPx(v)).toBeGreaterThan(knotRoomPx(v - 1))
+	})
+})
+
+describe('overlayFade', () => {
+	it('solid within two generations, a quarter past ten, a straight fall between', () => {
+		expect(overlayFade(0)).toBe(0.9)
+		expect(overlayFade(TREE_ROW * 2)).toBe(0.9)
+		expect(overlayFade(TREE_ROW * 6)).toBeCloseTo(0.575)
+		expect(overlayFade(TREE_ROW * 10)).toBeCloseTo(0.25)
+		expect(overlayFade(TREE_ROW * 40)).toBeCloseTo(0.25)
 	})
 })

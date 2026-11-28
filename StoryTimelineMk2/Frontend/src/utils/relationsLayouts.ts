@@ -3,7 +3,7 @@
  * a chord circle and the chain between two people. All pure: ids and edges in, positions out,
  * so the page only has to draw them.
  */
-import type { GraphEdge, SimNode } from '@/utils/relationsGraph'
+import { TREE_ROW, type GraphEdge, type SimNode } from '@/utils/relationsGraph'
 
 export interface Placed {
 	id: string
@@ -618,4 +618,37 @@ export function chainLayout(path: string[], edges: GraphEdge[], perRow = 0): Cha
 			extraAt: over ? spots[spots.length - 1]! : null,
 		}
 	})
+}
+
+/**
+ * What the knots' distance slider means, in px of room a knot claims per √member. The bottom of
+ * the range is roughly where the knots touch — the old behaviour, minus the stacking — and the top
+ * pushes them right apart, at the cost of a smaller picture, since the view then has to zoom out
+ * to fit.
+ *
+ * `mid` is the middle of the dial, and it is a fixed point rather than whatever the arithmetic
+ * lands on: the top of the range has been raised twice (78 → 160 → 200), and each of those on a
+ * single curve would have dragged the midpoint up with it and changed what every saved setting
+ * drew on reopening. Two geometric halves instead, so 50 always means 46px whatever the top says.
+ */
+export const KNOT_ROOM = { min: 14, mid: 46, max: 200 }
+
+/** The slider's 0–100 as px per √member. See `KNOT_ROOM`. */
+export function knotRoomPx(v: number): number {
+	return v < 50
+		? KNOT_ROOM.min * (KNOT_ROOM.mid / KNOT_ROOM.min) ** (v / 50)
+		: KNOT_ROOM.mid * (KNOT_ROOM.max / KNOT_ROOM.mid) ** ((v - 50) / 50)
+}
+
+/**
+ * How solid a tie laid over the genogram draws, by how far it has to reach: full within a couple
+ * of generations, tailing off to a quarter beyond about ten. A chart of eighty people is wide, and
+ * at full strength the ties between opposite ends of it cross everything and drown the family
+ * under them; a distant one stays as a hint that the two are connected at all.
+ */
+export function overlayFade(distance: number): number {
+	const near = TREE_ROW * 2
+	const far = TREE_ROW * 10
+	if (distance <= near) return 0.9
+	return 0.9 - 0.65 * Math.min(1, (distance - near) / (far - near))
 }
