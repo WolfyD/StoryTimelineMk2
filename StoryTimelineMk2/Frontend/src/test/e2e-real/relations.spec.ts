@@ -1,6 +1,6 @@
 import {
   test, expect, openTimelinePage, openCharactersPage, openRelationsPage,
-  createCharacter, deleteCharacter, closeWindow,
+  createCharacter, deleteCharacter, closeWindow, catchPictures, PNG_HEAD,
 } from './fixtures'
 import type { Page } from '@playwright/test'
 
@@ -100,6 +100,34 @@ test.describe('Relations window — real backend', () => {
     // Their name is in the pair-finder's options too, so it is the heading that has to say it.
     await expect(rel.locator('.rel-block--grow h3')).toHaveText(child)
     await expect(rel.locator('.rel-block--grow .rel-ties li')).toContainText(parent)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('the picture of the web is copied and saved as a PNG, on whatever is behind it', async ({ pageErrors }) => {
+    await expect(rel.locator('.rel-stage canvas').first()).toBeVisible()
+    const caught = await catchPictures(rel)
+    const shots = rel.locator('.rel-shots')
+
+    // The options panel says how big the picture will be before it is taken.
+    await shots.locator('[aria-label="How the picture comes out"]').click()
+    const opts = rel.locator('.rel-shot-opts')
+    await expect(opts).toContainText(/\d+ × \d+ pixels/)
+    await opts.locator('label', { hasText: 'Transparent' }).locator('input').check()
+
+    await shots.locator('[aria-label="Copy the picture to the clipboard"]').click()
+    await expect(rel.locator('.rel-notice')).toHaveText('Picture copied.')
+    // Copy and Save close the panel: the picture is taken, the knobs are done with.
+    await expect(opts).toHaveCount(0)
+    await shots.locator('[aria-label="Save the picture as a PNG"]').click()
+    await expect(rel.locator('.rel-notice')).toHaveText('Picture saved.')
+
+    const got = await caught()
+    expect(got.map(p => [p.to, p.type, p.name])).toEqual([
+      ['clipboard', 'image/png', ''],
+      ['file', 'image/png', 'relations-clusters.png'],
+    ])
+    for (const p of got) expect(p.head).toEqual(PNG_HEAD)
+    await expect(rel.locator('.rel-error')).toHaveCount(0)
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 

@@ -979,7 +979,7 @@ describe('RelationsApp — pictures', () => {
         const w = await open()
         await shot(w, 'Copy the picture to the clipboard').trigger('click')
         await flushPromises()
-        expect(w.find('.rel-error').text()).toBe('Could not copy the picture: this window has no clipboard access — use Save instead')
+        expect(w.find('.rel-error').text()).toBe('Could not copy the picture: this window has no clipboard access — save the picture instead')
         expect(logError).toHaveBeenCalledWith('RelationsApp: Could not copy the picture', expect.any(Error))
     })
 
@@ -1024,7 +1024,7 @@ describe('RelationsApp — pictures', () => {
             const w = await open()
             await shot(w, 'Save the picture as a PNG').trigger('click')
             await flushPromises()
-            expect(w.find('.rel-error').text()).toBe('Could not save the picture: this browser would not give the page a 2D canvas')
+            expect(w.find('.rel-error').text()).toBe('Could not save the picture: this window would not give the page a 2D canvas')
         } finally {
             spy.mockRestore()
         }

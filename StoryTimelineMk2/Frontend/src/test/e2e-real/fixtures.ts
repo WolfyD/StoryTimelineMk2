@@ -359,3 +359,41 @@ export async function ensureNotesTall(tl: Page): Promise<void> {
   await tl.mouse.up()
   await expect(notesTab).toHaveClass(/mode-tall/, { timeout: 3000 })
 }
+
+/** A picture a window handed over: where it went, under what name, and its first bytes. */
+export interface CaughtPicture { to: 'clipboard' | 'file'; name: string; type: string; head: number[] }
+
+/**
+ * Keep the pictures a page copies or saves instead of letting them go: a test run must not overwrite
+ * the writer's clipboard or fill their Downloads folder. Everything up to the hand-over is the page's
+ * own — the stage, the backdrop, the PNG encoding — so the bytes are the real picture.
+ */
+export async function catchPictures(page: Page): Promise<() => Promise<CaughtPicture[]>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __pictures: Promise<unknown>[] }
+    w.__pictures = []
+    const head = async (b: Blob) => [...new Uint8Array(await b.slice(0, 8).arrayBuffer())]
+    const blobs = new Map<string, Blob>()
+    const make = URL.createObjectURL.bind(URL)
+    URL.createObjectURL = (b: Blob | MediaSource) => {
+      const url = make(b)
+      if (b instanceof Blob) blobs.set(url, b)
+      return url
+    }
+    HTMLAnchorElement.prototype.click = function () {
+      const b = blobs.get(this.href)
+      if (b) w.__pictures.push(head(b).then(h => ({ to: 'file', name: this.download, type: b.type, head: h })))
+    }
+    Clipboard.prototype.write = async function (items: ClipboardItem[]) {
+      for (const item of items) {
+        for (const type of item.types) {
+          w.__pictures.push(item.getType(type).then(async b => ({ to: 'clipboard', name: '', type, head: await head(b) })))
+        }
+      }
+    }
+  })
+  return () => page.evaluate(() => Promise.all((window as unknown as { __pictures: Promise<unknown>[] }).__pictures)) as Promise<CaughtPicture[]>
+}
+
+/** The eight bytes every PNG starts with. */
+export const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]

@@ -83,3 +83,43 @@ export function paintBackdrop(
 		}
 	}
 }
+
+/** `shot` on `back`, as a PNG. The page's own dark is what `plain` paints, so a picture looks like the window. */
+export async function pngOf(shot: HTMLCanvasElement, ratio: number, back: ShotBack): Promise<Blob> {
+	const out = document.createElement('canvas')
+	out.width = shot.width
+	out.height = shot.height
+	const ctx = out.getContext('2d')
+	if (!ctx) throw new Error('this window would not give the page a 2D canvas')
+	paintBackdrop(ctx, out.width, out.height, ratio, back,
+		getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim() || '#0f172a')
+	ctx.drawImage(shot, 0, 0)
+	return await new Promise<Blob>((resolve, reject) => {
+		out.toBlob(b => (b ? resolve(b) : reject(new Error('the picture would not encode as a PNG'))), 'image/png')
+	})
+}
+
+/**
+ * Onto the clipboard. `ClipboardItem` is missing outside a secure context, which a `file://` build
+ * is, and that is worth saying plainly rather than letting `write` throw something about undefined.
+ */
+export async function copyPng(blob: () => Promise<Blob>) {
+	if (typeof ClipboardItem === 'undefined') throw new Error('this window has no clipboard access — save the picture instead')
+	await navigator.clipboard.write([new ClipboardItem({ 'image/png': await blob() })])
+}
+
+/**
+ * Down as a file. The click is synchronous, so the download has the URL by the time it is let go —
+ * and holding it would keep the whole bitmap for as long as the window is open.
+ */
+export async function downloadPng(blob: Promise<Blob>, name: string) {
+	const url = URL.createObjectURL(await blob)
+	try {
+		const a = document.createElement('a')
+		a.href = url
+		a.download = name
+		a.click()
+	} finally {
+		URL.revokeObjectURL(url)
+	}
+}

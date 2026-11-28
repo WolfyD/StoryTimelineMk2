@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
 	shotFit, paintBackdrop, SHOT_PAD, SHOT_GRID, SHOT_MAX_SIDE, SHOT_MAX_AREA,
-	SHOT_LINE_INK, SHOT_DOT_INK, type ShotBack,
+	SHOT_LINE_INK, SHOT_DOT_INK, type ShotBack, pngOf, copyPng, downloadPng,
 } from '@/utils/imageExport'
 
 /**
@@ -108,5 +108,89 @@ describe('paintBackdrop', () => {
 		const one = paint('lines', 400, 300, 1).calls.filter(c => c === 'moveTo').length
 		const four = paint('lines', 1600, 1200, 4).calls.filter(c => c === 'moveTo').length
 		expect(four).toBe(one)
+	})
+})
+
+describe('pngOf, copyPng and downloadPng', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+		document.documentElement.style.removeProperty('--app-bg')
+	})
+
+	const shot = () => Object.assign(document.createElement('canvas'), { width: 30, height: 20 })
+	const withCtx = () => {
+		const ctx = { ...fakeCtx(), drawImage: vi.fn() }
+		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never)
+		return ctx
+	}
+
+	it('paints the page\'s own dark behind the shot, the shot on top, and hands back the PNG', async () => {
+		document.documentElement.style.setProperty('--app-bg', '#123456')
+		const ctx = withCtx()
+		const blob = new Blob(['png'])
+		const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(cb => cb(blob))
+		const s = shot()
+		expect(await pngOf(s, 2, 'plain')).toBe(blob)
+		expect(ctx.fillStyle).toBe('#123456')
+		expect(ctx.calls).toEqual(['fillRect'])
+		expect(ctx.drawImage).toHaveBeenCalledWith(s, 0, 0)
+		expect(toBlob.mock.calls[0]![1]).toBe('image/png')
+	})
+
+	it('no --app-bg is the app\'s slate; transparent paints nothing behind', async () => {
+		const ctx = withCtx()
+		vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(cb => cb(new Blob(['png'])))
+		await pngOf(shot(), 1, 'plain')
+		expect(ctx.fillStyle).toBe('#0f172a')
+		const bare = withCtx()
+		await pngOf(shot(), 1, 'none')
+		expect(bare.calls).toEqual([])
+	})
+
+	it('says so when there is no 2D canvas, or the PNG will not encode', async () => {
+		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+		await expect(pngOf(shot(), 1, 'plain')).rejects.toThrow('this window would not give the page a 2D canvas')
+		withCtx()
+		vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(cb => cb(null))
+		await expect(pngOf(shot(), 1, 'plain')).rejects.toThrow('the picture would not encode as a PNG')
+	})
+
+	it('copy: without ClipboardItem it says to save instead and never builds the picture', async () => {
+		vi.stubGlobal('ClipboardItem', undefined)
+		const make = vi.fn(async () => new Blob(['png']))
+		await expect(copyPng(make)).rejects.toThrow('this window has no clipboard access — save the picture instead')
+		expect(make).not.toHaveBeenCalled()
+	})
+
+	it('copy: the PNG goes onto the clipboard as image/png', async () => {
+		class Item { constructor(public parts: Record<string, Blob>) {} }
+		vi.stubGlobal('ClipboardItem', Item)
+		const write = vi.fn(async () => {})
+		vi.stubGlobal('navigator', { clipboard: { write } })
+		const blob = new Blob(['png'])
+		await copyPng(async () => blob)
+		expect((write.mock.calls[0] as unknown as [Item[]])[0][0]!.parts).toEqual({ 'image/png': blob })
+	})
+
+	it('save: clicks a link with the name, and lets the URL go even when the click throws', async () => {
+		const revoke = vi.fn()
+		vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: revoke }))
+		const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+		await downloadPng(Promise.resolve(new Blob(['png'])), 'web.png')
+		const clicked = click.mock.contexts[0] as HTMLAnchorElement
+		expect(clicked.download).toBe('web.png')
+		expect(clicked.href).toBe('blob:x')
+		expect(revoke).toHaveBeenCalledWith('blob:x')
+		click.mockImplementation(() => { throw new Error('no') })
+		await expect(downloadPng(Promise.resolve(new Blob(['png'])), 'a.png')).rejects.toThrow('no')
+		expect(revoke).toHaveBeenCalledTimes(2)
+	})
+
+	it('save: a picture that failed to build makes no URL at all', async () => {
+		const make = vi.fn(() => 'blob:x')
+		vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: make, revokeObjectURL: vi.fn() }))
+		await expect(downloadPng(Promise.reject(new Error('nothing drawn')), 'a.png')).rejects.toThrow('nothing drawn')
+		expect(make).not.toHaveBeenCalled()
 	})
 })

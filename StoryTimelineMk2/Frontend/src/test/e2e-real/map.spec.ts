@@ -1,5 +1,6 @@
-import { test, expect, openTimelinePage, openMapPage, waitForNewPage, closeWindow } from './fixtures'
+import { test, expect, openTimelinePage, openMapPage, waitForNewPage, closeWindow, catchPictures, PNG_HEAD } from './fixtures'
 import type { Page } from '@playwright/test'
+import path from 'node:path'
 
 /**
  * The Map window against the real backend: making, renaming and deleting a map goes through
@@ -101,6 +102,39 @@ test.describe('Map window — real backend', () => {
     await closeWindow(map)
     map = await openMapPage(tl, appContext)
     await expect(row(map, RENAMED)).toHaveCount(0)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('the right-click menu copies the view and saves it under the map\'s name', async ({ appContext, pageErrors }) => {
+    const timelineId = Number(new URL(map.url()).searchParams.get('timelineId'))
+    // A name the file system would choke on: what cannot be in a file name comes out.
+    const made = (await call<{ map: { Id: string } }>(map, 'SaveMap', { TimelineId: timelineId, Name: `${NAME}: v2?` })).map
+    try {
+      // A map with no picture draws no stage, so it gets one: the picture dialog's own import, minus the dialog.
+      await call(map, 'SetMapPictureFromPath', { mapId: made.Id, path: path.resolve('../Resources/title.png') })
+      await closeWindow(map)
+      await call(tl, 'OpenMapWindow', { timelineId, mapId: made.Id })
+      map = await waitForNewPage(appContext, 'map', 15_000, pageErrors)
+      const stage = map.locator('.map-stage canvas').first()
+      await expect(stage).toBeVisible({ timeout: 15_000 })
+      const caught = await catchPictures(map)
+
+      await stage.click({ button: 'right' })
+      await map.locator('.map-menu button', { hasText: 'Copy the picture' }).click()
+      await expect(map.locator('.map-flash')).toHaveText('Picture copied.')
+      await stage.click({ button: 'right' })
+      await map.locator('.map-menu button', { hasText: 'Save the picture' }).click()
+      await expect(map.locator('.map-flash')).toHaveText('Picture saved.')
+
+      const got = await caught()
+      expect(got.map(p => [p.to, p.type, p.name])).toEqual([
+        ['clipboard', 'image/png', ''],
+        ['file', 'image/png', `${NAME} v2.png`],
+      ])
+      for (const p of got) expect(p.head).toEqual(PNG_HEAD)
+    } finally {
+      await call(map, 'DeleteMap', { mapId: made.Id }).catch(() => {})
+    }
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 

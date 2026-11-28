@@ -152,3 +152,13 @@ export function useModal(close: () => void, confirm?: () => void) {
 
     return { root, onMousedown, onClick, isTop }
 }
+
+/**
+ * The native menu is a list of things to do to a *web page* — reload it, view its source, save the
+ * canvas. None of that is true of a window here, so it goes, except over the text fields where it is
+ * the only cut and paste a WebView offers.
+ */
+export function noNativeMenu(evt: MouseEvent) {
+    if ((evt.target as HTMLElement | null)?.closest('input, textarea, select')) return
+    evt.preventDefault()
+}

@@ -11,14 +11,14 @@ import { BackendAPI } from '@/bridge/api'
 import { failureReporter } from '@/utils/failureReporter'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import HoverTip from '@/components/HoverTip.vue'
-import { keepOnScreen } from '@/utils/modal'
+import { keepOnScreen, noNativeMenu } from '@/utils/modal'
 import { useSideWidth } from '@/composables/useSideWidth'
 import { mediaUrl } from '@/utils/mediaUrl'
 import { initials, lifespan } from '@/utils/characterItems'
 import { genderKey, relationLabel, relationOtherId } from '@/utils/characterRelations'
 import * as G from '@/utils/relationsGraph'
 import * as L from '@/utils/relationsLayouts'
-import { shotFit, paintBackdrop, type ShotBack } from '@/utils/imageExport'
+import { shotFit, pngOf, copyPng, downloadPng, type ShotBack } from '@/utils/imageExport'
 import {
     PhTreeStructure, PhMagnifyingGlass, PhPushPinSlash, PhPath, PhCrosshair,
     PhCalendarBlank, PhArrowsOut, PhCirclesThree, PhGridFour,
@@ -2046,29 +2046,14 @@ async function stageBlob(): Promise<Blob> {
         stage.position(pos)
         stage.batchDraw()
     }
-    const out = document.createElement('canvas')
-    out.width = shot.width
-    out.height = shot.height
-    const ctx = out.getContext('2d')
-    if (!ctx) throw new Error('this browser would not give the page a 2D canvas')
-    paintBackdrop(ctx, out.width, out.height, fit.ratio, shotBack.value,
-        getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim() || '#0f172a')
-    ctx.drawImage(shot, 0, 0)
-    return await new Promise<Blob>((resolve, reject) => {
-        out.toBlob(b => (b ? resolve(b) : reject(new Error('the picture would not encode as a PNG'))), 'image/png')
-    })
+    return await pngOf(shot, fit.ratio, shotBack.value)
 }
 
 async function copyImage() {
     menu.value = null
     shotOpen.value = false
     try {
-        // `ClipboardItem` is missing outside a secure context, which a `file://` build is. Worth
-        // saying plainly rather than letting `write` throw something about undefined.
-        if (typeof ClipboardItem === 'undefined') {
-            throw new Error('this window has no clipboard access — use Save instead')
-        }
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': await stageBlob() })])
+        await copyPng(stageBlob)
         say('Picture copied.')
     } catch (ex) {
         failed('Could not copy the picture', ex)
@@ -2078,31 +2063,12 @@ async function copyImage() {
 async function saveImage() {
     menu.value = null
     shotOpen.value = false
-    let url = ''
     try {
-        url = URL.createObjectURL(await stageBlob())
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `relations-${mode.value}.png`
-        a.click()
+        await downloadPng(stageBlob(), `relations-${mode.value}.png`)
         say('Picture saved.')
     } catch (ex) {
         failed('Could not save the picture', ex)
-    } finally {
-        // The click is synchronous, so the download has the URL by now; holding it would leak the
-        // whole bitmap for as long as the window is open.
-        if (url) URL.revokeObjectURL(url)
     }
-}
-
-/**
- * The native menu is a list of things to do to a *web page* — reload it, view its source, save
- * the canvas. None of that is true of this window, so it goes, except over the text fields where
- * it is the only cut and paste a WebView offers.
- */
-function noNativeMenu(evt: MouseEvent) {
-    if ((evt.target as HTMLElement | null)?.closest('input, textarea, select')) return
-    evt.preventDefault()
 }
 
 function openTheirTimeline(id: string) {

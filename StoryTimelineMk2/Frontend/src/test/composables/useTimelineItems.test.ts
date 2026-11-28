@@ -107,10 +107,10 @@ describe('useTimelineItems', () => {
     viewport, stage: () => stage as never, timelineId: () => 7, items: () => items,
     miniMode: () => mini, activeRanges: () => ranges, ...deps,
   })
-  const boxes = (t: ReturnType<typeof make>) => (t.layers.item.children[1] as El).children.filter(n => n instanceof konva.Konva.Image)
+  const boxes = (t: ReturnType<typeof make>) => (t.layers.item.children[1] as unknown as El).children.filter(n => n instanceof konva.Konva.Image)
   const box = (t: ReturnType<typeof make>, id: string) => boxes(t).find(b => b.attrs.id === id)
   const bookmark = (t: ReturnType<typeof make>, id: string) =>
-    t.layers.item.children.find(g => g.children[0]?.attrs.id === `bookmark-${id}`)
+    (t.layers.item.children as unknown as El[]).find(g => g.children[0]?.attrs.id === `bookmark-${id}`)
 
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -370,7 +370,7 @@ describe('useTimelineItems', () => {
       t.renderWithDimming(ls)
       expect(nodes.built.map(b => b.id)).toEqual(['ref:r'])
       expect(nodes.placed.get('ref:r')!.x).toBe(500)
-      const ghost = (t.layers.reference.children[1] as El).children[0]
+      const ghost = (t.layers.reference.children[1] as unknown as El).children[0]
       ghost.handlers.mouseenter()
       expect(deps.tooltip.show).toHaveBeenCalledWith('r — Other (reference · Alt+click to view)', 5, 6)
     })
@@ -380,7 +380,7 @@ describe('useTimelineItems', () => {
       ref([item('ghost', 1999, 3, { AbsoluteEnd: 2005 }), item('clear', 2003, 3, { AbsoluteEnd: 2006 })])
       const t = make()
       t.renderWithDimming(ls)
-      const slits = (t.layers.refStripe.children[0] as El).children
+      const slits = (t.layers.refStripe.children[0] as unknown as El).children
       expect(slits).toHaveLength(1)
       expect([slits[0].attrs.x, slits[0].attrs.clipWidth]).toEqual([400, 300])
     })
@@ -394,7 +394,7 @@ describe('useTimelineItems', () => {
       expect(nodes.built.map(b => b.id)).toEqual(['ref:r', 'ref:r'])
       store.reference = null
       t.renderWithDimming(ls)
-      expect((t.layers.reference.children[1] as El).children).toEqual([])
+      expect((t.layers.reference.children[1] as unknown as El).children).toEqual([])
       ref([item('r2', 2000)])
       mini = true
       t.renderWithDimming(ls)
@@ -423,7 +423,7 @@ describe('useTimelineItems', () => {
       t.resetNodes()
       expect(boxes(t)).toEqual([])
       expect(bookmark(t, 'bm')).toBeUndefined()
-      expect((t.layers.reference.children[1] as El).children).toEqual([])
+      expect((t.layers.reference.children[1] as unknown as El).children).toEqual([])
       t.renderWithDimming(ls)
       expect(nodes.built.map(b => b.id).sort()).toEqual(['a', 'a', 'ref:r', 'ref:r'])
     })

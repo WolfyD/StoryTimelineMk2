@@ -74,7 +74,8 @@ import {
     clockKey, followSection, type CastCommand, type CastDetail, type ClockKey, type CastGrouping, type CastPrefs, type CastState,
     type CastTiming, type ChartAsk, type ChartId, type ChartState, type RangeFacts, type WhoAction,
 } from '@/utils/mapCast'
-import { keepOnScreen, placeTip } from '@/utils/modal'
+import { keepOnScreen, noNativeMenu, placeTip } from '@/utils/modal'
+import { pngOf, copyPng, downloadPng } from '@/utils/imageExport'
 import {
     DEFAULT_TRAIL_PERCENT, HEX, loadGroupColours, loadMapDescentFade, loadMapFlight, loadMapMovementStyle,
     loadMapPlacesShow, loadMapRoadsShown, loadMapTrailLength, saveGroupColours, saveMapDescentFade,
@@ -3760,29 +3761,14 @@ async function mapBlob(): Promise<Blob> {
     const shot = stage.toCanvas({
         x: 0, y: 0, width: stage.width(), height: stage.height(), pixelRatio: 2,
     })
-    const out = document.createElement('canvas')
-    out.width = shot.width
-    out.height = shot.height
-    const ctx = out.getContext('2d')
-    if (!ctx) throw new Error('this window would not give the page a 2D canvas')
     // The stage is transparent wherever the map is not, and a picture wants something behind it.
-    ctx.fillStyle = getComputedStyle(document.documentElement)
-        .getPropertyValue('--app-bg').trim() || '#0f172a'
-    ctx.fillRect(0, 0, out.width, out.height)
-    ctx.drawImage(shot, 0, 0)
-    return await new Promise<Blob>((resolve, reject) => {
-        out.toBlob(b => (b ? resolve(b) : reject(new Error('the picture would not encode as a PNG'))), 'image/png')
-    })
+    return await pngOf(shot, 2, 'plain')
 }
 
 async function copyPicture() {
     menu.value = null
     try {
-        // `ClipboardItem` is missing outside a secure context, which a `file://` build is.
-        if (typeof ClipboardItem === 'undefined') {
-            throw new Error('this window has no clipboard access — save the picture instead')
-        }
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': await mapBlob() })])
+        await copyPng(mapBlob)
         say('Picture copied.')
     } catch (ex) {
         failed('Could not copy the picture', ex)
@@ -3791,30 +3777,12 @@ async function copyPicture() {
 
 async function savePicture() {
     menu.value = null
-    let url = ''
     try {
-        url = URL.createObjectURL(await mapBlob())
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `${(current.value?.Name || 'map').replace(/[^\w -]+/g, '').trim() || 'map'}.png`
-        a.click()
+        await downloadPng(mapBlob(), `${(current.value?.Name || 'map').replace(/[^\w -]+/g, '').trim() || 'map'}.png`)
         say('Picture saved.')
     } catch (ex) {
         failed('Could not save the picture', ex)
-    } finally {
-        // The click is synchronous, so the download has the URL by now.
-        if (url) URL.revokeObjectURL(url)
     }
-}
-
-/**
- * The native menu is a list of things to do to a *web page* — reload it, view its source. None of
- * that is true of this window, so it goes, except over the text fields where it is the only cut and
- * paste a WebView offers.
- */
-function noNativeMenu(evt: MouseEvent) {
-    if ((evt.target as HTMLElement | null)?.closest('input, textarea, select')) return
-    evt.preventDefault()
 }
 
 // ── The ruler: measuring, and telling the map its scale ───────────────────────
