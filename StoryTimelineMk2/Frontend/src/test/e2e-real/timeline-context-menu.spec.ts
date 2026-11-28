@@ -51,13 +51,21 @@ async function settledOnPage(tl: Page, nodeId: string) {
     last = now
     return same
   }, { timeout: 5_000, intervals: [100] }).toBe(true)
+  // Off the canvas, a click lands on whatever is beside it (the sidebar opened its arrange dialog).
+  const box = await canvasBox(tl)
+  expect(last!.x, `${nodeId} is drawn off the canvas`).toBeGreaterThan(box.x)
+  expect(last!.x).toBeLessThan(box.x + box.width)
   return last!
 }
 
-/** Right-click the empty top-left of the canvas and pick a row under Special. */
+/**
+ * Right-click the empty top of the canvas, a quarter in, and pick a row under Special. Not the
+ * corner: the marker snaps to the nearest tick (BL-85), and from 30 px in that tick can sit left
+ * of the canvas, where nothing can click it.
+ */
 async function fromSpecial(tl: Page, row: string) {
   const box = await canvasBox(tl)
-  await tl.mouse.click(box.x + 30, box.y + 12, { button: 'right' })
+  await tl.mouse.click(box.x + box.width / 4, box.y + 12, { button: 'right' })
   await tl.locator('.context-menu .menu-item--special').hover()
   await tl.locator('.context-menu .submenu').getByText(row, { exact: true }).click()
   await expect(tl.locator('.context-menu')).toHaveCount(0)

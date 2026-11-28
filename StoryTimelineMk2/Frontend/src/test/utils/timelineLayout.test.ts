@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  timelineBounds, clampToBounds, MAX_YEAR, nextTick, skipHiddenRange, midPanDelta, cursorLabel,
+  timelineBounds, clampToBounds, MAX_YEAR, nextTick, skipHiddenRange, midPanDelta, cursorLabel, overlayBand, bandStarts, bandRects,
   FormatRegistry,
   buildFormatRegistry,
   DEFAULT_CALENDAR_CONFIG,
@@ -729,5 +729,48 @@ describe('cursorLabel', () => {
 
   it('a rung with no formatter falls back to the bare year', () => {
     expect(cursorLabel(1995.5, false, 'NOPE', undefined, cfg).labelText).toBe('1995')
+  })
+})
+
+describe('calendar overlay bands', () => {
+  const cfg = DEFAULT_CALENDAR_CONFIG
+  const bare = { ...cfg, seasons: [], months: [], weekLength: 1 }
+
+  it('paints one level finer than the rung, where the calendar has that level', () => {
+    expect(['YEARS', 'DECADES', 'SEASONS', 'MONTHS', 'WEEKS', 'DAYS'].map(k => overlayBand(k, cfg)))
+      .toEqual(['season', 'season', 'month', 'season', 'day', 'week'])
+    expect(overlayBand('MONTHS', { ...cfg, seasons: [] })).toBe('week')
+    expect(['YEARS', 'SEASONS', 'MONTHS', 'WEEKS', 'DAYS'].map(k => overlayBand(k, bare)))
+      .toEqual([null, null, 'day', 'day', null])
+  })
+
+  it('seasons, months and days start where the calendar puts them, each year, with a closing sentinel', () => {
+    const seasons = bandStarts('season', cfg, 2000, 2000)
+    expect(seasons.map(b => b.abs)).toEqual([2000, 2000 + 91 / 365, 2000 + 183 / 365, 2000 + 274 / 365, 2002])
+    expect(seasons.slice(0, -1).map(b => b.idx)).toEqual([8000, 8001, 8002, 8003])
+    expect(bandStarts('month', cfg, 1999, 2000)).toHaveLength(25)
+    expect(bandStarts('day', cfg, 2000, 2000)).toHaveLength(366)
+  })
+
+  it('weeks run on across the new year from the week yearStartDow places, keeping their index wherever the view starts', () => {
+    const c = { ...cfg, yearStartDow: 3 }
+    const weeks = bandStarts('week', c, 2000, 2001)
+    const gaps = weeks.slice(1, -1).map((b, i) => b.abs - weeks[i]!.abs)
+    expect(gaps.every(g => Math.abs(g - 7 / 365) < 1e-9)).toBe(true)
+    expect(weeks[0]!.abs).toBeLessThanOrEqual(2000)
+    expect(weeks.at(-2)!.abs).toBeGreaterThanOrEqual(2002)
+    expect(weeks.some(b => Math.abs(b.abs - -3 / 365) < 1e-9)).toBe(false)   // year 0 is not in view
+    expect(bandStarts('week', c, -1, 0).some(b => b.idx === 0 && Math.abs(b.abs - -3 / 365) < 1e-9)).toBe(true)
+    const later = new Map(bandStarts('week', c, 1999, 2001).map(b => [b.abs.toFixed(9), b.idx]))
+    expect(weeks.slice(0, -1).every(b => later.get(b.abs.toFixed(9)) === b.idx)).toBe(true)
+  })
+
+  it('stripes every other band by its index, clips to the drawn strip, and paints nothing too thin to see', () => {
+    const starts = [{ abs: 0, idx: 3 }, { abs: 1, idx: 4 }, { abs: 2, idx: 5 }, { abs: 3, idx: 6 }, { abs: 4, idx: 0 }]
+    const toX = (t: number) => t * 100 - 150
+    expect(bandRects(starts, toX, -10, 10, 200, 20)).toEqual([{ x: -20, width: 70 }, { x: 150, width: 70 }])
+    expect(bandRects(starts, toX, 2.5, 10, 200, 20)).toEqual([{ x: 150, width: 70 }])   // the band ending before the view is left out
+    expect(bandRects(starts, t => t, -10, 10, 200, 20)).toEqual([])
+    expect(bandRects(starts.slice(0, 1), toX, -10, 10, 200, 20)).toEqual([])
   })
 })

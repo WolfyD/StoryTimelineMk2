@@ -234,6 +234,72 @@ export function cursorLabel(t: number, free: boolean, formatKey: string,
     return { labelText: format ? `${format(year, dayOfYearAt(t, cfg).day)} ${year}` : String(year), fracText: '' };
 }
 
+/** A kind of calendar band the overlay paints behind the ruler. */
+export type OverlayBand = 'season' | 'month' | 'week' | 'day'
+
+/**
+ * Which bands the calendar overlay paints at a rung: one level finer than the rung where the
+ * calendar has one, so a months ruler sits on seasons and a days ruler on weeks. Null when the
+ * calendar has nothing to paint there.
+ */
+export function overlayBand(formatKey: string, cfg: CalendarFormatConfig): OverlayBand | null {
+    const seasons = cfg.seasons.length > 0, months = cfg.months.length > 0, weeks = cfg.weekLength > 1
+    switch (formatKey) {
+        case 'MONTHS':  return seasons && months ? 'season' : weeks ? 'week' : 'day'
+        case 'DAYS':    return weeks ? 'week' : null
+        case 'SEASONS': return months ? 'month' : null
+        case 'WEEKS':   return 'day'
+        default:        return seasons ? 'season' : null   // YEARS and coarser: seasons as reference bands
+    }
+}
+
+/** Where one band starts, and an index that never changes as the view moves, so stripes keep their parity. */
+export interface BandStart { abs: number; idx: number }
+
+/**
+ * Every band start from `startYear` to `endYear`, sorted, with a closing sentinel two years past
+ * the end. Weeks run on across year ends from the week that holds day 0 of year 0, which
+ * `yearStartDow` places; the rest restart each year.
+ */
+export function bandStarts(band: OverlayBand, cfg: CalendarFormatConfig, startYear: number, endYear: number): BandStart[] {
+    const yrLen = cfg.yearLength || 365
+    const out: BandStart[] = []
+    if (band === 'week') {
+        const wFrac  = (cfg.weekLength || 7) / yrLen
+        const anchor = -(cfg.yearStartDow ?? 0) / yrLen
+        const last = Math.ceil((endYear + 1 - anchor) / wFrac) + 1
+        for (let w = Math.floor((startYear - anchor) / wFrac) - 1; w <= last; w++) out.push({ abs: anchor + w * wFrac, idx: w })
+    } else {
+        for (let y = startYear; y <= endYear; y++) {
+            if (band === 'season') cfg.seasons.forEach((s, i) => out.push({ abs: y + s.start / yrLen, idx: y * cfg.seasons.length + i }))
+            else if (band === 'month') cfg.months.forEach((m, i) => out.push({ abs: y + m.startDay / yrLen, idx: y * cfg.months.length + i }))
+            else for (let d = 0; d < yrLen; d++) out.push({ abs: y + d / yrLen, idx: y * yrLen + d })
+        }
+    }
+    out.sort((a, b) => a.abs - b.abs)
+    out.push({ abs: endYear + 2, idx: 0 })
+    return out
+}
+
+/**
+ * The stripes to paint: every other band (by its stable index), clipped to the drawn strip of
+ * `width` plus `extra` px either side. None when the bands are under 2 px wide, where they would
+ * only grey the canvas out.
+ */
+export function bandRects(starts: BandStart[], toX: (t: number) => number, leftAbs: number, rightAbs: number,
+                          width: number, extra: number): { x: number; width: number }[] {
+    if (starts.length < 2 || Math.abs(toX(starts[1]!.abs) - toX(starts[0]!.abs)) < 2) return []
+    const out: { x: number; width: number }[] = []
+    for (let i = 0; i < starts.length - 1; i++) {
+        const a = starts[i]!.abs, b = starts[i + 1]!.abs
+        if (starts[i]!.idx % 2 !== 0 || b < leftAbs || a > rightAbs) continue
+        const x = Math.max(toX(a), -extra)
+        const w = Math.min(toX(b), width + extra) - x
+        if (w > 0) out.push({ x, width: w })
+    }
+    return out
+}
+
 // Maps absolute time → visual time, accounting for compressed hidden ranges.
 // Ranges must be sorted ascending by StartYear before calling.
 export function absoluteToVisual(t: number, ranges: HiddenRange[], step: number): number {
