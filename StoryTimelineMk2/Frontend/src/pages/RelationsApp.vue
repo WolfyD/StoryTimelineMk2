@@ -14,9 +14,7 @@ import HoverTip from '@/components/HoverTip.vue'
 import RelationsSidebar, { type Mode } from '@/components/RelationsSidebar.vue'
 import { keepOnScreen, noNativeMenu } from '@/utils/modal'
 import { useSideWidth } from '@/composables/useSideWidth'
-import { mediaUrl } from '@/utils/mediaUrl'
-import { initials } from '@/utils/characterItems'
-import { genderKey, relationLabel, relationOtherId } from '@/utils/characterRelations'
+import { relationLabel, relationOtherId } from '@/utils/characterRelations'
 import * as G from '@/utils/relationsGraph'
 import * as L from '@/utils/relationsLayouts'
 import { shotFit, pngOf, copyPng, downloadPng, type ShotBack } from '@/utils/imageExport'
@@ -28,9 +26,14 @@ import type { CharacterItem, CharacterRelationship, RelationshipType } from '@/t
 import { loadGroupColours } from '@/utils/timelinePrefs'
 import {
     factionsOf, chordMatrix as chordMatrixOf, chordRows as chordRowsOf, chordPickLabel as chordPickLabelOf,
-    inPick, type ChordBy, type ChordPick,
+    type ChordBy, type ChordPick,
 } from '@/utils/relationsChord'
 import { plural } from '@/utils/plural'
+import {
+    createStage, clearStage, zoomAtPointer, buildNode, fitStage, markSelection, holdSelection, drawnBox,
+    type RelStage, type DiscHooks,
+} from '@/utils/relationsStage'
+import * as V from '@/utils/relationsViews'
 
 const params = new URLSearchParams(location.search)
 // A ref, not a const: the host pre-navigates this page before it knows which timeline to show,
@@ -357,16 +360,10 @@ function unpinAll() {
 
 // ── The stage ─────────────────────────────────────────────────────────────────
 
-const NODE_R = 26
 const stageHost = ref<HTMLDivElement | null>(null)
-let stage: Konva.Stage | null = null
-let layer: Konva.Layer | null = null
-let hullGroup: Konva.Group | null = null
-let linkGroup: Konva.Group | null = null
-let nodeGroup: Konva.Group | null = null
+/** The stage, once the cast has loaded and there is a host to put it in. */
+let rs: RelStage | null = null
 let simNodes: G.SimNode[] = []
-const shapes = new Map<string, Konva.Group>()
-const images = new Map<string, HTMLImageElement>()
 let raf = 0
 /** How hot the sim is. A kick reheats it; every tick cools it, and at ALPHA_MIN it stops. */
 let alpha = 1
@@ -382,40 +379,53 @@ let menuPick = false
 let fitOnSettle = false
 let observer: ResizeObserver | null = null
 
+/** What a click, a right-click or a drag on somebody's disc means in this window. */
+const discHooks: DiscHooks = {
+    selected: () => selectedId.value,
+    click(id) {
+        menu.value = null
+        selectedId.value = id
+        // In the tree a click is a re-root: there is no dimming there, and "show me their
+        // family" is the only thing clicking a relative could sensibly mean.
+        if (mode.value === 'tree') treeRootId.value = id
+    },
+    open: id => openInCharacters(id),
+    menu(id, x, y) {
+        // Ringed, so you can see whose menu this is; the watcher does the rest of a selection —
+        // re-laying out and re-fitting three of the views — and a picture that re-fits under an
+        // open menu walks the character out from under the cursor that picked them.
+        menuPick = true
+        selectedId.value = id
+        menu.value = { x, y, id }
+    },
+    // Grabbing somebody ends the opening fit. The view is not allowed to move under the hand that
+    // is moving somebody in it, and the fit now runs every frame rather than once at the end.
+    grab() { fitOnSettle = false },
+    drop(id, x, y) {
+        const node = simNodes.find(n => n.id === id)
+        if (!node) return
+        node.x = x
+        node.y = y
+        node.pinned = true
+        pinned[id] = { x, y }
+        savePinnedSoon()
+        kick()
+    },
+}
+
 function mountStage() {
     const host = stageHost.value
-    if (!host || stage) return
-    stage = new Konva.Stage({
-        container: host,
-        width: host.clientWidth || 800,
-        height: host.clientHeight || 600,
-        draggable: true,
-    })
-    layer = new Konva.Layer()
-    // Behind everything and deaf to clicks: the knot blobs are a backdrop, and a blob that ate
-    // the click meant for the character standing on it would be worse than no blob at all.
-    hullGroup = new Konva.Group({ listening: false })
-    linkGroup = new Konva.Group({ listening: false })
-    nodeGroup = new Konva.Group()
-    layer.add(hullGroup, linkGroup, nodeGroup)
+    if (!host || rs) return
+    rs = createStage(host, discHooks)
+    const { stage, layer } = rs
     // The size the panel quotes is read off the layer, which changes extent without telling
     // anyone — switch view or move the year with the panel open and the number would be the one
     // from before. Guarded, so it costs nothing at all while the panel is shut.
     layer.on('draw', () => { if (shotOpen.value) refreshShotDims() })
-    stage.add(layer)
 
-    // Wheel zooms about the pointer, which is the only zoom that does not lose what you aimed at.
     stage.on('wheel', e => {
         e.evt.preventDefault()
-        const s = stage!
-        const old = s.scaleX()
-        const pointer = s.getPointerPosition()
-        if (!pointer) return
-        const next = Math.min(3, Math.max(0.15, old * (e.evt.deltaY > 0 ? 0.92 : 1.08)))
-        const rel = { x: (pointer.x - s.x()) / old, y: (pointer.y - s.y()) / old }
-        s.scale({ x: next, y: next })
-        s.position({ x: pointer.x - rel.x * next, y: pointer.y - rel.y * next })
-        s.batchDraw()
+        zoomAtPointer(stage, e.evt.deltaY)
     })
     // A pan that starts on the grid ends in a click on the grid, and picking a pair out of the
     // matrix every time you shove the view sideways would make it unusable. Konva bubbles the
@@ -437,7 +447,7 @@ function mountStage() {
     })
 
     observer = new ResizeObserver(() => {
-        if (!stage || !host.clientWidth) return
+        if (!host.clientWidth) return
         stage.width(host.clientWidth)
         stage.height(host.clientHeight)
         stage.batchDraw()
@@ -450,175 +460,17 @@ onBeforeUnmount(() => {
     window.clearTimeout(saveTimer)
     cancelAnimationFrame(raf)
     observer?.disconnect()
-    stage?.destroy()
+    rs?.stage.destroy()
 })
-
-/** The portrait, loaded once per character and painted in when it arrives. */
-function portrait(c: CharacterItem, circle: Konva.Circle) {
-    if (!c.PortraitPath) return
-    const cached = images.get(c.Id)
-    const paint = (img: HTMLImageElement) => {
-        const scale = (NODE_R * 2) / Math.min(img.width, img.height)
-        circle.fillPriority('pattern')
-        circle.fillPatternImage(img)
-        circle.fillPatternScale({ x: scale, y: scale })
-        circle.fillPatternOffset({ x: img.width / 2, y: img.height / 2 })
-        layer?.batchDraw()
-    }
-    if (cached) {
-        paint(cached)
-        return
-    }
-    const img = new window.Image()
-    img.onload = () => {
-        images.set(c.Id, img)
-        paint(img)
-    }
-    // A missing portrait file leaves the initials showing, which is the same as having none.
-    img.onerror = () => console.warn(`[RelationsApp] portrait missing for ${c.Name}`)
-    img.src = mediaUrl(c.PortraitPath)
-}
-
-/** How far outside the portrait disc the genogram's sex frame and death cross sit. */
-const FRAME_R = 34
-/** Below this a portrait is a dot and a name is a smudge, so there is no point fitting past it. */
-const MIN_READABLE_SCALE = 0.45
-
-/**
- * The genogram convention: a man is a square, a woman a circle, anyone else a diamond. It is
- * drawn as a frame around the portrait disc rather than instead of it, so a face is still a face
- * — the shape is the one piece of information the disc cannot carry.
- *
- * Gender is free text, so this reads it through the same `genderKey` the relation wording uses:
- * a world that writes 'he/him' gets a square, and one that writes something else gets a diamond
- * rather than a guess.
- */
-function genderFrame(c: CharacterItem): Konva.Shape {
-    const common = { stroke: c.Color || '#6366f1', strokeWidth: 2, listening: false }
-    const key = genderKey(c.Gender)
-    if (key === 'F') return new Konva.Circle({ ...common, radius: FRAME_R })
-    return new Konva.Rect({
-        ...common,
-        width: FRAME_R * 1.8, height: FRAME_R * 1.8,
-        offsetX: FRAME_R * 0.9, offsetY: FRAME_R * 0.9,
-        rotation: key === 'M' ? 0 : 45,
-    })
-}
-
-/** Dead: a cross through the frame, which is how a genogram has always said it. */
-function deathCross(): Konva.Shape {
-    return new Konva.Line({
-        points: [-FRAME_R, -FRAME_R, FRAME_R, FRAME_R],
-        stroke: '#e2e8f0', strokeWidth: 2, opacity: 0.85, listening: false,
-    })
-}
-
-function buildNode(c: CharacterItem, draggable: boolean): Konva.Group {
-    const group = new Konva.Group({ id: c.Id, draggable })
-    const circle = new Konva.Circle({
-        radius: NODE_R,
-        fill: '#1e293b',
-        stroke: c.Color || '#6366f1',
-        strokeWidth: 2.5,
-    })
-    group.add(circle)
-    // Who you last clicked, in every view that draws discs. It is built hidden unless it is them
-    // and flipped by `markSelection`, so a view that re-lays out under the click gets the mark for
-    // free and one that does not still gets it.
-    group.add(new Konva.Circle({
-        name: 'sel',
-        radius: NODE_R + 5,
-        stroke: '#f8fafc',
-        strokeWidth: 3,
-        shadowColor: '#020617',
-        shadowBlur: 6,
-        visible: c.Id === selectedId.value,
-        listening: false,
-    }))
-    if (c.PortraitPath) portrait(c, circle)
-    else
-        group.add(new Konva.Text({
-            text: initials(c),
-            fontSize: 15,
-            fontStyle: 'bold',
-            fill: '#e2e8f0',
-            width: NODE_R * 2,
-            offsetX: NODE_R,
-            offsetY: 7,
-            align: 'center',
-            listening: false,
-        }))
-
-    group.add(new Konva.Text({
-        // Named so the arc can move it above the disc — below the line is where its ties hang.
-        name: 'label',
-        text: c.Name,
-        fontSize: 12,
-        fill: '#cbd5e1',
-        width: 150,
-        offsetX: 75,
-        y: NODE_R + 7,
-        align: 'center',
-        listening: false,
-    }))
-
-    group.on('mouseenter', () => { if (stage) stage.container().style.cursor = 'pointer' })
-    group.on('mouseleave', () => { if (stage) stage.container().style.cursor = 'default' })
-    group.on('click tap', evt => {
-        // Konva fires `click` for every mouse button — there is no button test anywhere in its
-        // `_pointerup` — so a right-click ran this as well as the menu handler below, re-rooting
-        // the genogram out from under the menu it had just opened. A tap carries no button at
-        // all, which is why this asks whether there is one rather than comparing straight away.
-        if ('button' in evt.evt && evt.evt.button !== 0) return
-        evt.cancelBubble = true
-        menu.value = null
-        selectedId.value = c.Id
-        // In the tree a click is a re-root: there is no dimming there, and "show me their
-        // family" is the only thing clicking a relative could sensibly mean.
-        if (mode.value === 'tree') treeRootId.value = c.Id
-    })
-    group.on('dblclick dbltap', evt => {
-        evt.cancelBubble = true
-        openInCharacters(c.Id)
-    })
-    group.on('contextmenu', evt => {
-        evt.evt.preventDefault()
-        evt.cancelBubble = true
-        // Ringed, so you can see whose menu this is; the watcher does the rest of a selection —
-        // re-laying out and re-fitting three of the views — and a picture that re-fits under an
-        // open menu walks the character out from under the cursor that picked them.
-        menuPick = true
-        selectedId.value = c.Id
-        // The menu is position: fixed, so the native event's viewport coords are the answer —
-        // no adding up the sidebar width and the title bar height and getting it wrong.
-        menu.value = { x: evt.evt.clientX, y: evt.evt.clientY, id: c.Id }
-    })
-    // Grabbing somebody ends the opening fit. The view is not allowed to move under the hand that
-    // is moving somebody in it, and the fit now runs every frame rather than once at the end.
-    group.on('dragstart', () => { fitOnSettle = false })
-    group.on('dragend', () => {
-        const node = simNodes.find(n => n.id === c.Id)
-        if (!node) return
-        node.x = group.x()
-        node.y = group.y()
-        node.pinned = true
-        pinned[c.Id] = { x: node.x, y: node.y }
-        savePinnedSoon()
-        kick()
-    })
-    return group
-}
 
 // ── Graph mode ────────────────────────────────────────────────────────────────
 
 function buildGraph() {
-    if (!stage || !linkGroup || !nodeGroup) return
-    linkGroup.destroyChildren()
-    nodeGroup.destroyChildren()
-    shapes.clear()
+    if (!rs) return
+    clearStage(rs)
 
-    const width = stage.width()
-    const height = stage.height()
+    const width = rs.stage.width()
+    const height = rs.stage.height()
     const ids = characters.value.map(c => c.Id)
     // Only the clusters view is a force layout, so only it gets here.
     simNodes = L.clusterSeed(ids, clusters.value, width, height)
@@ -631,7 +483,7 @@ function buildGraph() {
     }
 
     for (const e of allEdges.value) {
-        linkGroup.add(new Konva.Line({
+        rs.links.add(new Konva.Line({
             name: `edge-${e.id}`,
             points: [0, 0, 0, 0],
             stroke: G.categoryColor(e.category),
@@ -640,9 +492,9 @@ function buildGraph() {
         }))
     }
     for (const c of characters.value) {
-        const group = buildNode(c, true)
-        shapes.set(c.Id, group)
-        nodeGroup.add(group)
+        const group = buildNode(rs, c, true)
+        rs.shapes.set(c.Id, group)
+        rs.nodes.add(group)
     }
     paintGraph()
     // Only on the way in. The fit then runs every frame until the sim stops, and grabbing anybody
@@ -653,17 +505,17 @@ function buildGraph() {
 
 /** Reheats the sim; called whenever something moved or the set of edges changed. */
 function kick(heat = 1) {
-    if (!isForce.value || !stage) return
+    if (!isForce.value || !rs) return
     alpha = Math.max(alpha, heat)
     cancelAnimationFrame(raf)
     raf = requestAnimationFrame(tick)
 }
 
 function tick() {
-    if (!stage || !isForce.value) return
+    if (!rs || !isForce.value) return
     const moved = G.stepForces(simNodes, visibleEdges.value, {
-        width: stage.width(),
-        height: stage.height(),
+        width: rs.stage.width(),
+        height: rs.stage.height(),
         clusterOf: mode.value === 'clusters' ? clusters.value : undefined,
         clusterRoom: L.knotRoomPx(knotRoom.value),
         alpha,
@@ -684,7 +536,7 @@ function tick() {
     fitOnSettle = !!raf
     // Room for the blob round the outermost node and the name sitting above it.
     const pad = L.HULL_PAD + 34
-    fitStage(
+    fitStage(rs,
         Math.min(...simNodes.map(n => n.x)) - pad, Math.min(...simNodes.map(n => n.y)) - pad,
         Math.max(...simNodes.map(n => n.x)) + pad, Math.max(...simNodes.map(n => n.y)) + pad,
         raf ? 0.1 : 1,
@@ -692,7 +544,7 @@ function tick() {
 }
 
 function paintGraph() {
-    if (!linkGroup || !isForce.value) return
+    if (!rs || !isForce.value) return
     const byId = new Map(simNodes.map(n => [n.id, n]))
     paintHulls(byId)
     // Dimming belongs to the views that move: in a fixed layout the shape is the answer, and
@@ -702,7 +554,7 @@ function paintGraph() {
     const path = pathNodes.value
 
     for (const e of allEdges.value) {
-        const line = linkGroup.findOne<Konva.Line>(`.edge-${e.id}`)
+        const line = rs.links.findOne<Konva.Line>(`.edge-${e.id}`)
         const a = byId.get(e.aId)
         const b = byId.get(e.bId)
         if (!line || !a || !b) continue
@@ -715,7 +567,7 @@ function paintGraph() {
     }
 
     for (const c of characters.value) {
-        const group = shapes.get(c.Id)
+        const group = rs.shapes.get(c.Id)
         const node = byId.get(c.Id)
         if (!group || !node) continue
         group.position({ x: node.x, y: node.y })
@@ -726,7 +578,7 @@ function paintGraph() {
         group.opacity(path.size && !path.has(c.Id) ? 0.15 : dim ? 0.18 : life)
         group.findOne<Konva.Circle>('Circle')?.strokeWidth(c.Id === selectedId.value ? 5 : 2.5)
     }
-    layer?.batchDraw()
+    rs.layer.batchDraw()
 }
 
 // ── Knots ─────────────────────────────────────────────────────────────────────
@@ -745,7 +597,8 @@ let hullSig = ''
  * edges do, not when the nodes move — and every other frame is just new points on the same Line.
  */
 function paintHulls(byId: Map<string, G.SimNode>) {
-    if (!hullGroup) return
+    if (!rs) return
+    const hullGroup = rs.hulls
     hullGroup.visible(mode.value === 'clusters')
     if (mode.value !== 'clusters') return
 
@@ -827,988 +680,42 @@ function paintHulls(byId: Map<string, G.SimNode>) {
     }
 }
 
-// ── Fitting ────────────────────────────────────────────────────────────────
+// ── The laid-out views ───────────────────────────────────────────────────────
 
-/** Zoom and pan so a worked-out layout is on screen, instead of half off the edge of it. */
-/** Frame a rectangle of layout on the stage, centred. `ease` is `L.fitView`'s — see it. */
-function fitStage(minX: number, minY: number, maxX: number, maxY: number, ease = 1) {
-    if (!stage) return
-    const f = L.fitView(
-        { w: maxX - minX, h: maxY - minY },
-        { w: stage.width(), h: stage.height() },
-        stage.scaleX(),
-        ease,
-    )
-    stage.scale({ x: f.k, y: f.k })
-    stage.position({ x: f.x - minX * f.k, y: f.y - minY * f.k })
-}
-
-/**
- * Show the whole layout while that is still readable; past that hold `floor`, open on `focus` and
- * let the writer pan. `clampPan` keeps the content covering the stage, so you are never looking at
- * half a screen of nothing with chart still off the edge. Both charts that use this run several
- * stages wide on a real cast, so the floor is the usual branch, not the corner.
- *
- * The genogram can stand 0.45, because its shape still reads when the faces have gone: you can see
- * a family is wide or deep from across the room. The arc is a row of names and years and nothing
- * else, so zooming it out leaves nothing to look at — it holds 1 and pans instead.
- */
-function fitOrHold(
-    minX: number, minY: number, maxX: number, maxY: number,
-    focus?: { x: number; y: number },
-    floor = MIN_READABLE_SCALE,
-) {
-    if (!stage) return
-    const fit = Math.min(1,
-        (stage.width() - 40) / Math.max(1, maxX - minX),
-        (stage.height() - 40) / Math.max(1, maxY - minY))
-    if (fit >= floor || !focus) {
-        fitStage(minX, minY, maxX, maxY)
-        return
-    }
-    stage.scale({ x: floor, y: floor })
-    stage.position({
-        x: G.clampPan(stage.width() / 2 - focus.x * floor, minX, maxX, stage.width(), floor),
-        y: G.clampPan(stage.height() / 2 - focus.y * floor, minY, maxY, stage.height(), floor),
-    })
-}
-
-
-/** Flip the selection ring onto whoever is picked, wherever discs are drawn. */
-function markSelection() {
-    for (const [id, group] of shapes) {
-        group.findOne<Konva.Circle>('.sel')?.visible(id === selectedId.value)
-    }
-}
-
-/**
- * Keep the selected character on screen after a layout that moved them. The genogram re-roots under
- * the click, the arc and the sociogram re-thread, and switching views places everyone somewhere
- * else entirely — so the person you just picked can end up off the edge, which is exactly the
- * complaint: the chart jumps and you cannot find yourself in it.
- *
- * Only when they are actually out of sight. A view that already shows them should not lurch to
- * centre them every time you click, and the ring is enough on its own when they are on screen.
- */
-function holdSelection() {
-    if (!stage || !selectedId.value) return
-    const group = shapes.get(selectedId.value)
-    if (!group) return
-    const scale = stage.scaleX()
-    const x = group.x() * scale + stage.x()
-    const y = group.y() * scale + stage.y()
-    const pad = NODE_R * scale + 30
-    if (x >= pad && x <= stage.width() - pad && y >= pad && y <= stage.height() - pad) return
-    stage.position({
-        x: stage.width() / 2 - group.x() * scale,
-        y: stage.height() / 2 - group.y() * scale,
-    })
-}
-
-
-// ── Grid mode ─────────────────────────────────────────────────────────────────
-
-const CELL = 22
-/** Room for the names down the side and up the top. */
-const GUTTER = 150
-
-function buildMatrix() {
-    if (!stage || !linkGroup || !nodeGroup) return
-    cancelAnimationFrame(raf)
-    raf = 0
-    linkGroup.destroyChildren()
-    nodeGroup.destroyChildren()
-    shapes.clear()
-    simNodes = []
-
-    const order = L.matrixOrder(
-        sorted.value.map(c => c.Id), visibleEdges.value, clusters.value, factionOf.value,
-    )
-    const at = new Map(order.map((id, i) => [id, i]))
-    const size = order.length * CELL
-
-    linkGroup.add(new Konva.Rect({
-        x: GUTTER, y: GUTTER, width: size, height: size,
-        fill: '#0b1220', stroke: '#1e293b', strokeWidth: 1,
-    }))
-    // A line every fifth row and column, so the eye can count across a wide grid.
-    for (let i = 5; i < order.length; i += 5) {
-        const p = GUTTER + i * CELL
-        linkGroup.add(new Konva.Line({ points: [p, GUTTER, p, GUTTER + size], stroke: '#1e293b' }))
-        linkGroup.add(new Konva.Line({ points: [GUTTER, p, GUTTER + size, p], stroke: '#1e293b' }))
-    }
-    // The diagonal is nobody's relation with themselves; it is there to follow a row across.
-    for (let i = 0; i < order.length; i++) {
-        linkGroup.add(new Konva.Rect({
-            x: GUTTER + i * CELL, y: GUTTER + i * CELL, width: CELL, height: CELL, fill: '#1e293b',
-        }))
-    }
-
-    const focusAt = selectedId.value ? at.get(selectedId.value) : undefined
-    if (focusAt !== undefined) {
-        for (const band of [
-            { x: GUTTER, y: GUTTER + focusAt * CELL, width: size, height: CELL },
-            { x: GUTTER + focusAt * CELL, y: GUTTER, width: CELL, height: size },
-        ]) linkGroup.add(new Konva.Rect({ ...band, fill: '#6366f1', opacity: 0.14 }))
-    }
-
-    // Which square the finder is asking about. A click off the diagonal filled the two
-    // dropdowns and changed nothing on the grid, so there was no telling what you had just hit —
-    // and on an eighty-row grid the bands are how you find it again.
-    const fromAt = at.get(pathFrom.value)
-    const toAt = at.get(pathTo.value)
-    const pair = fromAt !== undefined && toAt !== undefined && fromAt !== toAt
-        ? { row: fromAt, col: toAt }
-        : null
-    if (pair) {
-        for (const band of [
-            { x: GUTTER, y: GUTTER + pair.row * CELL, width: size, height: CELL },
-            { x: GUTTER + pair.col * CELL, y: GUTTER, width: CELL, height: size },
-        ]) linkGroup.add(new Konva.Rect({ ...band, fill: '#f8fafc', opacity: 0.07 }))
-    }
-
-    for (const e of visibleEdges.value) {
-        const i = at.get(e.aId)
-        const j = at.get(e.bId)
-        if (i === undefined || j === undefined) continue
-        const fill = G.categoryColor(e.category)
-        const opacity = 0.35 + (Math.max(0, Math.min(e.strength, 100)) / 100) * 0.65
-        // Both halves: the grid is symmetric because a relation is stored once and read both ways.
-        for (const [r, c] of [[i, j], [j, i]]) {
-            linkGroup.add(new Konva.Rect({
-                x: GUTTER + c! * CELL + 1.5, y: GUTTER + r! * CELL + 1.5,
-                width: CELL - 3, height: CELL - 3,
-                fill, opacity, cornerRadius: 3,
-            }))
-        }
-    }
-
-    // Over the squares rather than under them: the mark has to read on a filled cell and on an
-    // empty one, and an empty one is exactly the pair you asked about to find out there is
-    // nothing there. Both halves, because the grid is symmetric.
-    for (const cell of pair ? [[pair.row, pair.col], [pair.col, pair.row]] : []) {
-        linkGroup.add(new Konva.Rect({
-            x: GUTTER + cell[1]! * CELL, y: GUTTER + cell[0]! * CELL,
-            width: CELL, height: CELL,
-            stroke: '#f8fafc', strokeWidth: 2, cornerRadius: 3,
-        }))
-    }
-
-    // The route as a staircase. Each step is the square where its two people meet, and the elbow
-    // joining one step to the next turns on the diagonal square of the person they have in common
-    // — which is what going *through* somebody looks like on a grid. Only with a middle step to
-    // draw: two people directly related are the pair mark above, and saying it twice says less.
-    const route = showPath.value && pathRoute.value.length > 2 ? pathRoute.value : []
-    const mid = (i: number) => GUTTER + i * CELL + CELL / 2
-    for (const [k, id] of route.slice(0, -1).entries()) {
-        const i = at.get(id)
-        const j = at.get(route[k + 1]!)
-        if (i === undefined || j === undefined) continue
-        const next = k + 2 < route.length ? at.get(route[k + 2]!) : undefined
-        if (next !== undefined) {
-            linkGroup.add(new Konva.Line({
-                points: [mid(j), mid(i), mid(j), mid(j), mid(next), mid(j)],
-                stroke: '#f8fafc', strokeWidth: 2.5, dash: [5, 3], opacity: 0.95, listening: false,
-            }))
-        }
-        linkGroup.add(new Konva.Rect({
-            x: GUTTER + j * CELL, y: GUTTER + i * CELL, width: CELL, height: CELL,
-            stroke: '#f8fafc', strokeWidth: 2, cornerRadius: 3,
-        }))
-        linkGroup.add(new Konva.Text({
-            text: String(k + 1), x: GUTTER + j * CELL, y: GUTTER + i * CELL + 5,
-            width: CELL, align: 'center', fontSize: 11, fontStyle: 'bold',
-            fill: '#f8fafc', listening: false,
-        }))
-    }
-
-    // One transparent sheet over the whole grid rather than a listening rect per pair: every
-    // square answers, including the empty ones. "How are these two related" is a question you ask
-    // precisely about the pairs with no line between them.
-    const sheet = new Konva.Rect({
-        x: GUTTER, y: GUTTER, width: size, height: size, fill: 'transparent',
-    })
-    sheet.on('mouseenter', () => { if (stage) stage.container().style.cursor = 'crosshair' })
-    sheet.on('mouseleave', () => { if (stage) stage.container().style.cursor = 'default' })
-    sheet.on('click tap', () => {
-        if (panned) return
-        // Relative to the sheet, whose own origin is already the grid's top-left corner —
-        // taking the gutter off again would read a click seven rows up and to the left of itself.
-        const p = sheet.getRelativePointerPosition()
-        if (!p) return
-        const row = order[Math.floor(p.y / CELL)]
-        const col = order[Math.floor(p.x / CELL)]
-        if (!row || !col) return
-        // The diagonal is nobody's relation with themselves, so it means the other obvious thing.
-        if (row === col) { selectedId.value = row; return }
-        pathFrom.value = row
-        pathTo.value = col
-    })
-    nodeGroup.add(sheet)
-
-    for (const [i, id] of order.entries()) {
-        const c = charById.value.get(id)
-        if (!c) continue
-        const on = id === selectedId.value
-        const style = {
-            fontSize: 11,
-            fill: on ? '#f8fafc' : '#94a3b8',
-            fontStyle: on ? 'bold' : 'normal',
-            wrap: 'none' as const,
-            ellipsis: true,
-            width: GUTTER - 20,
-        }
-        const row = new Konva.Text({
-            ...style, text: c.Name, x: 8, y: GUTTER + i * CELL + CELL / 2 - 6, align: 'right',
-        })
-        // Rotated a quarter turn: the column names read upward out of their own column.
-        const col = new Konva.Text({
-            ...style, text: c.Name, x: GUTTER + i * CELL + CELL / 2, y: GUTTER - 10,
-            offsetY: 6, rotation: -90, align: 'left',
-        })
-        // Down the side is A and across the top is B, so a name does half of what a cell does
-        // and two names do the whole of it. Selecting as well, because the name is still the only
-        // way to band a row, and a click that only filled a dropdown would feel like it missed.
-        for (const [label, slot] of [[row, pathFrom], [col, pathTo]] as const) {
-            label.on('click tap', () => {
-                if (panned) return
-                slot.value = id
-                selectedId.value = id
-            })
-            label.on('mouseenter', () => { if (stage) stage.container().style.cursor = 'pointer' })
-            label.on('mouseleave', () => { if (stage) stage.container().style.cursor = 'default' })
-            nodeGroup.add(label)
-        }
-    }
-
-    fitStage(0, 0, GUTTER + size + 10, GUTTER + size + 10)
-    layer?.batchDraw()
-}
-
-// ── Tree mode ─────────────────────────────────────────────────────────────────
-
+/** Set by the genogram: true when the root has nobody recorded round them. */
 const treeEmpty = ref(false)
 
-function buildTree() {
-    if (!stage || !linkGroup || !nodeGroup) return
-    cancelAnimationFrame(raf)
-    raf = 0
-    linkGroup.destroyChildren()
-    nodeGroup.destroyChildren()
-    shapes.clear()
-
-    const rootId = treeRootId.value ?? selectedId.value
-    const tree = rootId
-        ? G.hourglassLayout(characters.value, relations.value, rootId)
-        : { nodes: [], unions: [], width: 0, height: 0 }
-    treeEmpty.value = tree.nodes.length <= 1
-
-    const centre = tree.nodes.find(n => n.id === rootId)
-    const dx = stage.width() / 2 - (centre?.x ?? 0)
-    const dy = stage.height() / 2 - (centre?.y ?? 0)
-    const at = new Map(tree.nodes.map(n => [n.id, { x: n.x + dx, y: n.y + dy }]))
-    /** Each union's sibling bar, filled in as the elbows are drawn and read back by the route. */
-    const barAt = new Map<(typeof tree.unions)[number], number>()
-
-    // Orthogonal elbows: parents drop into the union, the union drops to a sibling bar, each
-    // child rises to it. The convention, and the one you can actually follow with your eye.
-    for (const union of tree.unions) {
-        const ux = union.x + dx
-        const uy = union.y + dy
-        for (const parentId of union.parentIds) {
-            const p = at.get(parentId)
-            if (!p) continue
-            linkGroup.add(new Konva.Line({
-                points: [p.x, p.y + NODE_R, p.x, uy, ux, uy],
-                stroke: '#475569',
-                strokeWidth: 1.6,
-            }))
-        }
-        const kids = union.childIds.map(id => at.get(id)).filter((p): p is { x: number; y: number } => !!p)
-        if (!kids.length) continue
-        const barY = Math.min(...kids.map(k => k.y)) - NODE_R - 22
-        barAt.set(union, barY)
-        linkGroup.add(new Konva.Line({
-            points: [ux, uy, ux, barY, Math.min(...kids.map(k => k.x)), barY, Math.max(...kids.map(k => k.x)), barY],
-            stroke: '#475569',
-            strokeWidth: 1.6,
-        }))
-        for (const kid of kids) {
-            linkGroup.add(new Konva.Line({
-                points: [kid.x, barY, kid.x, kid.y - NODE_R],
-                stroke: '#475569',
-                strokeWidth: 1.6,
-            }))
-        }
-        linkGroup.add(new Konva.Rect({
-            x: ux - 5, y: uy - 5, width: 10, height: 10,
-            fill: '#64748b', cornerRadius: 2,
-        }))
-    }
-
-    // Everything the chart is not built from. Drawn after the kinship elbows so it sits over
-    // them, and before the nodes so it runs under the faces rather than across them.
-    for (const e of G.overlayEdges(datedEdges.value, new Set(at.keys()))) {
-        if (!treeShown.value.includes(e.category)) continue
-        const a = at.get(e.aId)
-        const b = at.get(e.bId)
-        if (!a || !b) continue
-        const hostile = e.category === 'hostile'
-        linkGroup.add(new Konva.Line({
-            points: hostile ? G.jaggedPoints(a, b, FRAME_R) : G.bowPoints(a, b, FRAME_R),
-            stroke: G.categoryColor(e.category),
-            strokeWidth: G.edgeWidth(e.strength),
-            dash: G.edgeDash(e.modifier),
-            // A bow is three points; the tension rounds it into the curve. A sawtooth is already
-            // the shape it wants to be, and smoothing it would round the teeth off.
-            tension: hostile ? 0 : 0.5,
-            // Faded by how far it reaches: near ties are the ones a genogram is read for.
-            opacity: L.overlayFade(Math.hypot(b.x - a.x, b.y - a.y)),
-            listening: false,
-        }))
-    }
-
-    // Past the last year the scrubber knows about, so an undated 'as of' still marks anyone with
-    // a death date — on a genogram the cross is a fact about the person, not about the moment.
-    const asOf = asOfYear.value ?? Number.POSITIVE_INFINITY
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    for (const node of tree.nodes) {
-        const c = charById.value.get(node.id)
-        const pos = at.get(node.id)
-        if (!c || !pos) continue
-        minX = Math.min(minX, pos.x - FRAME_R)
-        minY = Math.min(minY, pos.y - FRAME_R)
-        maxX = Math.max(maxX, pos.x + FRAME_R)
-        maxY = Math.max(maxY, pos.y + FRAME_R + 22)
-        const group = buildNode(c, false)
-        group.position(pos)
-        const frame = genderFrame(c)
-        group.add(frame)
-        frame.moveToBottom()
-        if (G.lifeStateAt(c, asOf) === 'dead') group.add(deathCross())
-        if (node.id === rootId) {
-            const ring = group.findOne<Konva.Circle>('Circle')
-            ring?.strokeWidth(5)
-        }
-        shapes.set(c.Id, group)
-        nodeGroup.add(group)
-    }
-    // The route between the finder's two ends — but found *inside this chart*. The genogram is
-    // one hourglass around one root, not the whole cast, so a shortest path through the whole web
-    // can step through people who are not drawn here, and a numbered trail with gaps in it is
-    // worse than no trail. Searching only the ties this chart draws also keeps the legend honest:
-    // a category it has hidden is not a step the route is allowed to take.
-    const onChart = new Set(at.keys())
-    const hiddenHere = new Set(G.overlayEdges(datedEdges.value, onChart)
-        .filter(e => !treeShown.value.includes(e.category)).map(e => e.id))
-    const route = showPath.value && pathFrom.value !== pathTo.value
-        && onChart.has(pathFrom.value) && onChart.has(pathTo.value)
-        ? G.shortestPath(
-            datedEdges.value.filter(e => onChart.has(e.aId) && onChart.has(e.bId) && !hiddenHere.has(e.id)),
-            pathFrom.value, pathTo.value,
-        )?.nodes ?? []
-        : []
-
-    for (const [k, id] of route.slice(0, -1).entries()) {
-        const nextId = route[k + 1]!
-        const a = at.get(id)
-        const b = at.get(nextId)
-        if (!a || !b) continue
-        // Traced along the chart's own elbows rather than cut straight across it: a line drawn
-        // from a grandparent to a grandchild says nothing about how they are related, and the
-        // elbows are what the eye follows in a genogram anyway. Each end of a step is either a
-        // parent dropping into the union or a child rising to the sibling bar, which is the same
-        // two shapes the loop above drew. Anything that is not kin — a friendship, a rivalry —
-        // has no union to follow and takes the bow the overlay already drew it as.
-        const union = tree.unions.find(u =>
-            (u.parentIds.includes(id) && (u.parentIds.includes(nextId) || u.childIds.includes(nextId)))
-            || (u.childIds.includes(id) && u.parentIds.includes(nextId)))
-        const legs: number[][] = []
-        if (union) {
-            const ux = union.x + dx
-            const uy = union.y + dy
-            const barY = barAt.get(union)
-            const ends: [{ x: number; y: number }, string][] = [[a, id], [b, nextId]]
-            for (const [who, whoId] of ends) {
-                if (union.parentIds.includes(whoId)) legs.push([who.x, who.y + NODE_R, who.x, uy, ux, uy])
-                else if (barY !== undefined) legs.push([ux, uy, ux, barY, who.x, barY, who.x, who.y - NODE_R])
-            }
-        } else {
-            legs.push(G.bowPoints(a, b, FRAME_R))
-        }
-        for (const points of legs) {
-            linkGroup.add(new Konva.Line({
-                points,
-                stroke: '#f8fafc',
-                strokeWidth: 3,
-                opacity: 0.95,
-                // Same rule as the overlay: a three-point bow needs the tension to become a curve,
-                // an elbow is already the shape it means and smoothing would round the corners off.
-                tension: union ? 0 : 0.5,
-                listening: false,
-            }))
-        }
-    }
-    // Into `nodeGroup` after every face, or the numbers end up buried under the people they
-    // belong to — the same mistake the chain's step wording made. Numbered by person rather than
-    // by step, so the digits count off the names in the sentence in the sidebar.
-    for (const [k, id] of route.entries()) {
-        const p = at.get(id)
-        if (!p) continue
-        nodeGroup.add(new Konva.Circle({
-            x: p.x, y: p.y, radius: FRAME_R + 7,
-            stroke: '#f8fafc', strokeWidth: 2.5, listening: false,
-        }))
-        nodeGroup.add(new Konva.Text({
-            text: String(k + 1), x: p.x - FRAME_R - 30, y: p.y - FRAME_R - 24,
-            fontSize: 15, fontStyle: 'bold', fill: '#f8fafc', listening: false,
-        }))
-    }
-
-    // A whole family on screen at once, rather than the root at whatever zoom the last view
-    // happened to leave behind — a chart you have to hunt around to read is not a chart.
-    if (Number.isFinite(minX)) fitOrHold(minX, minY, maxX, maxY, rootId ? at.get(rootId) : undefined)
-    layer?.batchDraw()
+/** What the six laid-out views read off the page, and the few they write back. */
+const views: V.RelViews = {
+    characters, relations, sorted, charById, relById, typeById, visibleEdges, datedEdges, clusters,
+    factionOf, factions, selectedId, treeRootId, pathFrom, pathTo, pathFound, pathRoute, pathText,
+    showPath, treeShown, asOfYear, arcSpread, arcRows, crossFade, chordMatrix, chordPick,
+    groupColours, haloOn, chainWrap, treeEmpty,
+    panned: () => panned,
 }
 
-// ── Arc ───────────────────────────────────────────────────────────────────────
-
-/** A disc and then some: the closest two people are ever placed along the axis. */
-const ARC_GAP = 72
-/** Where an arc stops climbing. Past this a tie across the whole cast is a ceiling, not a bow. */
-const ARC_RISE_MAX = 260
-/** The drop between two generations' rows: a disc, the two heights its name sits at, and daylight. */
-const ARC_ROW = 170
-
-function buildArc() {
-    if (!stage || !linkGroup || !nodeGroup) return
+/** Every laid-out view starts the same way: the sim stopped and nobody left in it. */
+function draw(build: (s: RelStage, v: V.RelViews) => void) {
+    if (!rs) return
     cancelAnimationFrame(raf)
     raf = 0
-    linkGroup.destroyChildren()
-    nodeGroup.destroyChildren()
-    shapes.clear()
     simNodes = []
-
-    const years = new Map(characters.value.map(c => [c.Id, c.BirthYear]))
-    const layout = L.arcLayout(sorted.value.map(c => c.Id), years, arcSpread.value / 100, ARC_GAP)
-    const at = new Map(layout.placed.map(p => [p.id, p]))
-
-    // `arcLayout` puts everyone on one line and has nothing to say about who anyone's parents
-    // are, so the rows are written onto its answer here: same x, one row down per generation.
-    const gens = arcRows.value ? G.generationOf(relations.value, layout.placed.map(p => p.id)) : null
-    if (gens) for (const p of layout.placed) p.y = (gens.get(p.id) ?? 0) * ARC_ROW
-    const rows = gens?.size ? Math.max(...gens.values()) + 1 : 1
-
-    for (let row = 0; row < rows; row++) {
-        const y = row * ARC_ROW
-        linkGroup.add(new Konva.Line({
-            points: [-ARC_GAP, y, layout.width + ARC_GAP, y],
-            stroke: '#334155', strokeWidth: 1.5, listening: false,
-        }))
-        // Under the line at the left end: above it is where the first person's name and year are.
-        if (gens) {
-            linkGroup.add(new Konva.Text({
-                text: `generation ${row + 1}`, x: -ARC_GAP, y: y + NODE_R + 10,
-                fontSize: 11, fill: '#64748b', listening: false,
-            }))
-        }
-    }
-    // The undated wait past a fence, rather than at the end of a century they were never in.
-    if (layout.undatedFrom !== null && layout.undatedFrom > 0) {
-        const fence = layout.undatedFrom - ARC_GAP
-        linkGroup.add(new Konva.Line({
-            points: [fence, -90, fence, (rows - 1) * ARC_ROW + 90],
-            stroke: '#334155', dash: [4, 4], listening: false,
-        }))
-        linkGroup.add(new Konva.Text({
-            text: 'no birth year', x: fence + 8, y: -88,
-            fontSize: 11, fill: '#64748b', listening: false,
-        }))
-    }
-
-    const lit = selectedId.value
-    for (const e of visibleEdges.value) {
-        const pa = at.get(e.aId)
-        const pb = at.get(e.bId)
-        if (!pa || !pb) continue
-        const [l, r] = pa.x <= pb.x ? [pa, pb] : [pb, pa]
-        // Descent and marriage over the line, everything chosen rather than inherited under it:
-        // twice the room, and which side a curve is on already says which kind it is. A positive
-        // bow offsets towards +y on a left-to-right chord, so "above" is the negative one.
-        const above = e.category === 'family'
-        // In rows, a bow is capped at less than half the drop: past that it wanders into the
-        // discs of the row below and stops reading as this row's tie.
-        const rise = Math.max(30, Math.min(gens ? ARC_ROW * 0.45 : ARC_RISE_MAX, (r.x - l.x) * 0.42))
-        linkGroup.add(new Konva.Line({
-            points: G.bowPoints(l, r, 0, above ? -rise : rise),
-            stroke: G.categoryColor(e.category),
-            strokeWidth: G.edgeWidth(e.strength),
-            dash: G.edgeDash(e.modifier),
-            tension: 0.5,
-            // Selecting somebody leaves their own ties lit and everyone else's a whisper: the
-            // only way to follow one person's threads across a cast this wide.
-            opacity: !lit || e.aId === lit || e.bId === lit ? 0.85 : 0.1,
-            listening: false,
-        }))
-    }
-
-    // How many are already on each row, so the names can alternate along it. Counted per row and
-    // not by position in the list, because once the rows are on, the person to your left is not
-    // the one before you in birth order.
-    const alongRow = new Map<number, number>()
-    for (const p of layout.placed) {
-        const c = charById.value.get(p.id)
-        if (!c) continue
-        const i = alongRow.get(p.y) ?? 0
-        alongRow.set(p.y, i + 1)
-        const group = buildNode(c, false)
-        group.position({ x: p.x, y: p.y })
-        // Name and year above the disc; below the line belongs to the ties. A full name is wider
-        // than the closest two people are ever placed, so the names alternate between two rows:
-        // the nearest name on your own row is two people away, which is two gaps of room.
-        group.findOne<Konva.Text>('.label')?.setAttrs({
-            y: -(NODE_R + (i % 2 ? 44 : 28)), width: ARC_GAP * 2, offsetX: ARC_GAP,
-            wrap: 'none', ellipsis: true,
-        })
-        group.add(new Konva.Text({
-            text: c.BirthYear === null ? '—' : String(c.BirthYear),
-            fontSize: 10, fill: '#64748b',
-            width: ARC_GAP, offsetX: ARC_GAP / 2, y: -(NODE_R + 14),
-            align: 'center', listening: false,
-        }))
-        if (p.id === lit) group.findOne<Konva.Circle>('Circle')?.strokeWidth(5)
-        shapes.set(c.Id, group)
-        nodeGroup.add(group)
-    }
-
-    // What got drawn, not what the constants allow: the bows are nearly all on one side on a
-    // real cast, and reserving symmetric room for them centres the axis in a half-empty stage.
-    const r = layer?.getClientRect({ skipTransform: true })
-    if (r) {
-        fitOrHold(r.x, r.y, r.x + r.width, r.y + r.height,
-            (lit ? at.get(lit) : undefined) ?? layout.placed[0], 1)
-    }
-    layer?.batchDraw()
+    build(rs, views)
 }
-
-// ── Sociogram ─────────────────────────────────────────────────────────────────
-
-/** How faint a tie that stays inside one box gets. Present, but not what you are looking at. */
-const SOCIO_INSIDE = 0.12
-/** What a tie that leaves its box is worth at the top of the slider — near solid, never quite. */
-const SOCIO_CROSS = 0.85
-/** What everyone else's ties keep once somebody is selected — a backdrop, still the right shape. */
-const SOCIO_BACKDROP = 0.35
-
-function buildSociogram() {
-    if (!stage || !linkGroup || !nodeGroup) return
-    cancelAnimationFrame(raf)
-    raf = 0
-    linkGroup.destroyChildren()
-    nodeGroup.destroyChildren()
-    shapes.clear()
-    simNodes = []
-
-    const { groups, loose } = factions.value
-    const layout = L.sociogramLayout(groups, loose)
-    const at = new Map(layout.placed.map(p => [p.id, p]))
-    // Which box somebody is in, so a tie can be asked whether it leaves one.
-    const home = new Map<string, string>()
-    for (const g of groups) for (const id of g.ids) home.set(id, g.name)
-
-    for (const b of layout.boxes) {
-        linkGroup.add(new Konva.Rect({
-            x: b.x, y: b.y, width: b.w, height: b.h, cornerRadius: 10,
-            fill: '#0b1220', stroke: '#334155', strokeWidth: 1.5, listening: false,
-        }))
-        linkGroup.add(new Konva.Text({
-            text: b.name, x: b.x + 10, y: b.y + 8, width: b.w - 20, align: 'center',
-            fontSize: 14, fontStyle: 'bold', fill: '#94a3b8',
-            wrap: 'none', ellipsis: true, listening: false,
-        }))
-    }
-
-    const lit = selectedId.value
-    for (const e of visibleEdges.value) {
-        const pa = at.get(e.aId)
-        const pb = at.get(e.bId)
-        if (!pa || !pb) continue
-        // Sharing a box is the expected thing and the grey mass; a tie that leaves one is the
-        // whole point of the view. Nobody shares a box with the unaffiliated, so all of theirs
-        // count as crossings — which is right: they owe the ring nothing.
-        const inside = home.has(e.aId) && home.get(e.aId) === home.get(e.bId)
-        linkGroup.add(new Konva.Line({
-            // Straight, not bowed: a crossing tie is read by where it lands, and a ring of boxes
-            // already leaves it an empty middle to be seen in.
-            points: G.bowPoints(pa, pb, NODE_R, 0),
-            stroke: G.categoryColor(e.category),
-            strokeWidth: G.edgeWidth(e.strength),
-            dash: G.edgeDash(e.modifier),
-            // Selecting somebody dims the rest rather than flattening them: the window always
-            // opens with somebody selected, so an override would mean the crossing contrast this
-            // whole view is for is never what you see first.
-            // The selected person's own ties stay lit whatever the slider says: turning the
-            // crossings down is about the background, and losing the threads you actually asked
-            // about would make the control useless at the bottom of its range.
-            opacity: e.aId === lit || e.bId === lit
-                ? 0.9
-                : (inside ? SOCIO_INSIDE : SOCIO_CROSS * (crossFade.value / 100))
-                    * (lit ? SOCIO_BACKDROP : 1),
-            listening: false,
-        }))
-    }
-
-    for (const p of layout.placed) {
-        const c = charById.value.get(p.id)
-        if (!c) continue
-        const group = buildNode(c, false)
-        group.position({ x: p.x, y: p.y })
-        if (p.id === lit) group.findOne<Konva.Circle>('Circle')?.strokeWidth(5)
-        shapes.set(c.Id, group)
-        nodeGroup.add(group)
-    }
-
-    // Fit, with no floor under it: the genogram and the arc hold a minimum and pan because they
-    // are read a branch at a time, but a ring is read whole — which box is fat, which is off on
-    // its own, which pair of them the lines run between. Held at a floor it just gets clipped,
-    // and a clipped ring is not a ring.
-    // ponytail: two dozen factions would fit to something you need to zoom into anyway. A
-    // minimum with panning, like the genogram's, if anyone ever has that many.
-    const r = layer?.getClientRect({ skipTransform: true })
-    if (r) fitStage(r.x, r.y, r.x + r.width, r.y + r.height)
-    layer?.batchDraw()
-}
-
-// ── Chord ─────────────────────────────────────────────────────────────────────
-
-/** What a ribbon nobody clicked keeps once something else is picked out. */
-const CHORD_BACKDROP = 0.14
-const CHORD_LIT = 0.85
-/** A ribbon at rest. They overlap heavily near the middle, so they are see-through by default. */
-const CHORD_REST = 0.62
-/**
- * A group's own loop, at rest. The same call the sociogram makes and for the same reason: on a
- * real cast most ties are internal, and drawn at full strength one big group's loop is a solid
- * wedge over half the circle with every crossing lost under it. Faint, it is still plainly there
- * — you can see at a glance which arc keeps to itself — and the crossings read over the top.
- */
-const CHORD_SELF = 0.2
-/** Screen pixels kept clear round the ring for the names, which do not shrink with the circle. */
-const CHORD_LABEL_ROOM = 150
-/** How big a name is on screen, whatever the circle got scaled to. */
-const CHORD_LABEL_PX = 13
-
-const deg = (rad: number) => (rad * 180) / Math.PI
-
-function buildChord() {
-    if (!stage || !linkGroup || !nodeGroup) return
-    cancelAnimationFrame(raf)
-    raf = 0
-    linkGroup.destroyChildren()
-    nodeGroup.destroyChildren()
-    shapes.clear()
-    simNodes = []
-
-    const m = chordMatrix.value
-    const layout = L.chordLayout(m.names, m.counts)
-    const R = layout.radius
-    const pick = chordPick.value
-    const on = (i: number, j: number) => !pick || inPick(i, j, pick)
-    const colourOf = (name: string) => (m.by === 'faction' && groupColours.value[name]) || G.categoryColor(name)
-
-    // Fit first, then draw: the names are laid out in whatever world units come to a fixed size
-    // on screen, so they stay readable on a big cast instead of shrinking with the circle. The
-    // ring is centred on the origin, so putting the origin at the middle of the stage centres it.
-    const outer = R + L.CHORD_BAND
-    const room = Math.min(stage.width(), stage.height()) - CHORD_LABEL_ROOM * 2
-    const scale = Math.max(0.05, Math.min(1, room / (outer * 2)))
-    stage.scale({ x: scale, y: scale })
-    stage.position({ x: stage.width() / 2, y: stage.height() / 2 })
-    const labelPx = CHORD_LABEL_PX / scale
-
-    // Everything goes in `nodeGroup`: `linkGroup` is deaf to clicks, which is right for the views
-    // with hundreds of edges nobody can click, and wrong for the one where the ribbon is the
-    // thing you click. Own loops first, so the crossings sit over them rather than under — on a
-    // real cast the loops are the bigger shapes, and which ties leave a group is the question.
-    const ribbons = [...layout.ribbons].sort((x, y) => Number(x.a !== x.b) - Number(y.a !== y.b))
-    for (const r of ribbons) {
-        // Whichever end is the smaller group takes the colour, so a big faction does not paint
-        // every ribbon on the circle its own shade and hide who it is dealing with.
-        const lead = (layout.arcs[r.a]?.weight ?? 0) <= (layout.arcs[r.b]?.weight ?? 0) ? r.a : r.b
-        nodeGroup.add(new Konva.Shape({
-            fill: colourOf(m.names[lead] ?? ''),
-            opacity: pick
-                ? (on(r.a, r.b) ? CHORD_LIT : CHORD_BACKDROP)
-                : (r.a === r.b ? CHORD_SELF : CHORD_REST),
-            sceneFunc: (ctx, shape) => {
-                ctx.beginPath()
-                ctx.arc(0, 0, R, r.a0, r.a1, false)
-                // Through the middle rather than straight across: a fat ribbon drawn as a
-                // quadrilateral would cover the circle, and the pinch is what lets them cross.
-                ctx.quadraticCurveTo(0, 0, Math.cos(r.b0) * R, Math.sin(r.b0) * R)
-                ctx.arc(0, 0, R, r.b0, r.b1, false)
-                ctx.quadraticCurveTo(0, 0, Math.cos(r.a0) * R, Math.sin(r.a0) * R)
-                ctx.closePath()
-                ctx.fillStrokeShape(shape)
-            },
-        // Clicking the same ribbon again lets it go, so there is a way back to the whole
-        // picture without having to find empty canvas.
-        }).on('click', () => {
-            chordPick.value = pick && pick.a === r.a && pick.b === r.b ? null : { a: r.a, b: r.b }
-        }))
-    }
-
-    for (const arc of layout.arcs) {
-        const lit = !pick || pick.a === arc.index || pick.b === arc.index
-        const color = colourOf(arc.name)
-        if (arc.end > arc.start) {
-            nodeGroup.add(new Konva.Arc({
-                innerRadius: R, outerRadius: R + L.CHORD_BAND,
-                angle: deg(arc.end - arc.start), rotation: deg(arc.start),
-                fill: color, opacity: lit ? 1 : 0.35,
-            }).on('click', () => {
-                chordPick.value = pick && pick.b === null && pick.a === arc.index
-                    ? null
-                    : { a: arc.index, b: null }
-            }))
-        }
-
-        // Names read outward, flipping on the left half so none of them are upside down. Sized
-        // and placed off the real text rather than a fixed box, or every name on the left half
-        // hangs off the end of a 260-wide one.
-        const mid = (arc.start + arc.end) / 2
-        const flip = Math.cos(mid) < 0
-        const lr = outer + 8 / scale
-        const label = new Konva.Text({
-            text: arc.name,
-            x: Math.cos(mid) * lr, y: Math.sin(mid) * lr,
-            rotation: deg(mid) + (flip ? 180 : 0),
-            fontSize: labelPx, fill: lit ? '#cbd5e1' : '#475569',
-            wrap: 'none', listening: false,
-        })
-        label.offsetX(flip ? label.width() : 0)
-        label.offsetY(label.height() / 2)
-        nodeGroup.add(label)
-    }
-
-    layer?.batchDraw()
-}
-
-// ── Chain ───────────────────────────────────────────────────────────────
-
-/** How small a satellite draws beside a chain member: a face, but plainly a footnote to one. */
-const HALO_SCALE = 0.46
-
-/** What the chain drew, so a drag can put the lines and the words back where the people now are. */
-let chainLines: { line: Konva.Line; a: string; b: string }[] = []
-let chainWords: { text: Konva.Text; a: string; b: string }[] = []
-/** Everything hanging off a chain member: the satellites and the "+n", and how far off it they sit. */
-let chainRing: { node: Konva.Group; of: string; id: string; dx: number; dy: number }[] = []
-
-/**
- * Follow the discs. The chain is placed once and moved after that only by hand: a route of six
- * people with a ring each will overlap somewhere, and letting you shove one out of the way is
- * cheaper than a placer clever enough never to need it.
- *
- * Drag someone on the route and their whole ring travels with them, because it is theirs. Drag a
- * satellite and it stays where you put it, offset and all, so the next time its owner moves it
- * comes from there rather than from where the fan first dropped it.
- */
-function dragChain(evt?: Konva.KonvaEventObject<DragEvent>) {
-    const target = evt?.target
-    const movedId = target instanceof Konva.Group ? String(target.id() ?? '') : ''
-    for (const r of chainRing) {
-        const owner = shapes.get(r.of)?.position()
-        if (!owner) continue
-        if (r.id && r.id === movedId) {
-            const p = r.node.position()
-            r.dx = p.x - owner.x
-            r.dy = p.y - owner.y
-        } else if (r.of === movedId) {
-            r.node.position({ x: owner.x + r.dx, y: owner.y + r.dy })
-        }
-    }
-    const at = (id: string) => shapes.get(id)?.position()
-    for (const { line, a, b } of chainLines) {
-        const p = at(a)
-        const q = at(b)
-        if (p && q) line.points([p.x, p.y, q.x, q.y])
-    }
-    for (const { text, a, b } of chainWords) {
-        const p = at(a)
-        const q = at(b)
-        if (p && q) text.position({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 20 })
-    }
-    layer?.batchDraw()
-}
-
-function buildChain() {
-    if (!stage || !linkGroup || !nodeGroup) return
-    cancelAnimationFrame(raf)
-    raf = 0
-    linkGroup.destroyChildren()
-    nodeGroup.destroyChildren()
-    shapes.clear()
-    simNodes = []
-    chainLines = []
-    chainWords = []
-    chainRing = []
-
-    const found = pathFound.value
-    if (!found) {
-        nodeGroup.add(new Konva.Text({
-            text: pathText.value
-                || 'Pick two people under "How are they related?", or right-click anyone on any'
-                    + ' other view and set them as Relation A or B.',
-            fontSize: 15, fill: '#64748b', lineHeight: 1.5,
-            width: 460, offsetX: 230, align: 'center', listening: false,
-        }))
-        fitStage(-240, -50, 240, 50)
-        layer?.batchDraw()
-        return
-    }
-
-    // Wrapped, the row length is worked out from the window the chain has to fit in, so the
-    // shape follows a resize or a narrowed sidebar rather than a number picked once.
-    const steps = L.chainLayout(found.nodes, visibleEdges.value,
-        chainWrap.value ? L.chainColumns(found.nodes.length, stage.width(), stage.height()) : 0)
-    const at = new Map<string, { x: number; y: number }>()
-    for (const step of steps) {
-        at.set(step.id, step)
-        for (const h of step.halo) at.set(h.id, h)
-    }
-
-    // One thin spoke from each satellite to whoever on the route knows them, and nothing else. A
-    // satellite is here to say the person has other ties — drawing the web between them turns the
-    // one line this view is about into the middle of a thicket. The full mesh is the knots' job.
-    const spokes = new Map<string, G.GraphEdge>()
-    for (const e of visibleEdges.value) {
-        spokes.set(`${e.aId}|${e.bId}`, e)
-        spokes.set(`${e.bId}|${e.aId}`, e)
-    }
-    for (const step of steps) {
-        if (!haloOn.value) break
-        for (const h of step.halo) {
-            const e = spokes.get(`${step.id}|${h.id}`)
-            const line = new Konva.Line({
-                points: [step.x, step.y, h.x, h.y],
-                stroke: e ? G.categoryColor(e.category) : '#475569',
-                strokeWidth: 1.4,
-                dash: e ? G.edgeDash(e.modifier) : undefined,
-                opacity: 0.45,
-                listening: false,
-            })
-            chainLines.push({ line, a: step.id, b: h.id })
-            linkGroup.add(line)
-        }
-    }
-
-    // The route itself over the top, thick and labelled: it is the whole question the view answers,
-    // and the nth edge of a path found breadth-first joins its nth and (n+1)th people.
-    for (const [i, e] of found.edges.entries()) {
-        const a = steps[i]
-        const b = steps[i + 1]
-        if (!a || !b) continue
-        const line = new Konva.Line({
-            points: [a.x, a.y, b.x, b.y],
-            stroke: G.categoryColor(e.category),
-            strokeWidth: 4.5,
-            dash: G.edgeDash(e.modifier),
-            listening: false,
-        })
-        chainLines.push({ line, a: a.id, b: b.id })
-        linkGroup.add(line)
-        const rel = relById.value.get(e.id)
-        const said = rel
-            ? relationLabel(rel, a.id, typeById.value.get(rel.RelationshipType),
-                charById.value.get(a.id)?.Gender ?? null)
-            : e.kind
-        const text = new Konva.Text({
-            // Read left to right, so it is whose end it is said from that matters, not which of
-            // the two the relation happens to have been written down against.
-            text: said,
-            x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 20,
-            fontSize: 12, fill: '#94a3b8',
-            width: L.CHAIN_GAP, offsetX: L.CHAIN_GAP / 2,
-            align: 'center', wrap: 'none', ellipsis: true, listening: false,
-        })
-        chainWords.push({ text, a: a.id, b: b.id })
-    }
-
-    for (const step of steps) {
-        if (!haloOn.value) break
-        for (const h of step.halo) {
-            const c = charById.value.get(h.id)
-            if (!c) continue
-            // The same disc as everywhere else, shrunk: a satellite is a character, so it wants
-            // the portrait, the click, the double-click and the right-click menu that go with one.
-            const small = buildNode(c, true)
-            small.position(h)
-            small.scale({ x: HALO_SCALE, y: HALO_SCALE })
-            // No name under it: five of these round one person and the names run into each other
-            // whatever the radius. The initials are on the disc, and a click says who in full.
-            small.findOne<Konva.Text>('.label')?.destroy()
-            small.findOne<Konva.Circle>('.sel')?.strokeWidth(3 / HALO_SCALE)
-            small.on('dragmove', dragChain)
-            chainRing.push({ node: small, of: step.id, id: c.Id, dx: h.x - step.x, dy: h.y - step.y })
-            shapes.set(c.Id, small)
-            nodeGroup.add(small)
-        }
-        if (step.extraAt) {
-            const more = new Konva.Group({ ...step.extraAt, listening: false })
-            more.add(new Konva.Circle({
-                radius: NODE_R * HALO_SCALE,
-                fill: '#0f172a', stroke: '#475569', strokeWidth: 1.5, dash: [3, 3],
-            }))
-            more.add(new Konva.Text({
-                text: `+${step.extra}`,
-                fontSize: 11, fill: '#94a3b8',
-                width: NODE_R * 2, offsetX: NODE_R, offsetY: 5, align: 'center',
-            }))
-            chainRing.push({
-                node: more, of: step.id, id: '',
-                dx: step.extraAt.x - step.x, dy: step.extraAt.y - step.y,
-            })
-            nodeGroup.add(more)
-        }
-    }
-
-    for (const step of steps) {
-        const c = charById.value.get(step.id)
-        if (!c) continue
-        const group = buildNode(c, true)
-        group.position(step)
-        group.findOne<Konva.Text>('.label')?.setAttrs({ y: NODE_R + 12, fontStyle: 'bold' })
-        group.on('dragmove', dragChain)
-        shapes.set(c.Id, group)
-        nodeGroup.add(group)
-    }
-
-    // Last of all, and in the node group rather than the link group: what a step of the route is
-    // called is the sentence this view exists to draw, and it was being written under the very
-    // discs it names.
-    for (const { text } of chainWords) nodeGroup.add(text)
-
-    const r = layer?.getClientRect({ skipTransform: true })
-    if (r) {
-        // Wrapped, *fit* is the whole instruction — it is the button you pressed, and holding a
-        // readable floor and panning instead is the thing you pressed it to stop doing.
-        if (chainWrap.value) fitStage(r.x, r.y, r.x + r.width, r.y + r.height)
-        else {
-            fitOrHold(r.x, r.y, r.x + r.width, r.y + r.height,
-                (selectedId.value ? at.get(selectedId.value) : undefined) ?? steps[0])
-        }
-    }
-    layer?.batchDraw()
-}
+const buildMatrix = () => draw(V.buildMatrix)
+const buildTree = () => draw(V.buildTree)
+const buildArc = () => draw(V.buildArc)
+const buildSociogram = () => draw(V.buildSociogram)
+const buildChord = () => draw(V.buildChord)
+const buildChain = () => draw(V.buildChain)
 
 // ── Wiring ────────────────────────────────────────────────────────────────────
 
 function rebuild() {
-    if (!stage) return
+    if (!rs) return
     // The views that draw their own shapes never reach `paintHulls`, so the blobs have to be put
     // away here or a switch to the chord leaves last knot's backdrop sitting under it.
-    hullGroup?.visible(mode.value === 'clusters')
+    rs.hulls.visible(mode.value === 'clusters')
     hullSig = ''
     if (isForce.value) buildGraph()
     else if (mode.value === 'tree') buildTree()
@@ -1819,7 +726,7 @@ function rebuild() {
     else buildChain()
     // Not in the knots: the sim goes on moving everyone for a second or two after a build, so a
     // hold there would aim at where somebody was rather than where they are about to be.
-    if (!isForce.value) holdSelection()
+    if (!isForce.value) holdSelection(rs, selectedId.value)
 }
 
 watch(mode, () => {
@@ -1841,20 +748,21 @@ watch(showPath, () => {
     else if (mode.value === 'tree') buildTree()
 })
 watch(selectedId, () => {
+    if (!rs) return
     // A right-click rings them and stops there. Everything below moves the picture one way or
     // another, and only a left click is allowed to do that.
     if (menuPick) {
-        markSelection()
-        layer?.batchDraw()
+        markSelection(rs, selectedId.value)
+        rs.layer.batchDraw()
         return
     }
     // The matrix bands their row, and the arc and the sociogram light their threads alone: those
     // three lay out again. The knots only change what is lit.
     if (mode.value === 'matrix' || mode.value === 'arc' || mode.value === 'sociogram') rebuild()
     else if (isForce.value) paintGraph()
-    markSelection()
-    if (!isForce.value) holdSelection()
-    layer?.batchDraw()
+    markSelection(rs, selectedId.value)
+    if (!isForce.value) holdSelection(rs, selectedId.value)
+    rs.layer.batchDraw()
 })
 
 watch(arcSpread, () => {
@@ -1913,18 +821,19 @@ function focusCharacter(id: string) {
     if (mode.value === 'matrix') return
     // The sim only exists in the knots. Everywhere else the shape that got drawn knows where it
     // went, which is the same answer — and the only one the laid-out views have.
-    const spot = simNodes.find(n => n.id === id) ?? shapes.get(id)?.position()
-    if (!stage || !spot) return
+    const spot = simNodes.find(n => n.id === id) ?? rs?.shapes.get(id)?.position()
+    if (!rs || !spot) return
+    const { stage } = rs
     const scale = stage.scaleX()
     stage.position({ x: stage.width() / 2 - spot.x * scale, y: stage.height() / 2 - spot.y * scale })
     stage.batchDraw()
 }
 
 function resetView() {
-    if (!stage) return
-    stage.scale({ x: 1, y: 1 })
-    stage.position({ x: 0, y: 0 })
-    stage.batchDraw()
+    if (!rs) return
+    rs.stage.scale({ x: 1, y: 1 })
+    rs.stage.position({ x: 0, y: 0 })
+    rs.stage.batchDraw()
 }
 
 /**
@@ -1934,9 +843,10 @@ function resetView() {
  */
 function fitToWindow() {
     menu.value = null
-    const r = layer?.getClientRect({ skipTransform: true })
-    if (!r || !r.width || !r.height) return
-    fitStage(r.x - 20, r.y - 20, r.x + r.width + 20, r.y + r.height + 20)
+    if (!rs) return
+    const r = drawnBox(rs)
+    if (!r.width || !r.height) return
+    fitStage(rs, r.x - 20, r.y - 20, r.x + r.width + 20, r.y + r.height + 20)
 }
 
 /** Right-click → Relation A/B: fill one end of the finder without hunting through the dropdown. */
@@ -1971,7 +881,7 @@ const shotDims = ref('')
  * than the layout what it meant to, so it is right in every view.
  */
 function shotBox(want: number) {
-    return shotFit(layer?.getClientRect({ skipTransform: true }), want)
+    return shotFit(rs ? drawnBox(rs) : undefined, want)
 }
 
 /** What the next picture will measure, for the panel. Recomputed rather than watched: the layer
@@ -1997,7 +907,8 @@ watch([shotScale, shotOpen], refreshShotDims)
  * not a picture of it.
  */
 async function stageBlob(): Promise<Blob> {
-    if (!stage) throw new Error('the stage is not up yet')
+    if (!rs) throw new Error('the stage is not up yet')
+    const { stage } = rs
     const fit = shotBox(shotScale.value)
     if (!fit) throw new Error('there is nothing drawn to make a picture of')
     // The crop is in the stage's own coordinates, which the zoom and the pan are part of, so they

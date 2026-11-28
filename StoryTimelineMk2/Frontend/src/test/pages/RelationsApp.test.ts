@@ -4,106 +4,21 @@ import { nextTick } from 'vue'
 
 /**
  * The relations window (BL-73/76/77) and the family tree window it doubles as (BL-88). The layouts
- * have their own tests (relationsGraph, relationsLayouts); here Konva is a fake that keeps the tree
- * of what was drawn, so a test can click a disc, an arc or the matrix and read what the window did.
+ * have their own tests (relationsGraph, relationsLayouts); here Konva is `fakeKonva`, which keeps the
+ * tree of what was drawn, so a test can click a disc, an arc or the matrix and read what the window did.
  */
 
 const h = vi.hoisted(() => {
-    const SKIP = new Set(['then', 'toJSON', 'constructor'])
     const state = {
         handlers: [] as ((m: any) => void)[],
         settings: {} as Record<string, string | null>,
         unreadable: new Set<string>(),
         frames: [] as FrameRequestCallback[],
-        stages: [] as any[],
-        rect: { x: 0, y: 0, width: 400, height: 300 } as { x: number; y: number; width: number; height: number } | null,
-        pointer: { x: 0, y: 0 },
     }
-    class Node {
-        attrs: Record<string, any>
-        children: any[] = []
-        parent: any = null
-        handlers: Record<string, ((e: any) => void)[]> = {}
-        self: any
-        className: string
-        constructor(className: string, attrs: Record<string, any> = {}) {
-            this.className = className
-            this.attrs = { x: 0, y: 0, scaleX: 1, scaleY: 1, visible: true, opacity: 1, ...attrs }
-            // Anything Konva has that this does not is an attribute: `fill('#fff')` sets, `fill()` reads.
-            this.self = new Proxy(this, {
-                get(t, p, r) {
-                    if (typeof p !== 'string' || p in t || SKIP.has(p) || p.startsWith('__v')) return Reflect.get(t, p, r)
-                    return (...a: any[]) => {
-                        if (!a.length) return t.attrs[p]
-                        t.attrs[p] = a[0]
-                        return r
-                    }
-                },
-            })
-            if (className === 'Stage') state.stages.push(this.self)
-            return this.self
-        }
-        on(events: string, fn: (e: any) => void) {
-            for (const e of events.split(' ')) (this.handlers[e] ??= []).push(fn)
-            return this.self
-        }
-        fire(event: string, evt: Record<string, unknown> = {}) {
-            const e = {
-                evt: { button: 0, clientX: 10, clientY: 20, deltaY: 1, preventDefault() {}, ...evt },
-                target: this.self,
-                cancelBubble: false,
-            }
-            for (const fn of this.handlers[event] ?? []) fn(e)
-            return e
-        }
-        add(...kids: any[]) {
-            for (const c of kids) { c.parent = this.self; this.children.push(c) }
-            return this.self
-        }
-        destroyChildren() { this.children = []; return this.self }
-        destroy() {
-            if (this.parent) this.parent.children = this.parent.children.filter((c: any) => c !== this.self)
-            this.attrs.destroyed = true
-        }
-        find(sel: string): any[] {
-            const out: any[] = []
-            const walk = (n: any) => {
-                for (const c of n.children) {
-                    if (sel.startsWith('.') ? c.attrs.name === sel.slice(1) : c.className === sel) out.push(c)
-                    walk(c)
-                }
-            }
-            walk(this)
-            return out
-        }
-        findOne(sel: string) { return this.find(sel)[0] }
-        position(p?: { x: number; y: number }) {
-            if (!p) return { x: this.attrs.x, y: this.attrs.y }
-            this.attrs.x = p.x
-            this.attrs.y = p.y
-            return this.self
-        }
-        scale(p?: { x: number; y: number }) {
-            if (!p) return { x: this.attrs.scaleX, y: this.attrs.scaleY }
-            this.attrs.scaleX = p.x
-            this.attrs.scaleY = p.y
-            return this.self
-        }
-        setAttrs(o: Record<string, unknown>) { Object.assign(this.attrs, o); return this.self }
-        getPointerPosition() { return { x: 100, y: 100 } }
-        getRelativePointerPosition() { return state.pointer }
-        getClientRect() { return state.rect }
-        toCanvas() { return document.createElement('canvas') }
-    }
-    const kind = (name: string) => class extends Node { constructor(a?: Record<string, any>) { super(name, a) } }
-    const Konva = {
-        Stage: kind('Stage'), Layer: kind('Layer'), Group: kind('Group'), Circle: kind('Circle'),
-        Rect: kind('Rect'), Line: kind('Line'), Text: kind('Text'), Shape: kind('Shape'), Arc: kind('Arc'),
-    }
-    return { ...state, state, Konva }
+    return { state }
 })
 
-vi.mock('konva', () => ({ default: h.Konva }))
+vi.mock('konva', async () => ({ default: (await import('@/test/utils/fakeKonva')).Konva }))
 vi.mock('@/bridge/api', () => ({
     BackendAPI: {
         GetTimelineRelations: vi.fn(),
@@ -123,6 +38,7 @@ vi.mock('@/components/HoverTip.vue', () => ({ default: { name: 'HoverTip', templ
 
 import RelationsApp from '@/pages/RelationsApp.vue'
 import { BackendAPI, logError } from '@/bridge/api'
+import { konvaState, resetKonva } from '@/test/utils/fakeKonva'
 
 const api = BackendAPI as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -187,7 +103,7 @@ async function push(action: string, payload: unknown) {
     await flushPromises()
 }
 
-const stage = () => h.state.stages.at(-1)
+const stage = () => konvaState.stages.at(-1)
 /** The disc drawn for someone in whatever view is up — the live tree, not anything since thrown away. */
 const disc = (id: string) => stage().find('Group').find((g: any) => g.attrs.id === id)
 const discIds = () => stage().find('Group').map((g: any) => g.attrs.id).filter(Boolean).sort()
@@ -201,12 +117,10 @@ const menuButton = (w: VueWrapper, text: string) => w.findAll('.rel-menu button'
 beforeEach(() => {
     vi.clearAllMocks()
     h.state.handlers.length = 0
-    h.state.stages.length = 0
+    resetKonva()
     h.state.frames.length = 0
     h.state.settings = {}
     h.state.unreadable = new Set()
-    h.state.rect = { x: 0, y: 0, width: 400, height: 300 }
-    h.state.pointer = { x: 0, y: 0 }
     api.GetTimelineRelations.mockImplementation(() => Promise.resolve(cast()))
     api.GetMiscSetting.mockImplementation((key: string) => h.state.unreadable.has(key)
         ? Promise.reject(new Error('settings locked'))
@@ -733,7 +647,7 @@ describe('RelationsApp — the matrix', () => {
         await mode(w, 'Matrix')
         const names = order().map((t: any) => t.attrs.text)
         // Row 0, column 1, a cell being 22 px.
-        h.state.pointer = { x: 27, y: 5 }
+        konvaState.pointer = { x: 27, y: 5 }
         sheet().fire('click')
         await flushPromises()
         const ids: Record<string, string> = { 'Ada Mill': 'ada', 'Bo Mill': 'bo', 'Cy Keep': 'cy', 'Dee Stray': 'dee' }
@@ -746,7 +660,7 @@ describe('RelationsApp — the matrix', () => {
         const w = await open()
         await mode(w, 'Matrix')
         const last = order().at(-1).attrs.text
-        h.state.pointer = { x: 22 * 3 + 5, y: 22 * 3 + 5 }
+        konvaState.pointer = { x: 22 * 3 + 5, y: 22 * 3 + 5 }
         sheet().fire('click')
         await flushPromises()
         expect(selectedName(w)).toBe(last)
@@ -757,7 +671,7 @@ describe('RelationsApp — the matrix', () => {
         await mode(w, 'Matrix')
         stage().fire('mousedown')
         stage().fire('dragmove')
-        h.state.pointer = { x: 22 * 3 + 5, y: 22 * 3 + 5 }
+        konvaState.pointer = { x: 22 * 3 + 5, y: 22 * 3 + 5 }
         sheet().fire('click')
         await flushPromises()
         expect(selectedName(w)).toBe('Ada Mill')
@@ -984,7 +898,7 @@ describe('RelationsApp — pictures', () => {
     })
 
     it('Save says so when there is nothing drawn to save', async () => {
-        h.state.rect = { x: 0, y: 0, width: 0, height: 0 }
+        konvaState.rect = { x: 0, y: 0, width: 0, height: 0 }
         const w = await open()
         await shot(w, 'Save the picture as a PNG').trigger('click')
         await flushPromises()
@@ -1044,7 +958,7 @@ describe('RelationsApp — pictures', () => {
     })
 
     it('with nothing drawn, the options say so', async () => {
-        h.state.rect = null
+        konvaState.rect = null
         const w = await open()
         await shot(w, 'How the picture comes out').trigger('click')
         await nextTick()
