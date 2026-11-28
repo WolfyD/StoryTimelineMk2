@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  timelineBounds, clampToBounds, MAX_YEAR,
   FormatRegistry,
   buildFormatRegistry,
   DEFAULT_CALENDAR_CONFIG,
@@ -654,5 +655,21 @@ describe('getAssignedLane spills to the other side when a column runs out of roo
     const boxes = layOut(1400)
     expect(boxes.every(b => b.top < 0), 'an item crossed the axis with room to spare').toBe(true)
     expect(overlaps(boxes)).toEqual([])
+  })
+})
+
+describe('timelineBounds / clampToBounds', () => {
+  const flag = (Id: string, TypeId: number, AbsoluteStart: number) => ({ Id, TypeId, AbsoluteStart })
+
+  it('reads the start and end flags; a timeline without one is open on that side', () => {
+    expect(timelineBounds([flag('e', 1, 5), flag('s', 8, -10), flag('x', 9, 50)])).toEqual({ min: -10, max: 50, startId: 's', endId: 'x' })
+    expect(timelineBounds([flag('e', 1, 5)])).toEqual({ min: -Infinity, max: Infinity, startId: null, endId: null })
+  })
+
+  it('keeps the view between the flags, and inside MAX_YEAR without them', () => {
+    const items = [flag('s', 8, 0), flag('x', 9, 100)]
+    expect([clampToBounds(-5, items), clampToBounds(40, items), clampToBounds(500, items)]).toEqual([0, 40, 100])
+    expect(clampToBounds(1e12, [])).toBe(MAX_YEAR)
+    expect(clampToBounds(-1e12, [flag('x', 9, 100)])).toBe(-MAX_YEAR)
   })
 })

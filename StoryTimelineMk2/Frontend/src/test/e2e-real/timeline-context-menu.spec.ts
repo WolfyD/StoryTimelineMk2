@@ -53,9 +53,21 @@ async function fromSpecial(tl: Page, row: string) {
 test.describe('Timeline context menu — real backend', () => {
   let tl: Page
 
+  let before: Set<string>
   test.beforeEach(async ({ mainPage, appContext, pageErrors }) => {
     await openTimelinePage(mainPage, appContext, pageErrors)
     tl = findPageByRole(appContext, 'timeline')!
+    before = new Set((await items(tl)).map(i => i.Id))
+  })
+
+  // A test that fails half way leaves its marker in the shared database, and a stray end flag
+  // hides every event after it from the tests that follow. Whatever a test added, it takes away.
+  test.afterEach(async () => {
+    const strays = (await items(tl)).filter(i => !before.has(i.Id)).map(i => i.Id)
+    // A string, so Playwright's transform cannot turn the page's import() into a require().
+    if (strays.length) await tl.evaluate(`import('/src/bridge/api.ts').then(async ({ BackendAPI }) => {
+      for (const id of ${JSON.stringify(strays)}) await BackendAPI.DeleteItem(id)
+    })`)
   })
 
   test('right-click on the empty canvas offers the item types and the distance points', async () => {

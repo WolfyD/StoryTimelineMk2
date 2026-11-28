@@ -172,6 +172,24 @@ export const BREAK_TICKS = 0.3;
 export const MAX_YEAR = 2147483647;
 export const clampYear = (t: number): number => Math.max(-MAX_YEAR, Math.min(MAX_YEAR, t));
 
+/** Where a timeline's start (type 8) and end (type 9) flags sit; ±Infinity for one it lacks. */
+export function timelineBounds(items: readonly { Id: string; TypeId: number; AbsoluteStart: number }[]) {
+    const start = items.find(i => i.TypeId === 8);
+    const end   = items.find(i => i.TypeId === 9);
+    return {
+        min: start ? start.AbsoluteStart : -Infinity,
+        max: end   ? end.AbsoluteStart   :  Infinity,
+        startId: start?.Id ?? null,
+        endId:   end?.Id ?? null,
+    };
+}
+
+/** A view centre kept between the timeline's flags and inside MAX_YEAR. */
+export function clampToBounds(time: number, items: Parameters<typeof timelineBounds>[0]): number {
+    const { min, max } = timelineBounds(items);
+    return clampYear(Math.max(min, Math.min(max, time)));
+}
+
 // Maps absolute time → visual time, accounting for compressed hidden ranges.
 // Ranges must be sorted ascending by StartYear before calling.
 export function absoluteToVisual(t: number, ranges: HiddenRange[], step: number): number {

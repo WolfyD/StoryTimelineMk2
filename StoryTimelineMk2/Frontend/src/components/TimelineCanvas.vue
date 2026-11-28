@@ -9,9 +9,10 @@ import { BackendAPI } from '@/bridge/api';
 import { canvasColor, textHalo } from '@/utils/canvasTheme';
 import { characterAbsolute } from '@/utils/characterItems';
 import TimelineContextMenu, { type ContextMenuState } from './TimelineContextMenu.vue';
+import { useTimelineItemActions } from '@/composables/useTimelineItemActions';
 
 import {
-	BREAK_TICKS, absoluteToVisual, visualToAbsolute, clampYear,
+	BREAK_TICKS, absoluteToVisual, visualToAbsolute, timelineBounds, clampToBounds,
 	getXFromTime, getTimeFromX, tickDistanceOf, gridTicks, eraLabel, dayOfYearAt, boundaryDays, snapToTick,
     isLeftOfNow, getAssignedLane, laneSpanFor, type LaneLock
 } from '@/utils/timelineLayout';
@@ -178,17 +179,18 @@ const toggleRange = (id: number) => {
     }
 };
 
-// --- SAFE PROPERTY ACCESSORS ---
-const getId = (item: any) => (item.Id ?? item.id)?.toString() || '';
-const getAbsoluteStart = (item: any) => item.AbsoluteStart ?? item.absolute_start ?? item.Year;
-const getAbsoluteEnd = (item: any) => item.AbsoluteEnd ?? item.absolute_end ?? getAbsoluteStart(item);
-const getLodMask = (item: any) => item.LodVisibilityMask ?? item.lod_visibility_mask ?? 255;
-const getItemIndex = (item: any) => item.ItemIndex ?? item.item_index ?? 0;
-const getTitle = (item: any) => item.Title ?? item.title ?? 'Untitled';
-const getColor = (item: any) => item.Color ?? item.color ?? '#ffffff';
-const getTypeId = (item: any) => item.TypeId ?? item.type_id ?? 1;
+// --- PROPERTY ACCESSORS ---
+// The bridge sends PascalCase only; these keep the defaults for a field a row left empty.
+const getId = (item: TimelineItem) => item.Id ?? '';
+const getAbsoluteStart = (item: TimelineItem) => item.AbsoluteStart ?? item.Year;
+const getAbsoluteEnd = (item: TimelineItem) => item.AbsoluteEnd ?? getAbsoluteStart(item);
+const getLodMask = (item: TimelineItem) => item.LodVisibilityMask ?? 255;
+const getItemIndex = (item: TimelineItem) => item.ItemIndex ?? 0;
+const getTitle = (item: TimelineItem) => item.Title ?? 'Untitled';
+const getColor = (item: TimelineItem) => item.Color ?? '#ffffff';
+const getTypeId = (item: TimelineItem) => item.TypeId ?? 1;
 
-const getTypeName = (item: any) => {
+const getTypeName = (item: TimelineItem) => {
     const tId = getTypeId(item);
     if (store.ItemTypes && store.ItemTypes.length > 0) return store.ItemTypes[tId - 1] || "Event";
     if (tId === 2) return "Period";
@@ -243,101 +245,29 @@ const closeContextMenu = () => {
 };
 
 // --- BOUNDARY HELPERS ---
-const getBoundaries = () => {
-    const items = store.items;
-    const startItem = items.find(i => getTypeId(i) === 8);
-    const endItem   = items.find(i => getTypeId(i) === 9);
-    return {
-        min:     startItem != null ? getAbsoluteStart(startItem) : -Infinity,
-        max:     endItem   != null ? getAbsoluteStart(endItem)   :  Infinity,
-        startId: startItem ? getId(startItem) : null,
-        endId:   endItem   ? getId(endItem)   : null,
-    };
-};
-
+const getBoundaries = () => timelineBounds(store.items);
 // Every write to viewport.centerTime comes through here (the jump animation only interpolates
 // between two values that did), so this is also where the view is kept inside MAX_YEAR.
-const clampToBoundaries = (time: number): number => {
-    const { min, max } = getBoundaries();
-    return clampYear(Math.max(isFinite(min) ? min : -Infinity, Math.min(isFinite(max) ? max : Infinity, time)));
-};
+const clampToBoundaries = (time: number) => clampToBounds(time, store.items);
 
-const hasTimelineStart = computed(() => store.items.some(i => getTypeId(i) === 8));
-const hasTimelineEnd   = computed(() => store.items.some(i => getTypeId(i) === 9));
+const { hasTimelineStart, hasTimelineEnd, addBookmark, addBoundary, removeItem } =
+    useTimelineItemActions(() => props.timelineInfo.Id);
 
-/** A marker the menu drops at a moment: a bookmark, or the timeline's start or end flag. */
-const addMarker = async (absoluteTime: number, marker: Pick<TimelineItem, 'TypeId' | 'Title' | 'Color' | 'Importance'>) => {
+/** Runs a menu action; once the store holds its change, redraws — re-packing the lanes if asked. */
+async function fromMenu(action: Promise<boolean>, relayout: boolean, after?: () => void) {
     closeContextMenu();
-    const year = Math.floor(absoluteTime);
-    const item: TimelineItem = {
-        Id: crypto.randomUUID(), Description: '', Content: '', StoryId: null,
-        Year: year, AbsoluteStart: absoluteTime, EndYear: year, AbsoluteEnd: absoluteTime,
-        BookTitle: '', Chapter: '', Page: '',
-        CreationGranularity: store.currentLodIndex,
-        TimelineId: props.timelineInfo.Id,
-        ItemIndex: 0, ShowInNotes: false, MinLodLevel: 0, LodVisibilityMask: 255,
-        ...marker,
-    };
-    const result = await BackendAPI.SaveItem(item, [], [], [], []);
-    if (result?.status === 'ok') {
-        store.addItem({ ...item, Id: result.itemId });
-        if (props.layoutSettings) {
-            renderGrid(gridLayer, props.layoutSettings);
-            renderWithDimming(props.layoutSettings);
-        }
-    }
-};
+    if (!await action) return;
+    after?.();
+    if (!props.layoutSettings) return;
+    if (relayout) clearLanes();
+    renderGrid(gridLayer, props.layoutSettings);
+    renderWithDimming(props.layoutSettings);
+}
 
-const addBoundaryItem = (typeId: 8 | 9, absoluteTime: number) => addMarker(absoluteTime, typeId === 8
-    ? { TypeId: 8, Title: 'Timeline Start', Color: '#22c55e', Importance: 0 }
-    : { TypeId: 9, Title: 'Timeline End',   Color: '#ef4444', Importance: 0 });
-
-const addBookmark = (absoluteTime: number) =>
-    addMarker(absoluteTime, { TypeId: 6, Title: `Bookmark ${Math.floor(absoluteTime)}`, Color: '#4b5563', Importance: 5 });
-
-const removeBoundaryItem = async (itemId: string) => {
-    closeContextMenu();
-    const result = await BackendAPI.DeleteItem(itemId);
-    if (result?.status === 'ok') {
-        store.removeItem(itemId);
-        viewport.centerTime = clampToBoundaries(viewport.centerTime);
-        if (props.layoutSettings) {
-            clearLanes();
-            renderGrid(gridLayer, props.layoutSettings);
-            renderWithDimming(props.layoutSettings);
-        }
-    }
-};
-
-const deleteItem = async (itemId: string) => {
-    closeContextMenu();
-
-    // Snapshot full item + relations for undo before deletion
-    const timelineId = store.currentProject?.Id;
-    if (timelineId) {
-        const snapshot = await BackendAPI.GetItemForEdit(timelineId, itemId);
-        if (snapshot?.Item) {
-            store.setLastDeleted({
-                item: snapshot.Item,
-                tagNames: snapshot.Tags.map(t => t.Name),
-                characterAppearances: snapshot.Characters.map(c => ({ CharacterId: c.CharacterId, Role: c.Role })),
-                storyRefs: snapshot.StoryRefs.map(s => s.StoryId),
-                chapterRefs: snapshot.ChapterRefs.map(c => c.ChapterId),
-            });
-        }
-    }
-
-    const result = await BackendAPI.DeleteItem(itemId);
-    if (result?.status === 'ok') {
-        store.removeItem(itemId);
-        evictNode(itemId);
-        if (props.layoutSettings) {
-            clearLanes();
-            renderGrid(gridLayer, props.layoutSettings);
-            renderWithDimming(props.layoutSettings);
-        }
-    }
-};
+// The view may sit past where a removed flag was; an undoable delete drops the item's nodes too.
+const removeFlag = (id: string) =>
+    fromMenu(removeItem(id, false), true, () => { viewport.centerTime = clampToBoundaries(viewport.centerTime); });
+const deleteItem = (id: string) => fromMenu(removeItem(id, true), true, () => evictNode(id));
 
 // --- LAYER STACK ---
 // Konva gives every layer a scene canvas and a hit canvas sized to the whole stage, and
@@ -2201,9 +2131,9 @@ defineExpose({
         @close="closeContextMenu"
         @add-item="t => { emit('addItem', t, contextMenu.absoluteTime, store.currentLodIndex); closeContextMenu() }"
         @distance="setDistancePoint"
-        @bookmark="addBookmark(contextMenu.absoluteTime)"
-        @boundary="t => addBoundaryItem(t, contextMenu.absoluteTime)"
-        @remove-boundary="removeBoundaryItem(contextMenu.itemId!)"
+        @bookmark="fromMenu(addBookmark(contextMenu.absoluteTime), false)"
+        @boundary="t => fromMenu(addBoundary(t, contextMenu.absoluteTime), false)"
+        @remove-boundary="removeFlag(contextMenu.itemId!)"
         @edit="emit('itemClick', contextMenu.itemId!); closeContextMenu()"
         @edit-character="emit('editCharacter', contextMenu.itemId!); closeContextMenu()"
         @character-timeline="emit('characterTimeline', contextMenu.itemId!); closeContextMenu()"
