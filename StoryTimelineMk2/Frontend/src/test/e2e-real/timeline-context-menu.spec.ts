@@ -41,6 +41,19 @@ async function nodeOnPage(tl: Page, nodeId: string) {
   return at && { x: box.x + at.x, y: box.y + at.y }
 }
 
+/** Where the node sits once it has stopped moving: a new node can still be easing in, or the view
+  * re-clamping to a new flag, and a click on its first position missed it under load. */
+async function settledOnPage(tl: Page, nodeId: string) {
+  let last: { x: number; y: number } | null = null
+  await expect.poll(async () => {
+    const now = await nodeOnPage(tl, nodeId)
+    const same = !!now && !!last && now.x === last.x && now.y === last.y
+    last = now
+    return same
+  }, { timeout: 5_000, intervals: [100] }).toBe(true)
+  return last!
+}
+
 /** Right-click the empty top-left of the canvas and pick a row under Special. */
 async function fromSpecial(tl: Page, row: string) {
   const box = await canvasBox(tl)
@@ -128,8 +141,7 @@ test.describe('Timeline context menu — real backend', () => {
     const bm = (await items(tl)).find(i => !before.has(i.Id))!
     expect(bm.TypeId).toBe(6)
     expect(bm.Title).toBe(`Bookmark ${bm.Year}`)
-    await expect.poll(() => nodeOnPage(tl, 'bookmark-' + bm.Id), { timeout: 5_000 }).not.toBeNull()
-    const at = (await nodeOnPage(tl, 'bookmark-' + bm.Id))!
+    const at = await settledOnPage(tl, 'bookmark-' + bm.Id)
     await tl.mouse.click(at.x, at.y, { button: 'right' })
     await tl.locator('.context-menu').getByText('Delete', { exact: true }).click()
     await expect.poll(async () => (await items(tl)).some(i => i.Id === bm.Id)).toBe(false)
@@ -140,8 +152,7 @@ test.describe('Timeline context menu — real backend', () => {
     await fromSpecial(tl, 'Timeline End')
     await expect.poll(async () => (await items(tl)).find(i => i.TypeId === 9)?.Title ?? null).toBe('Timeline End')
     const end = (await items(tl)).find(i => i.TypeId === 9)!
-    await expect.poll(() => nodeOnPage(tl, 'boundary-' + end.Id), { timeout: 5_000 }).not.toBeNull()
-    const at = (await nodeOnPage(tl, 'boundary-' + end.Id))!
+    const at = await settledOnPage(tl, 'boundary-' + end.Id)
     await tl.mouse.click(at.x, at.y)
     const menu = tl.locator('.context-menu')
     await expect(menu.locator('.menu-header')).toHaveText('Timeline End')

@@ -190,6 +190,50 @@ export function clampToBounds(time: number, items: Parameters<typeof timelineBou
     return clampYear(Math.max(min, Math.min(max, time)));
 }
 
+/** The view centre one tick on from `center` (wheel, ↑ / ↓); `byYear` = whole years below the Years rung (Shift). */
+export function nextTick(center: number, step: number, forward: boolean, byYear = false): number {
+    if (byYear && step < 1) return forward ? Math.floor(center) + 1 : Math.ceil(center) - 1;
+    return (Math.round(center / step) + (forward ? 1 : -1)) * step;
+}
+
+/**
+ * A step that lands inside a collapsed range goes on to the first tick strictly past it, so the now
+ * line sits on a tick rather than on the range's edge, which is BREAK_TICKS away from any tick.
+ */
+export function skipHiddenRange(t: number, forward: boolean, step: number, ranges: readonly HiddenRange[]): number {
+    const hit = ranges.find(r => t > r.StartYear && t < r.EndYear);
+    if (!hit) return t;
+    return forward ? (Math.floor(hit.EndYear / step) + 1) * step : (Math.ceil(hit.StartYear / step) - 1) * step;
+}
+
+/**
+ * The middle-button pan for one frame, in px: against the side of centre the pointer sits on, faster
+ * the further out it is; 0 inside the dead zone (`deadzone` px wide) and for a sub-pixel crawl.
+ */
+export function midPanDelta(offset: number, halfWidth: number, deadzone: number, speed: number, tickDistance: number): number {
+    if (Math.abs(offset) <= deadzone / 2) return 0;
+    const dx = -(offset / halfWidth) * tickDistance * 0.35 * speed;
+    return Math.abs(dx) > 0.5 ? dx : 0;
+}
+
+/**
+ * The cursor's readout for a moment. `free` (Shift held) shows the year and the raw fraction; otherwise
+ * the day the moment is inside (BL-44) named by the rung's formatter, with the year appended because at
+ * sub-year rungs the formatter gives only "Summer" or "March". Resting exactly on a year tick the year
+ * alone is the answer, except on a whole-year rung, whose formatter says "2000s" there.
+ */
+export function cursorLabel(t: number, free: boolean, formatKey: string,
+                            format: ((year: number, day: number) => string) | undefined,
+                            cfg: CalendarFormatConfig): { labelText: string; fracText: string } {
+    const year = Math.floor(t);
+    const fraction = parseFloat((t - year).toFixed(8));
+    if (free && fraction > 0.000001)
+        return { labelText: String(year), fracText: fraction.toFixed(6).replace(/0+$/, '').substring(1) };
+    const name = (d: number) => format ? format(year, d) : String(year);
+    if (fraction < 0.000001) return { labelText: boundaryDays(formatKey, cfg) ? String(year) : name(0), fracText: '' };
+    return { labelText: format ? `${format(year, dayOfYearAt(t, cfg).day)} ${year}` : String(year), fracText: '' };
+}
+
 // Maps absolute time → visual time, accounting for compressed hidden ranges.
 // Ranges must be sorted ascending by StartYear before calling.
 export function absoluteToVisual(t: number, ranges: HiddenRange[], step: number): number {

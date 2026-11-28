@@ -10,10 +10,11 @@ import { canvasColor, textHalo } from '@/utils/canvasTheme';
 import { characterAbsolute } from '@/utils/characterItems';
 import TimelineContextMenu, { type ContextMenuState } from './TimelineContextMenu.vue';
 import { useTimelineItemActions } from '@/composables/useTimelineItemActions';
+import { useTimelineNavigation, easeOutCubic } from '@/composables/useTimelineNavigation';
 
 import {
 	BREAK_TICKS, absoluteToVisual, visualToAbsolute, timelineBounds, clampToBounds,
-	getXFromTime, getTimeFromX, tickDistanceOf, gridTicks, eraLabel, dayOfYearAt, boundaryDays, snapToTick,
+	getXFromTime, getTimeFromX, tickDistanceOf, gridTicks, eraLabel, boundaryDays, snapToTick, cursorLabel,
     isLeftOfNow, getAssignedLane, laneSpanFor, type LaneLock
 } from '@/utils/timelineLayout';
 import {
@@ -30,22 +31,11 @@ const containerRef = ref<HTMLElement | null>(null);
 const boundaryStartPx = ref<number | null>(null);
 const boundaryEndPx   = ref<number | null>(null);
 
-let localYearCache = store.currentNowYear;
-let _lastPanelUpdateMs = 0;
 let stage: Stage | null = null;
 let _canvasResizeObserver: ResizeObserver | null = null;
 let _fpsRafId: number | null = null;
 let _keydownHandler: ((e: KeyboardEvent) => void) | null = null;
 let _keyupHandler:   ((e: KeyboardEvent) => void) | null = null;
-let _mouseupHandler: ((e: MouseEvent) => void) | null = null;
-let _windowMoveHandler: ((e: MouseEvent) => void) | null = null;
-let _jumpRafId: number | null = null;
-let _midMouseRafId: number | null = null;
-
-// Custom SVG arrow cursors — Windows renders e-resize/w-resize identically to ew-resize (all ↔)
-const MID_CURSOR_LEFT   = `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><polygon points='0,10 14,2 14,8 20,8 20,12 14,12 14,18' fill='white' stroke='%23444' stroke-width='1.5' stroke-linejoin='round'/></svg>") 0 10, w-resize`;
-const MID_CURSOR_RIGHT  = `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><polygon points='20,10 6,2 6,8 0,8 0,12 6,12 6,18' fill='white' stroke='%23444' stroke-width='1.5' stroke-linejoin='round'/></svg>") 20 10, e-resize`;
-const MID_CURSOR_CENTER = `ew-resize`;
 
 const gridLayer = new Konva.Layer();
 const uiLayer = new Konva.Layer();
@@ -199,7 +189,6 @@ const getTypeName = (item: TimelineItem) => {
     return "Event";
 };
 
-const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 const contextMenu = reactive({
     isOpen: false,
@@ -1532,10 +1521,6 @@ function updateCursor(mouseX: number, mouseY: number) {
     const snappedTime = shiftHeld ? rawTime : snapToTick(rawTime, formatKey, store.calendarConfig, step);
     const snappedX = shiftHeld ? mouseX : getXFromTime(snappedTime, viewport.centerTime, step, viewport.width, viewport.tickDistance, ranges);
 
-    const year = Math.floor(snappedTime);
-    const fraction = parseFloat((snappedTime - year).toFixed(8));
-    const formatter = store.activeFormatRegistry[formatKey] || store.activeFormatRegistry['YEARS'];
-
     const mid = viewport.height / 2;
     const inTopHalf = mouseY < mid;
     const lineY0 = inTopHalf ? 0 : mid;
@@ -1544,25 +1529,8 @@ function updateCursor(mouseX: number, mouseY: number) {
 
     const labelRight = snappedX + 8 + 180 <= viewport.width;
 
-    let labelText: string;
-    let fracText = '';
-    if (shiftHeld && fraction > 0.000001) {
-        labelText = String(year);
-        fracText = fraction.toFixed(6).replace(/0+$/, '').substring(1); // ".002447"
-    } else {
-        // BL-44: the day the cursor is inside, so the label names that day rather than rounding to
-        // whichever boundary is nearest.
-        const { day } = dayOfYearAt(snappedTime, store.calendarConfig);
-        const name = (d: number) => formatter ? formatter(year, d) : String(year);
-        // At sub-year LODs the formatter returns only the sub-label ("Summer", "March" etc.) without
-        // the year — append it so the cursor always shows the full date ("Summer 1995"). Resting
-        // exactly on a year tick, the year alone is the whole answer; a whole-year rung still asks
-        // its formatter there, because "2000s" is the answer a millennium wants to give.
-        const onYearTick = fraction < 0.000001;
-        labelText = onYearTick
-            ? (boundaryDays(formatKey, store.calendarConfig) ? String(year) : name(0))
-            : `${name(day)} ${year}`;
-    }
+    const { labelText, fracText } = cursorLabel(snappedTime, shiftHeld, formatKey,
+        store.activeFormatRegistry[formatKey] || store.activeFormatRegistry['YEARS'], store.calendarConfig);
 
     cursor.value = { visible: true, x: snappedX, lineY0, lineY1, labelRight, labelY, labelText, fracText };
 }
@@ -1613,17 +1581,29 @@ function loadPictureImage(itemId: string) {
 
 // --- STATE MANAGEMENT ---
 
-function jumpToYear(targetYear: number) {
-    viewport.centerTime = clampToBoundaries(targetYear);
-    localYearCache = Math.trunc(targetYear);
-    store.setNowYear(localYearCache);
-
-    if (stage) {
-		renderGrid(gridLayer, props.layoutSettings);
-		renderWithDimming(props.layoutSettings);
-		updateCurrentYearInStore(true);
-	}
-}
+const nav = useTimelineNavigation({
+    viewport,
+    activeRanges: getActiveRanges,
+    clamp: clampToBoundaries,
+    alive: () => stage !== null,
+    redraw: () => {
+        renderGrid(gridLayer, props.layoutSettings);
+        renderWithDimming(props.layoutSettings);
+    },
+    panned: (deltaX) => {
+        gridPanOffset += deltaX;
+        if (!store.performantPanning || Math.abs(gridPanOffset) > DRIFT_THRESHOLD) {
+            renderGrid(gridLayer, props.layoutSettings);
+        } else {
+            gridLayer.x(gridPanOffset);
+            boundaryOverlayLayer.x(gridPanOffset);
+            gridLayer.batchDraw();
+        }
+        renderWithDimming(props.layoutSettings);
+        hideTooltip();
+        hideCursor();
+    },
+});
 
 function updateStageSize() {
     if (!stage || !containerRef.value) return;
@@ -1640,19 +1620,6 @@ function updateStageSize() {
     renderWithDimming(props.layoutSettings);
 }
 
-const updateCurrentYearInStore = (force = false) => {
-    const now = performance.now();
-    if (force || now - _lastPanelUpdateMs > 100) {
-        store.setCenterAbsoluteTime(viewport.centerTime);
-        _lastPanelUpdateMs = now;
-    }
-    const currentYear = Math.floor(viewport.centerTime);
-    if (currentYear !== localYearCache) {
-        localYearCache = currentYear;
-        store.setNowYear(currentYear);
-    }
-};
-
 function trackFps(now: number) {
     if (_fpsFrameCount === 0) _fpsWindowStart = now;
     _fpsFrameCount++;
@@ -1661,91 +1628,6 @@ function trackFps(now: number) {
         _fpsFrameCount = 0;
     }
     _fpsRafId = requestAnimationFrame(trackFps);
-}
-
-function animateJumpToYear(targetYear: number, durationMs: number = 600) {
-    if (store.lowResourceMode) { jumpToYear(targetYear); return; }   // every full redraw, skipped
-    const startYear = viewport.centerTime;
-    const yearDifference = clampToBoundaries(targetYear) - startYear;
-    const startTime = performance.now();
-
-    function step(currentTime: number) {
-        // Guard: the stage is destroyed on unmount; a frame scheduled before
-        // that would render onto dead layers.
-        if (!stage) { _jumpRafId = null; return; }
-
-        const elapsed = currentTime - startTime;
-        const progress = Math.min(elapsed / durationMs, 1);
-        const easeProgress = easeOutCubic(progress);
-
-        viewport.centerTime = startYear + (yearDifference * easeProgress);
-
-        renderGrid(gridLayer, props.layoutSettings);
-        renderWithDimming(props.layoutSettings);
-        // Keeps the minimap/data panels following the animated viewport (throttled; forced on the last frame)
-        updateCurrentYearInStore(progress >= 1);
-
-        if (progress < 1) {
-            _jumpRafId = requestAnimationFrame(step);
-        } else {
-            _jumpRafId = null;
-            localYearCache = Math.floor(targetYear);
-            store.setNowYear(localYearCache);
-        }
-    }
-
-    if (_jumpRafId !== null) cancelAnimationFrame(_jumpRafId);
-    _jumpRafId = requestAnimationFrame(step);
-}
-
-function findNearestTick(positive: boolean): number {
-	const frac = viewport.lodStepFraction;
-	const currentIndex = Math.round(viewport.centerTime / frac);
-	return (currentIndex + (positive ? 1 : -1)) * frac;
-}
-
-function skipHiddenRange(targetYear: number, positive: boolean): number {
-	const hit = getActiveRanges().find(r => targetYear > r.StartYear && targetYear < r.EndYear);
-	if (!hit) return targetYear;
-	const frac = viewport.lodStepFraction;
-	// Land on the first tick STRICTLY outside the range so the NOW line
-	// aligns with a tick mark rather than sitting at the boundary year
-	// (which is BREAK_TICKS ticks away from the nearest real tick in visual space).
-	return positive
-		? (Math.floor(hit.EndYear / frac) + 1) * frac
-		: (Math.ceil(hit.StartYear / frac) - 1) * frac;
-}
-
-/** One tick forward / back (wheel, ↑ / ↓); `byYear` = whole years below the Years LOD (Shift). */
-function stepTick(positive: boolean, byYear = false) {
-	const raw = byYear && viewport.lodStepFraction < 1
-		? (positive ? Math.floor(viewport.centerTime) + 1 : Math.ceil(viewport.centerTime) - 1)
-		: findNearestTick(positive);
-	jumpToYear(skipHiddenRange(raw, positive));
-}
-
-// --- Shared pan logic: left-drag, middle-mouse velocity pan and the ← / → keys ---
-function applyPan(deltaX: number) {
-    const _ranges = getActiveRanges();
-    const _step   = viewport.lodStepFraction;
-    const _vc     = absoluteToVisual(viewport.centerTime, _ranges, _step);
-    viewport.centerTime = clampToBoundaries(visualToAbsolute(
-        _vc - (deltaX / viewport.tickDistance) * _step,
-        _ranges, _step
-    ));
-    gridPanOffset += deltaX;
-    if (!store.performantPanning || Math.abs(gridPanOffset) > DRIFT_THRESHOLD) {
-        renderGrid(gridLayer, props.layoutSettings);
-        renderWithDimming(props.layoutSettings);
-    } else {
-        gridLayer.x(gridPanOffset);
-        boundaryOverlayLayer.x(gridPanOffset);
-        gridLayer.batchDraw();
-        renderWithDimming(props.layoutSettings);
-    }
-    hideTooltip();
-    updateCurrentYearInStore();
-    hideCursor();
 }
 
 // --- INITIALIZATION ---
@@ -1797,7 +1679,6 @@ onMounted(() => {
     syncLayers();   // mounts the wanted layers bottom-to-top and sizes them to the stage
 
     renderWithDimming(props.layoutSettings);
-    updateCurrentYearInStore(true);
 
     // Where it opens; TimelineContextMenu pulls it on screen once it is drawn.
     const positionMenu = (clientX: number, clientY: number) => {
@@ -1875,7 +1756,7 @@ onMounted(() => {
     // 2. Left-click: item → emit itemClick; boundary flag → remove menu
     stage.on('click', (e) => {
         if (e.evt.button !== 0) return; // ignore right/middle clicks
-        if (hasDragged) { hasDragged = false; return; }
+        if (nav.takeDrag()) return;
         if (contextMenu.isOpen) { closeContextMenu(); return; }
 
         const pos = stage!.getPointerPosition();
@@ -1899,97 +1780,16 @@ onMounted(() => {
         if (contextMenu.isOpen) closeContextMenu();
     });
 
-    const DRAG_THRESHOLD = 5;
-    let isDragging = false;
-    let hasDragged = false;
-    let lastPointerX = 0;
-    let dragStartX = 0;
-
-    // --- Left-click drag ---
-    stage.on('mousedown', (e) => {
-        if (e.evt.button !== 0) return;
-        isDragging = true;
-        hasDragged = false;
-        lastPointerX = e.evt.clientX;
-        dragStartX = e.evt.clientX;
-    });
-
-    // --- Middle-mouse velocity pan ---
-    let midMouseActive = false;
-    let midMouseClientX = 0;
-
-    stage.on('mousedown', (e) => {
-        if (e.evt.button !== 1) return;
-        e.evt.preventDefault(); // prevent autoscroll cursor
-        midMouseActive = true;
-        midMouseClientX = e.evt.clientX;
-
-        const loop = () => {
-            if (!midMouseActive || !stage || !store.layoutSettings) return;
-            const rect = stage.container().getBoundingClientRect();
-            const canvasX = midMouseClientX - rect.left;
-            const halfWidth = viewport.width / 2;
-            const offset = canvasX - halfWidth; // signed px from center
-            const deadzoneHalf = (store.settings?.PanDeadzone ?? 100) / 2;
-            const speedMult = store.settings?.PanSpeedMultiplier ?? 5.0;
-            const inDeadzone = Math.abs(offset) <= deadzoneHalf;
-            if (!inDeadzone) {
-                const normalised = offset / halfWidth; // -1 … +1
-                const maxPx = viewport.tickDistance * 0.35; // divided by 10 so default×10 = original speed
-                const deltaX = -normalised * maxPx * speedMult;
-                if (Math.abs(deltaX) > 0.5) applyPan(deltaX);
-            }
-            const cur = offset > deadzoneHalf ? MID_CURSOR_RIGHT : offset < -deadzoneHalf ? MID_CURSOR_LEFT : MID_CURSOR_CENTER;
-            document.body.style.cursor = cur;
-            _midMouseRafId = requestAnimationFrame(loop);
-        };
-        _midMouseRafId = requestAnimationFrame(loop);
-    });
+    nav.attachPointer(stage);
 
     _keydownHandler = (e) => { if (e.key === 'Shift') { shiftHeld = true;  if (mouseOnCanvas && lastMouseX !== null && lastMouseY !== null) updateCursor(lastMouseX, lastMouseY); } };
     _keyupHandler   = (e) => { if (e.key === 'Shift') { shiftHeld = false; if (mouseOnCanvas && lastMouseX !== null && lastMouseY !== null) updateCursor(lastMouseX, lastMouseY); } };
     window.addEventListener('keydown', _keydownHandler);
     window.addEventListener('keyup',   _keyupHandler);
 
-    // Window-level mousemove so drag continues when cursor leaves the canvas
-    _windowMoveHandler = (e: MouseEvent) => {
-        // Track middle-mouse cursor position regardless of drag state
-        if (midMouseActive) {
-            midMouseClientX = e.clientX;
-            return;
-        }
-
-        if (!isDragging) return;
-        const clientX = e.clientX;
-        if (!hasDragged && Math.abs(clientX - dragStartX) < DRAG_THRESHOLD) {
-            lastPointerX = clientX;
-            return;
-        }
-        hasDragged = true;
-        const deltaX = clientX - lastPointerX;
-        if (deltaX === 0) return;
-        document.body.style.cursor = 'grabbing';
-        applyPan(deltaX);
-        lastPointerX = clientX;
-    };
-    window.addEventListener('mousemove', _windowMoveHandler);
-
-    _mouseupHandler = (e: MouseEvent) => {
-        if (e.button === 0) {
-            isDragging = false;
-            document.body.style.cursor = 'default';
-        }
-        if (e.button === 1) {
-            midMouseActive = false;
-            if (_midMouseRafId !== null) { cancelAnimationFrame(_midMouseRafId); _midMouseRafId = null; }
-            document.body.style.cursor = 'default';
-        }
-    };
-    window.addEventListener('mouseup', _mouseupHandler);
-
     // Stage mousemove: cursor marker updates only (drag is handled by window handler above)
     stage.on('mousemove', (e) => {
-        if (isDragging || midMouseActive) return;
+        if (nav.isPanning()) return;
         if (contextMenu.isOpen) {
             hideCursor();
         } else {
@@ -2005,21 +1805,11 @@ onMounted(() => {
     stage.on('mouseleave', () => {
         mouseOnCanvas = false;
         lastMouseX = null;
-        if (!isDragging && !midMouseActive) hideCursor();
+        if (!nav.isPanning()) hideCursor();
     });
 
     stage.on('mouseenter', () => {
         mouseOnCanvas = true;
-    });
-
-    stage.on('wheel', (event) => {
-        const e = event.evt as WheelEvent;
-        if (!e) return;
-        // Ctrl/⌘+wheel is the host's zoom gesture (and a Mac trackpad pinch arrives as one
-        // too). Stepping ticks on it as well made a single gesture do two things at once.
-        if (e.ctrlKey || e.metaKey) return;
-		if (e.deltaY) stepTick(e.deltaY < 0, e.shiftKey);
-		else if (e.deltaX) stepTick(e.deltaX > 0);
     });
 
     RenderUiLayer(uiLayer, props.layoutSettings);
@@ -2037,8 +1827,8 @@ onMounted(() => {
         }
     }
 
-    // Always set the initial year and visible count after all startup renders
-    store.setNowYear(Math.floor(viewport.centerTime));
+    // The store learns where the view starts once every startup clamp is done.
+    nav.syncStore(true);
 
     _fpsRafId = requestAnimationFrame(trackFps);
 });
@@ -2046,16 +1836,13 @@ onMounted(() => {
 onBeforeUnmount(() => {
     _canvasResizeObserver?.disconnect();
     if (_fpsRafId !== null) cancelAnimationFrame(_fpsRafId);
-    if (_jumpRafId !== null) { cancelAnimationFrame(_jumpRafId); _jumpRafId = null; }
-    if (_midMouseRafId !== null) { cancelAnimationFrame(_midMouseRafId); _midMouseRafId = null; }
+    nav.stop();
     // A LOD change in flight when the window closes: both of these render into the stage, and
     // the stage is destroyed four lines down.
     if (lodAnim !== null) { cancelAnimationFrame(lodAnim); lodAnim = null; }
     if (lodSettleTimer !== null) { clearTimeout(lodSettleTimer); lodSettleTimer = null; }
     if (_keydownHandler) window.removeEventListener('keydown', _keydownHandler);
     if (_keyupHandler)   window.removeEventListener('keyup',   _keyupHandler);
-    if (_mouseupHandler) window.removeEventListener('mouseup', _mouseupHandler);
-    if (_windowMoveHandler) window.removeEventListener('mousemove', _windowMoveHandler);
     stage?.destroy();
     stage = null;
     nodeCache.clear();
@@ -2066,10 +1853,10 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
-    animateJumpToYear,
-	jumpToYear,
-    stepTick,
-    applyPan,
+    animateJumpToYear: nav.animateJumpToYear,
+    jumpToYear: nav.jumpToYear,
+    stepTick: nav.stepTick,
+    applyPan: nav.applyPan,
 });
 </script>
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  timelineBounds, clampToBounds, MAX_YEAR,
+  timelineBounds, clampToBounds, MAX_YEAR, nextTick, skipHiddenRange, midPanDelta, cursorLabel,
   FormatRegistry,
   buildFormatRegistry,
   DEFAULT_CALENDAR_CONFIG,
@@ -671,5 +671,63 @@ describe('timelineBounds / clampToBounds', () => {
     expect([clampToBounds(-5, items), clampToBounds(40, items), clampToBounds(500, items)]).toEqual([0, 40, 100])
     expect(clampToBounds(1e12, [])).toBe(MAX_YEAR)
     expect(clampToBounds(-1e12, [flag('x', 9, 100)])).toBe(-MAX_YEAR)
+  })
+})
+
+describe('nextTick / skipHiddenRange (wheel and arrow-key steps)', () => {
+  it('moves to the neighbouring tick of the rung, from wherever between ticks the view sits', () => {
+    expect([nextTick(2000, 1, true), nextTick(2000, 1, false)]).toEqual([2001, 1999])
+    expect(nextTick(2000.4, 0.25, true)).toBe(2000.75)   // nearest tick is 2000.5
+    expect(nextTick(1990, 10, false)).toBe(1980)
+  })
+
+  it('with Shift below the Years rung it steps whole years; at or above it Shift changes nothing', () => {
+    expect([nextTick(2000.3, 1 / 12, true, true), nextTick(2000.3, 1 / 12, false, true)]).toEqual([2001, 2000])
+    expect([nextTick(-40.5, 0.25, true, true), nextTick(-40.5, 0.25, false, true)]).toEqual([-40, -41])
+    expect(nextTick(1990, 10, true, true)).toBe(2000)
+  })
+
+  it('a step into a hidden range goes on to the first tick strictly past it, either way', () => {
+    const ranges = [{ Id: 1, StartYear: 100, EndYear: 200 }] as HiddenRange[]
+    expect(skipHiddenRange(150, true, 1, ranges)).toBe(201)
+    expect(skipHiddenRange(150, false, 1, ranges)).toBe(99)
+    expect(skipHiddenRange(150, true, 30, ranges)).toBe(210)
+    expect([skipHiddenRange(100, true, 1, ranges), skipHiddenRange(200, false, 1, ranges), skipHiddenRange(50, true, 1, ranges)]).toEqual([100, 200, 50])
+  })
+})
+
+describe('midPanDelta (middle-button speed pan)', () => {
+  it('is still inside the dead zone, and pans against the side the pointer is on, faster further out', () => {
+    expect(midPanDelta(40, 500, 100, 5, 100)).toBe(0)
+    expect(midPanDelta(-50, 500, 100, 5, 100)).toBe(0)
+    expect(midPanDelta(250, 500, 100, 5, 100)).toBeCloseTo(-87.5)
+    expect(midPanDelta(-500, 500, 100, 5, 100)).toBeCloseTo(175)
+  })
+
+  it('a crawl under half a pixel is dropped rather than redrawing for nothing', () => {
+    expect(midPanDelta(60, 1000, 100, 0.1, 100)).toBe(0)
+  })
+})
+
+describe('cursorLabel', () => {
+  const cfg = DEFAULT_CALENDAR_CONFIG
+  const months = FormatRegistry['MONTHS']
+
+  it('names the day the moment is inside and appends the year', () => {
+    expect(cursorLabel(2000 + 40 / cfg.yearLength, false, 'MONTHS', months, cfg)).toEqual({ labelText: `${months!(2000, 40)} 2000`, fracText: '' })
+  })
+
+  it('on a year tick a sub-year rung says the year alone; a whole-year rung asks its formatter', () => {
+    expect(cursorLabel(1995, false, 'MONTHS', months, cfg).labelText).toBe('1995')
+    expect(cursorLabel(2000, false, 'MILLENNIA', FormatRegistry['MILLENNIA'], cfg).labelText).toBe('2000s')
+  })
+
+  it('Shift shows the raw fraction; on a whole year it has none to show', () => {
+    expect(cursorLabel(1995.0024470, true, 'MONTHS', months, cfg)).toEqual({ labelText: '1995', fracText: '.002447' })
+    expect(cursorLabel(1995, true, 'MONTHS', months, cfg)).toEqual({ labelText: '1995', fracText: '' })
+  })
+
+  it('a rung with no formatter falls back to the bare year', () => {
+    expect(cursorLabel(1995.5, false, 'NOPE', undefined, cfg).labelText).toBe('1995')
   })
 })
