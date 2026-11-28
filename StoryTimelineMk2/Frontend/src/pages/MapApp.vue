@@ -35,6 +35,7 @@ import EditMapModal from '@/components/EditMapModal.vue'
 import MapInfoPanel from '@/components/MapInfoPanel.vue'
 import TimeTrack from '@/components/TimeTrack.vue'
 import { useSideWidth } from '@/composables/useSideWidth'
+import { TURN_STEP, aimedAt, useMapStage } from '@/composables/useMapStage'
 import { useAppTheme } from '@/utils/useAppTheme'
 import { mediaUrl } from '@/utils/mediaUrl'
 import {
@@ -42,13 +43,11 @@ import {
     pinStandingFor, flightRoute, rootMaps as mapRoots, foldableAt, foldToDepth, type MapTreeRow,
 } from '@/utils/mapTree'
 import { scaleBar, distanceInUnits, formatDistance, lockAxis, placeDistance } from '@/utils/mapScale'
-import { columnName, gridOf, squareOf } from '@/utils/mapGrid'
 import {
-    footprintRect, anchoredAt, betweenViews, centredOn, closeScaleFor, descentTransform, fitRectScale,
-    throughFootprint, turnedBy, turnedExtent, childAspect, type View,
+    footprintRect, descentTransform, throughFootprint, childAspect, type View,
 } from '@/utils/mapFootprint'
 import {
-    LABEL_LIFT, MAP_LABEL, buildMarker, fitFontSize, labelDesigned, labelLineFrom, labelStartLine,
+    LABEL_LIFT, buildMarker, fitFontSize, labelDesigned, labelLineFrom, labelStartLine,
     markerBox,
 } from '@/utils/mapMarker'
 import {
@@ -72,7 +71,7 @@ import {
 import { groupCast, kinGroups, kinNames, type CastGroup } from '@/utils/castGroups'
 import {
     clockKey, followSection, type CastCommand, type CastDetail, type ClockKey, type CastGrouping, type CastPrefs, type CastState,
-    type CastTiming, type ChartAsk, type ChartId, type ChartState, type RangeFacts, type WhoAction,
+    type ChartAsk, type ChartId, type ChartState, type RangeFacts, type WhoAction,
 } from '@/utils/mapCast'
 import { keepOnScreen, noNativeMenu, placeTip } from '@/utils/modal'
 import { pngOf, copyPng, downloadPng } from '@/utils/imageExport'
@@ -424,624 +423,42 @@ onBeforeUnmount(() => {
     window.clearTimeout(castTimer)
     cancelAnimationFrame(summaryFrame)
     pausePlay()
-    observer?.disconnect()
-    stage?.destroy()
-    stage = null
 })
 
 // ── Canvas ────────────────────────────────────────────────────────────────────
 
-const stageHost = ref<HTMLDivElement | null>(null)
-let stage: Konva.Stage | null = null
-let layer: Konva.Layer | null = null
-let imageNode: Konva.Image | null = null
-let pinLayer: Konva.Group | null = null
-let marks: Konva.Group | null = null
-/** The footprints of the pins that are doors — map coordinates, so they zoom with the picture. */
-let plots: Konva.Group | null = null
-/** The characters crossing the map, above the pins: a traveller passing a town is in front of it. */
-let movers: Konva.Group | null = null
-/** A date range's roads and stays, under the pins so a pin at the end of a road is still a pin to click. */
-let summary: Konva.Group | null = null
-/** The lettered squares, ruled straight onto the picture and under everything else. */
-let gridBox: Konva.Group | null = null
-/** Set while a descent is in the air: calling it lands immediately on the destination. */
-let skipFlight: (() => void) | null = null
-let observer: ResizeObserver | null = null
-/** What the last frame of a drag cost, for the Debug build's readout in the cast window. */
-const cost: CastTiming = { frame: 0, sum: 0, draw: 0, paint: 0 }
-/** Map-image pixels: the canvas' own coordinate space, and what a pin's fraction multiplies up by. */
-let baseW = 1
-let baseH = 1
-/** The three of those the overlays need, where Vue can see them change. */
-const baseWidth = ref(1)
-const baseHeight = ref(1)
-const zoom = ref(1)
-/**
- * Degrees the map is turned on screen. One angle for the window rather than one per map: it is how the
- * reader is holding the map, not a fact about any map — which is `NorthOffset`, and is saved. Keeping it
- * across a descent is also what makes the flight into a child map seamless while the view is turned.
- */
-const viewRot = ref(0)
-/** The stage's own size, for the furniture that is placed as a fraction of it. */
-const viewW = ref(1)
-const viewH = ref(1)
-/** Natural width of the copy currently drawn — the swap to the sharper one is measured against it. */
-let drawnWidth = 0
-let detailShown = false
-/** The shift-drag zoom: the rectangle being drawn, and the map point the drag started from. */
-let band: Konva.Rect | null = null
-let bandFrom: { x: number; y: number } | null = null
-
-function mountStage() {
-    const host = stageHost.value
-    if (!host || stage) return
-    viewW.value = host.clientWidth || 800
-    viewH.value = host.clientHeight || 600
-    stage = new Konva.Stage({
-        container: host,
-        width: viewW.value,
-        height: viewH.value,
-        draggable: true,
-    })
-    layer = new Konva.Layer()
-    imageNode = new Konva.Image({ image: undefined, x: 0, y: 0 })
-    pinLayer = new Konva.Group()
-    marks = new Konva.Group({ listening: false })
-    plots = new Konva.Group()
-    // Listening for the heads' own menu; everything under them (roads, rings) is built deaf.
-    movers = new Konva.Group()
-    gridBox = new Konva.Group({ listening: false })
-    summary = new Konva.Group()
-    layer.add(imageNode)
-    // Ruled onto the picture, so everything a writer put on the map sits on top of the squares.
-    layer.add(gridBox)
-    layer.add(plots)
-    layer.add(summary)
-    layer.add(marks)
-    layer.add(pinLayer)
-    layer.add(movers)
-    stage.add(layer)
-    if (import.meta.env.DEV) {
-        let t0 = 0
-        layer.on('beforeDraw', () => { t0 = performance.now() })
-        layer.on('draw', () => { cost.paint = performance.now() - t0 })
-    }
-
-    stage.on('wheel', e => {
-        e.evt.preventDefault()
-        // Reaching for the wheel mid-flight means "get me there" — it lands rather than fights.
-        if (skipFlight) return skipFlight()
-        const pointer = stage!.getPointerPosition()
-        if (pointer) zoomAbout(pointer, e.evt.deltaY > 0 ? 0.9 : 1.1)
-    })
-
-    // Shift-drag a rectangle and the view zooms until it fills the screen — the shortest way from a
-    // continent to one bay. Not while a mode or a measurement is running, where shift already means
-    // "keep this line straight".
-    stage.on('mousedown', e => {
-        if (!e.evt.shiftKey || e.evt.button !== 0) return
-        if (picking.value || mode.value || placing.value || !current.value?.OverviewPath) return
-        if (skipFlight) return skipFlight()
-        const at = imageNode?.getRelativePointerPosition()
-        if (!at || !marks) return
-        bandFrom = { x: at.x, y: at.y }
-        band = new Konva.Rect({
-            x: at.x, y: at.y, width: 0, height: 0,
-            // Map coordinates, so it stays over the ground it was drawn on, but an unscaled stroke, so
-            // the line is one pixel whether the map is at 0.05× or 8×. Its own turn undoes the view's, so
-            // the box a reader drags is square to the screen even while the map is held at an angle.
-            rotation: -viewRot.value,
-            stroke: '#fff', strokeWidth: 1, strokeScaleEnabled: false, dash: [6, 4],
-            fill: 'rgba(255, 255, 255, 0.12)', listening: false,
-        })
-        marks.add(band)
-        window.addEventListener('mouseup', endBand, { once: true })
-    })
-
-    // The stage pans on a left drag, so a band has to take that drag away from it. Vetoed here rather than
-    // by turning `draggable` off and on again: switching it back on makes Konva re-register its own drag
-    // listener *behind* ours, so only the very first shift-drag would have won and every one after it
-    // panned the map. `dragstart` fires before the stage is moved, so cancelling it moves nothing.
-    stage.on('dragstart', e => {
-        if (band) stage?.stopDrag()
-        // A pin being moved says so here too, on its way up: only the map itself freezes the trails.
-        else if (e.target === stage) freezeTrails()
-    })
-    stage.on('dragend', e => { if (e.target === stage) thawTrails() })
-
-    stage.on('mousemove', () => {
-        if (!band || !bandFrom) return
-        const at = imageNode?.getRelativePointerPosition()
-        if (!at) return
-        // The corner stays where the drag began and only the size follows the pointer, in the band's own
-        // screen-square frame. Dragging up or left makes that negative, which canvas draws the same either
-        // way — and saves normalising a corner that is turned with the map.
-        const size = turnedBy(at.x - bandFrom.x, at.y - bandFrom.y, viewRot.value)
-        band.size({ width: size.x, height: size.y })
-        layer?.batchDraw()
-    })
-
+const {
+    ms, cost, stageHost, baseWidth, baseHeight, zoom, viewRot, viewW, viewH, dial, degrees, showGrid, grid,
+    loadImage, drawCurrent, maybeSwapToDetail, fitScaleFor, closeScale, placeView, currentView, mapPointAt,
+    centreOn, zoomBy, panBy, fitTransform, applyView, fitView, scalePins, fly,
+    turnViewTo, turnViewBy, straighten, turnDial, squareFor,
+} = useMapStage({
+    current: () => current.value,
+    busy: () => !!picking.value || !!mode.value || placing.value,
     // A click on the map itself lands a measurement, drops a pin, or clears the selection and whoever
     // was picked out.
-    imageNode.on('click', e => {
-        if (skipFlight) skipFlight()
-        else if (picking.value) addPickPoint(e.evt.shiftKey)
+    click: shift => {
+        if (picking.value) addPickPoint(shift)
         else if (placing.value) void placePin()
         else {
             selectedId.value = null
             spotlight.value = null
         }
-    })
-
+    },
     // Half a measurement: the line follows the pointer, so what is being asked for is visible.
     // ponytail: the shift lock is read off the move, so pressing shift without moving the mouse does
     // not redraw. One pixel of movement fixes it, which is what a hand does anyway.
-    stage.on('mousemove', e => {
+    hover: (at, shift) => {
         if (!picking.value || pickPoints.value.length !== 1) return
-        const at = imageNode?.getRelativePointerPosition()
-        if (!at) return
-        pickHover = lockAxis(pickPoints.value[0]!, at, e.evt.shiftKey)
+        pickHover = lockAxis(pickPoints.value[0]!, at, shift)
         drawPickMarks()
-    })
-
-    // Nothing on the map itself has a menu of the browser's worth having, so the stage grows its own —
-    // and a right-click on the backdrop is about the map, not about any one place.
-    stage.on('contextmenu', e => {
-        e.evt.preventDefault()
-        openMenu(e.evt, '')
-    })
-
-    observer = new ResizeObserver(() => {
-        if (!stage || !host.clientWidth) return
-        viewW.value = host.clientWidth
-        viewH.value = host.clientHeight
-        stage.width(host.clientWidth)
-        stage.height(host.clientHeight)
-        stage.batchDraw()
-    })
-    observer.observe(host)
-}
-
-/**
- * Every map picture this window has already decoded. A 2048px copy costs ~16 MB decoded and a second
- * or two of stutter to decode, and a journey passes through the same maps on the way back.
- *
- * ponytail: the last eight, oldest out first — enough for any trail a writer is actually walking, and
- * an LRU is not worth the bookkeeping until someone has more maps open than that at once.
- */
-const pictures = new Map<string, Promise<HTMLImageElement>>()
-const PICTURE_CACHE = 8
-
-/**
- * A map picture, ready to be drawn without a hitch. The promise is what is kept, so the picture a
- * journey is warming and the one it then asks for are the same single fetch.
- */
-function loadImage(url: string) {
-    const had = pictures.get(url)
-    if (had) return had
-    const load = decodePicture(url)
-    pictures.set(url, load)
-    // A picture that would not load is not remembered as one: asking again should try again.
-    void load.catch(() => { if (pictures.get(url) === load) pictures.delete(url) })
-    if (pictures.size > PICTURE_CACHE) pictures.delete(pictures.keys().next().value!)
-    return load
-}
-
-/**
- * `decode()` rather than `onload`, because a picture that has loaded is still decoded on the first
- * frame that draws it — which is exactly the frame a flight starts on, and is what made going into a
- * map feel like it stuck.
- */
-async function decodePicture(url: string) {
-    const img = new window.Image()
-    img.src = url
-    try {
-        await img.decode()
-    } catch (ex) {
-        throw new Error(`The map image at ${url} could not be loaded: ${
-            ex instanceof Error ? ex.message : String(ex)}`)
-    }
-    return img
-}
-
-async function drawCurrent(view?: (w: number, h: number) => View) {
-    const map = current.value
-    if (!map?.OverviewPath) {
-        // A map with no image of its own must not leave the last one's on the canvas.
-        imageNode?.image(undefined)
-        pinLayer?.destroyChildren()
-        plots?.destroyChildren()
-        marks?.destroyChildren()
-        gridBox?.destroyChildren()
-        layer?.batchDraw()
-        return
-    }
-    mountStage()
-    if (!stage || !imageNode) return
-
-    const img = await loadImage(mediaUrl(map.OverviewPath))
-    baseW = map.PictureWidth || img.naturalWidth
-    baseH = map.PictureHeight || img.naturalHeight
-    baseWidth.value = baseW
-    baseHeight.value = baseH
-    drawnWidth = img.naturalWidth
-    detailShown = map.DetailPath === map.OverviewPath
-    imageNode.image(img)
-    imageNode.size({ width: baseW, height: baseH })
-    redrawPins()
-    // The squares are this picture's, so they are ruled on with it rather than a tick later.
-    drawGrid()
-    applyView(view ? view(baseW, baseH) : fitTransform())
+    },
+    menu: e => openMenu(e, ''),
+    panning: on => (on ? freezeTrails() : thawTrails()),
+    drawPins: () => redrawPins(),
     // Where the reader is most likely to go next, decoded while they are still deciding.
-    void warmAll(doorsOf(map))
-}
-
-/**
- * The sharper copy, brought in once the overview is being stretched past its own pixels. Loaded
- * once and kept: it is the same bitmap the browser has already cached, and swapping back and forth
- * on every scroll tick would only flicker.
- */
-async function maybeSwapToDetail() {
-    const map = current.value
-    if (detailShown || !stage || !imageNode || !map?.DetailPath) return
-    if (stage.scaleX() * baseW <= drawnWidth * 1.15) return
-    detailShown = true
-    const img = await loadImage(mediaUrl(map.DetailPath))
-    drawnWidth = img.naturalWidth
-    imageNode.image(img)
-    layer?.batchDraw()
-}
-
-/**
- * The scale at which a map of these dimensions is wholly in view. One definition of "fits" — and it is
- * the *turned* map that has to fit, or pressing Fit on a map held at an angle crops its corners off.
- */
-const fitScaleFor = (w: number, h: number) => {
-    if (!stage) return 1
-    const box = turnedExtent(w, h, viewRot.value)
-    return Math.min(stage.width() / box.w, stage.height() / box.h) * 0.96
-}
-
-/** The scale at which the whole map is in view. */
-const fitScale = () => fitScaleFor(baseW, baseH)
-
-/**
- * How close "looking at a place" is. Four times into the map left the arrival looking at the quarter of
- * the world the place sits in rather than at the place, which is not what anyone means by "show me this
- * on the map"; `closeScaleFor` says how far in this particular picture can go before it is only a
- * bigger blur. The wheel still goes to 12× for anyone who wants the brush strokes.
- */
-const closeScale = () => closeScaleFor(fitScale(), Math.max(baseW, baseH))
-
-/** Where the stage sits with one place in the middle of the screen. */
-const placeView = (loc: LocationItem, scale: number): View =>
-    centredOn(loc.X * baseW, loc.Y * baseH, scale, stage?.width() ?? 0, stage?.height() ?? 0, viewRot.value)
-
-/** Where the stage is standing, as the flights and the turns all want it. */
-const currentView = (): View =>
-    ({ scale: stage!.scaleX(), x: stage!.x(), y: stage!.y(), rot: stage!.rotation() })
-
-/** The map point under a point of the screen, through whatever the view is doing — turn, zoom and all. */
-const mapPointAt = (at: { x: number; y: number }) =>
-    stage!.getAbsoluteTransform().copy().invert().point(at)
-
-/**
- * Slide and zoom until a place sits in the middle, so following a search result is a journey rather
- * than a jump cut. Going *into* a place is the descent below, which is a different move.
- */
-function centreOn(locId: string) {
-    const loc = current.value?.Locations.find(l => l.Id === locId)
-    if (!stage || !loc || !current.value?.OverviewPath) return
-    // Stay where the view already is if it is closer than this: arriving zoomed in and then being pushed
-    // back out to a fixed distance is not what "show me this place" means. (The cap belongs to how close
-    // to *go*, not to how close the reader is allowed to already be — outside it, this pulled someone
-    // standing at 5× back out to 2× for the crime of asking where something was.)
-    const to = placeView(loc, Math.max(stage.scaleX(), closeScale()))
-    // The stage is already turned; only the scale and the position are being tweened here.
-    // A flight that already landed here has nothing to correct, and 0.4s of tweening to where the stage
-    // is standing reads as a hitch at the end of every journey.
-    if (Math.abs(to.scale - stage.scaleX()) < 1e-3
-        && Math.abs(to.x - stage.x()) < 1 && Math.abs(to.y - stage.y()) < 1) return
-    stage.to({
-        x: to.x,
-        y: to.y,
-        scaleX: to.scale,
-        scaleY: to.scale,
-        duration: 0.4,
-        easing: Konva.Easings.EaseInOut,
-        onUpdate: scalePins,
-        onFinish: () => { scalePins(); void maybeSwapToDetail() },
-    })
-}
-
-/**
- * Zoom about a point on the stage — the only zoom that does not lose what you were aiming at. The
- * wheel aims at the pointer, the +/− buttons at the middle of the view; the maths is the same.
- */
-function zoomAbout(at: { x: number; y: number }, factor: number) {
-    if (!stage) return
-    const next = Math.min(12, Math.max(0.02, stage.scaleX() * factor))
-    // Whatever was under that point stays under it: read the map point off the view as it stands, then
-    // build the view that puts it back there. Turned or straight, the sentence is the same one.
-    const on = mapPointAt(at)
-    applyView(anchoredAt(on.x, on.y, at, next, stage.rotation()))
-    void maybeSwapToDetail()
-}
-
-/**
- * Letting go of a shift-drag: the rectangle becomes the view. Bound to the window rather than the stage so
- * a drag that finishes past the edge of the canvas still counts.
- */
-function endBand() {
-    const rect = band
-    band = null
-    bandFrom = null
-    if (!rect) return
-    // Sides of the box as the screen sees them — which is what "fits the screen" is about, and what the
-    // band was drawn in. The signs only said which way the drag went; the lengths are what is left.
-    const w = Math.abs(rect.width())
-    const h = Math.abs(rect.height())
-    const corner = { x: rect.x(), y: rect.y() }
-    const half = turnedBy(rect.width() / 2, rect.height() / 2, -viewRot.value)
-    rect.destroy()
-    layer?.batchDraw()
-    // Measured on screen rather than on the map, so the floor means the same at every zoom: a shift-click
-    // or a twitch is not a request to go anywhere.
-    if (!stage || !layer || w * zoom.value < 8 || h * zoom.value < 8) return
-    // The same limits the wheel has — a box drawn round a doorway cannot zoom further than scrolling to it.
-    const scale = Math.min(12, Math.max(0.02, fitRectScale({ x: 0, y: 0, w, h }, stage.width(), stage.height())))
-    void fly(
-        centredOn(corner.x + half.x, corner.y + half.y, scale, stage.width(), stage.height(), viewRot.value),
-        () => void maybeSwapToDetail(),
-        0.25,
-    )
-}
-
-/** The +/− buttons, about the middle of what is on screen. */
-const zoomBy = (factor: number) => {
-    if (skipFlight) return skipFlight()
-    if (stage) zoomAbout({ x: stage.width() / 2, y: stage.height() / 2 }, factor)
-}
-
-/** The arrows: a fifth of the view at a time, gliding rather than jumping. */
-function panBy(dx: number, dy: number) {
-    if (skipFlight) return skipFlight()
-    if (!stage) return
-    stage.to({
-        x: stage.x() + dx * stage.width() * 0.2,
-        y: stage.y() + dy * stage.height() * 0.2,
-        duration: 0.18,
-        easing: Konva.Easings.EaseInOut,
-        onUpdate: scalePins,
-        onFinish: scalePins,
-    })
-}
-
-/** Where the stage sits with the whole map in view: where every map opens, and where a flight out ends. */
-function fitTransform(): View {
-    return centredOn(baseW / 2, baseH / 2, fitScale(), stage?.width() ?? 0, stage?.height() ?? 0, viewRot.value)
-}
-
-/**
- * Put the stage somewhere, with everything that has to hear about it. `draw` is false only inside a
- * flight, where the animation draws the layer itself and a second batched draw is a wasted frame on a
- * picture this big.
- */
-function applyView(at: View, draw = true) {
-    if (!stage) return
-    stage.scale({ x: at.scale, y: at.scale })
-    stage.rotation(at.rot ?? 0)
-    stage.position({ x: at.x, y: at.y })
-    // The stage is where the angle really lives; this is the copy the overlays and the rose read.
-    viewRot.value = stage.rotation()
-    scalePins()
-    if (draw) stage.batchDraw()
-}
-
-/** The whole map in view, which is where every map starts. */
-const fitView = () => applyView(fitTransform())
-
-/**
- * Pins are drawn at a fixed size on screen, so zooming in does not grow them into blobs — and the
- * measurement's end crosses and the footprint handles with them. Everything that moves or scales the
- * view calls this, which makes it the one place the overlays can hear about it from.
- */
-function scalePins() {
-    if (!pinLayer || !stage) return
-    const inverse = 1 / stage.scaleX()
-    // Turning the map turns its ground, never its writing: everything held at a fixed size on screen is
-    // turned back the other way, so names stay readable and a grip stays square however the map is held.
-    // It is also what keeps the editors honest — a drag inside an upright group is still screen pixels.
-    const back = -stage.rotation()
-    const upright = (n: Konva.Node) => {
-        n.scale({ x: inverse, y: inverse })
-        n.rotation(back)
-    }
-    pinLayer.getChildren().forEach(upright)
-    // And back again for the names that asked to be part of the ground: a wrapper at the zoom inside a
-    // pin group at its inverse is map space, so those names grow with the valley they are written across.
-    const scale = stage.scaleX()
-    const forward = stage.rotation()
-    pinLayer.find(`.${MAP_LABEL}`).forEach((n) => {
-        n.scale({ x: scale, y: scale })
-        n.rotation(forward)
-    })
-    marks?.find('.pick-mark').forEach(upright)
-    plots?.find('.plot-handle').forEach(upright)
-    movers?.find('.cast-mark').forEach(upright)
-    summary?.find('.cast-mark').forEach(upright)
-    zoom.value = stage.scaleX()
-}
-
-// ── Turning the map ────────────────────────────────────────────────────────────
-
-/** One press of a turn button. Fifteen degrees is a step a reader can see and count in. */
-const TURN_STEP = 15
-
-/**
- * The view that has the map held at `deg`, turned about the middle of the screen: whatever the reader
- * was looking at stays where they were looking. Turning about the map's own corner would throw the
- * place they are reading off the screen entirely.
- */
-function turnedView(deg: number): View | null {
-    if (!stage) return null
-    const mid = { x: stage.width() / 2, y: stage.height() / 2 }
-    const on = mapPointAt(mid)
-    return anchoredAt(on.x, on.y, mid, stage.scaleX(), ((deg % 360) + 360) % 360)
-}
-
-/** Hold the map at an angle. Nothing is saved: an angle is how the map is held, not what it is. */
-function turnViewTo(deg: number) {
-    const to = turnedView(deg)
-    if (to) applyView(to)
-}
-
-const turnViewBy = (step: number) => {
-    if (skipFlight) return skipFlight()
-    turnViewTo(viewRot.value + step)
-}
-
-/** Back to north-up, flown rather than snapped — a jump of 137° tells the reader nothing about where. */
-function straighten() {
-    if (skipFlight) return skipFlight()
-    const to = turnedView(0)
-    if (to && stage) void fly(to, () => {}, 0.3)
-}
-
-/** The dial in the nav pad. */
-const dial = ref<HTMLElement | null>(null)
-
-/** How near north a drag has to come before it is taken as meaning north. Degrees. */
-const DIAL_SNAP = 5
-
-/** What the dial reads. 359.6 rounds to 360, which is a number no compass shows. */
-const degrees = computed(() => Math.round(viewRot.value) % 360)
-
-/** Where a pointer is about the middle of `box`, clockwise from up, as the screen sees it. */
-const aimedAt = (box: DOMRect, ev: PointerEvent) =>
-    (Math.atan2(ev.clientX - (box.left + box.width / 2),
-                (box.top + box.height / 2) - ev.clientY) * 180 / Math.PI + 360) % 360
-
-/**
- * Drag the dial and the map is held wherever it is pointed — no steps, so a coastline can be laid
- * flat. Near north it snaps, because square is the one angle a reader means *exactly* and no pointer
- * lands on 0.0°. The buttons under it are the same turn in countable steps, and the keyboard's only
- * way in.
- */
-function turnDial(e: PointerEvent) {
-    if (skipFlight) return skipFlight()
-    const box = dial.value?.getBoundingClientRect()
-    if (!box) return
-    const move = (ev: PointerEvent) => {
-        const deg = aimedAt(box, ev)
-        turnViewTo(deg < DIAL_SNAP || deg > 360 - DIAL_SNAP ? 0 : deg)
-    }
-    const up = () => {
-        window.removeEventListener('pointermove', move)
-        window.removeEventListener('pointerup', up)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-    move(e)
-}
-
-// ── The lettered grid ──────────────────────────────────────────────────────────
-
-/** Whether the squares are being shown. Per window and not saved: it is a reader looking. */
-const showGrid = ref(false)
-
-/** The squares over the map on screen, or nothing until there is a picture to rule them onto. */
-const grid = computed(() => gridOf(current.value, baseWidth.value, baseHeight.value))
-
-/**
- * The whole grid is **one** node with a `sceneFunc` rather than a few hundred lines and labels.
- *
- * Not for the node count on its own — for what a node count would cost every frame. Lines and text as
- * their own nodes would each need inverse-scaling and counter-rotating on every wheel tick, the way the
- * pins do, and a flight would drag four hundred of them through sixty frames. Drawn here they are
- * arithmetic on a path the canvas already has to walk.
- *
- * It also buys the thing a printed grid cannot do: the label is repeated in every square, so the square
- * a reader has zoomed into names itself instead of leaving them to count columns back to an edge that is
- * off screen. Only the squares actually in view are lettered, so that costs nothing on a fine grid.
- */
-function drawGrid() {
-    if (!gridBox) return
-    gridBox.destroyChildren()
-    const g = showGrid.value ? grid.value : null
-    if (!g) {
-        layer?.batchDraw()
-        return
-    }
-
-    gridBox.add(new Konva.Shape({
-        listening: false,
-        sceneFunc: ctx => {
-            if (!stage) return
-            const zoom = stage.scaleX()
-            const deg = stage.rotation()
-
-            ctx.lineWidth = 1 / zoom
-            ctx.strokeStyle = 'rgba(248, 250, 252, 0.34)'
-            ctx.beginPath()
-            for (let c = 0; c <= g.cols; c++) {
-                const x = Math.min(c * g.side, g.w)
-                ctx.moveTo(x, 0)
-                ctx.lineTo(x, g.h)
-            }
-            for (let r = 0; r <= g.rows; r++) {
-                const y = Math.min(r * g.side, g.h)
-                ctx.moveTo(0, y)
-                ctx.lineTo(g.w, y)
-            }
-            ctx.stroke()
-
-            // A square too small on screen to hold its own name is left bare rather than smeared over.
-            const onScreen = g.side * zoom
-            if (onScreen < 34) return
-            const size = Math.min(13 / zoom, g.side * 0.3)
-
-            const pad = 4 / zoom
-            // The name sits just inside the square's own top-left corner, which on a turned map is not the
-            // top-left a reader sees. So the text is laid out *towards* the square rather than always down
-            // and to the right: `into` is where the square lies from that corner, once the map is held.
-            const into = turnedBy(1, 1, deg)
-
-            const corners = [
-                { x: 0, y: 0 }, { x: stage.width(), y: 0 },
-                { x: 0, y: stage.height() }, { x: stage.width(), y: stage.height() },
-            ].map(mapPointAt)
-            const first = (v: number) => Math.max(0, Math.floor(v / g.side))
-            const last = (v: number, n: number) => Math.min(n - 1, Math.floor(v / g.side))
-            const xs = corners.map(p => p.x)
-            const ys = corners.map(p => p.y)
-
-            ctx.font = `600 ${size}px system-ui, sans-serif`
-            ctx.textAlign = into.x >= 0 ? 'left' : 'right'
-            ctx.textBaseline = into.y >= 0 ? 'top' : 'bottom'
-            ctx.fillStyle = 'rgba(248, 250, 252, 0.72)'
-            for (let c = first(Math.min(...xs)); c <= last(Math.max(...xs), g.cols); c++) {
-                for (let r = first(Math.min(...ys)); r <= last(Math.max(...ys), g.rows); r++) {
-                    // The name is printed on the ground but read by a person, so it is turned back
-                    // upright about its own corner — the same bargain the pins strike in `scalePins`.
-                    ctx.save()
-                    ctx.translate(c * g.side + pad, r * g.side + pad)
-                    if (deg) ctx.rotate((-deg * Math.PI) / 180)
-                    ctx.fillText(`${columnName(c)}${r + 1}`, 0, 0)
-                    ctx.restore()
-                }
-            }
-        },
-    }))
-    layer?.batchDraw()
-}
-
-/** Where a place is, as a writer would cite it: `D7`, or nothing while the grid is off. */
-const squareFor = (loc: LocationItem) => (showGrid.value ? squareOf(loc.X, loc.Y, grid.value) : '')
-
-// The grid is the map's own and its labels are worked out from the view, so both of those move it.
-watch([showGrid, grid], () => drawGrid())
+    shown: map => void warmAll(doorsOf(map)),
+})
 
 // ── Between maps: the view flies rather than cuts ──────────────────────────────
 
@@ -1104,35 +521,6 @@ function setPrefs(p: Partial<CastPrefs>) {
 }
 
 /**
- * The one flight, and the one way out of the air: the promise settles once the stage is at `to`,
- * whether the flight took it there or a wheel, a click or a button cut it short. `land` is the caller's
- * moment to put its own nodes in their final state, so a cut short and a finish look the same.
- *
- * Driven frame by frame rather than by a tween on the stage's own scale, because zoom has to move
- * geometrically to look like anything — `betweenViews` is where that is worked out and tested.
- */
-function fly(to: View, land: () => void, secs: number) {
-    const from = currentView()
-    return new Promise<void>(landed => {
-        const flight = new Konva.Animation(frame => {
-            const t = Math.min(1, (frame?.time ?? 0) / (secs * 1000))
-            const eased = Konva.Easings.EaseInOut(t, 0, 1, 1)
-            applyView(betweenViews(from, to, eased, stage!.width(), stage!.height()), false)
-            if (t >= 1) skipFlight?.()
-        }, layer)
-        skipFlight = () => {
-            skipFlight = null
-            flight.stop()
-            applyView(to)
-            land()
-            layer!.batchDraw()
-            landed()
-        }
-        flight.start()
-    })
-}
-
-/**
  * Going into a place: the child map is drawn inside its own footprint on the parent, the view flies
  * until that footprint fills the screen, and only then does the page switch to the child — which lands
  * on exactly the frame the flight ended on, so the swap cannot be seen. The dissolve over the parent is
@@ -1152,13 +540,13 @@ async function descend(childId: string, pin: LocationItem, secs = DESCENT_SECOND
 
 async function flyInto(childId: string, pin: LocationItem, secs: number) {
     const parent = current.value
-    if (skipFlight) return
+    if (ms.skipFlight) return
     // A map being seen for the first time may not have its capped copies yet; asking here means the
     // first descent into it flies like every other one instead of falling back to a cut.
     const child = await ensureViews(childId)
-    if (!stage || !layer || !parent?.OverviewPath || !child?.OverviewPath) return show(childId)
+    if (!ms.stage || !ms.layer || !parent?.OverviewPath || !child?.OverviewPath) return show(childId)
 
-    const rect = footprintRect(pin, parent, child, baseW, baseH)
+    const rect = footprintRect(pin, parent, child, ms.baseW, ms.baseH)
     const img = await loadImage(mediaUrl(child.OverviewPath))
     const childW = child.PictureWidth || img.naturalWidth
     const childH = child.PictureHeight || img.naturalHeight
@@ -1169,10 +557,10 @@ async function flyInto(childId: string, pin: LocationItem, secs: number) {
         image: img, x: rect.x, y: rect.y, width: rect.w, height: rect.h,
         opacity: 0, listening: false,
     })
-    layer.add(grown)
+    ms.layer.add(grown)
 
     const to = descentTransform(
-        rect, childW, childH, fitScaleFor(childW, childH), stage.width(), stage.height(), viewRot.value,
+        rect, childW, childH, fitScaleFor(childW, childH), ms.stage.width(), ms.stage.height(), viewRot.value,
     )
     const fade = descentFade.value
         ? new Konva.Tween({ node: grown, opacity: 1, duration: secs * 0.7 })
@@ -1184,7 +572,7 @@ async function flyInto(childId: string, pin: LocationItem, secs: number) {
     await show(childId)
     // Destroyed after the child is the map on screen, so there is never a frame of the parent again.
     grown.destroy()
-    layer.batchDraw()
+    ms.layer.batchDraw()
 }
 
 /**
@@ -1213,14 +601,14 @@ async function flyOut(parentId: string, secs: number, land?: () => View | null) 
     const parent = maps.value.find(m => m.Id === parentId)
     const pin = parent?.Locations.find(l => l.ChildMapId === child?.Id)
     // The bitmap already on the canvas, sharper copy and all — not a second trip for the same picture.
-    const picture = imageNode?.image()
-    if (skipFlight) return
-    if (!stage || !layer || !child?.OverviewPath || !parent?.OverviewPath || !pin || !picture)
+    const picture = ms.imageNode?.image()
+    if (ms.skipFlight) return
+    if (!ms.stage || !ms.layer || !child?.OverviewPath || !parent?.OverviewPath || !pin || !picture)
         return show(parentId)
 
     // Where the child is being looked at right now, and how wide it is — both about to be overwritten.
     const seen = currentView()
-    const childW = baseW
+    const childW = ms.baseW
 
     // The parent arrives already showing the child's patch of ground exactly as the child was left, so
     // there is no frame of its fit view to snap through: the flight out starts where the reader stood.
@@ -1229,7 +617,7 @@ async function flyOut(parentId: string, secs: number, land?: () => View | null) 
         rect = footprintRect(pin, parent, child, w, h)
         return throughFootprint(rect, childW, seen)
     } })
-    if (!stage || !layer || !rect.w) return
+    if (!ms.stage || !ms.layer || !rect.w) return
 
     const shrunk = descentFade.value
         ? new Konva.Image({
@@ -1237,14 +625,14 @@ async function flyOut(parentId: string, secs: number, land?: () => View | null) 
             listening: false,
         })
         : null
-    if (shrunk) layer.add(shrunk)
+    if (shrunk) ms.layer.add(shrunk)
     const fade = shrunk ? new Konva.Tween({ node: shrunk, opacity: 0, duration: secs * 0.8 }) : null
     fade?.play()
 
     await fly(land?.() ?? fitTransform(), () => { fade?.destroy(); shrunk?.opacity(0) }, secs)
 
     shrunk?.destroy()
-    layer.batchDraw()
+    ms.layer.batchDraw()
     void maybeSwapToDetail()
 }
 
@@ -1265,7 +653,7 @@ async function flyOut(parentId: string, secs: number, land?: () => View | null) 
  * long in practice. Worth a flag only if anyone ever builds six levels deep.
  */
 async function travelTo(mapId: string, endOn?: string) {
-    if (skipFlight || mapId === currentId.value) return
+    if (ms.skipFlight || mapId === currentId.value) return
     const parents = parentMapIds(maps.value)
     const hops = hopsBetween(parents, currentId.value, mapId)
     if (!hops.length) return show(mapId)
@@ -1314,15 +702,15 @@ async function travelTo(mapId: string, endOn?: string) {
 
 function redrawPins() {
     const map = current.value
-    if (!pinLayer || !map) return
-    pinLayer.destroyChildren()
+    if (!ms.pinLayer || !map) return
+    ms.pinLayer.destroyChildren()
 
     for (const loc of map.Locations) {
         // A place moves only while its own "Move on the map" is running: a reader shoving the view
         // about used to drag a village into the sea and save it there.
         const group = new Konva.Group({
-            x: loc.X * baseW,
-            y: loc.Y * baseH,
+            x: loc.X * ms.baseW,
+            y: loc.Y * ms.baseH,
             draggable: mode.value === 'place' && loc.Id === modePin.value,
             name: loc.Id,
         })
@@ -1332,8 +720,8 @@ function redrawPins() {
             group.add(node)
         }
 
-        group.on('mouseenter', () => { if (stage) stage.container().style.cursor = 'pointer' })
-        group.on('mouseleave', () => { if (stage) stage.container().style.cursor = '' })
+        group.on('mouseenter', () => { if (ms.stage) ms.stage.container().style.cursor = 'pointer' })
+        group.on('mouseleave', () => { if (ms.stage) ms.stage.container().style.cursor = '' })
         group.on('click', e => {
             e.cancelBubble = true          // not a click on the map underneath
             void select(loc.Id)
@@ -1352,16 +740,16 @@ function redrawPins() {
         })
         // The footprint is centred on the pin, so it has to travel with it rather than trail behind.
         group.on('dragmove', () => {
-            loc.X = group.x() / baseW
-            loc.Y = group.y() / baseH
+            loc.X = group.x() / ms.baseW
+            loc.Y = group.y() / ms.baseH
             redrawPlots()
         })
         group.on('dragend', () => {
-            loc.X = Math.min(1, Math.max(0, group.x() / baseW))
-            loc.Y = Math.min(1, Math.max(0, group.y() / baseH))
+            loc.X = Math.min(1, Math.max(0, group.x() / ms.baseW))
+            loc.Y = Math.min(1, Math.max(0, group.y() / ms.baseH))
             void BackendAPI.SaveLocation(loc)
         })
-        pinLayer.add(group)
+        ms.pinLayer.add(group)
     }
     redrawPlots()
     // The selection ring and the designer's own line live in this layer too, so both are put back
@@ -1372,7 +760,7 @@ function redrawPins() {
     drawCast()
     paintSummary()
     scalePins()
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
 }
 
 /**
@@ -1386,8 +774,8 @@ function redrawPins() {
  */
 function redrawPlots() {
     const map = current.value
-    if (!plots || !map) return
-    plots.destroyChildren()
+    if (!ms.plots || !map) return
+    ms.plots.destroyChildren()
 
     for (const loc of map.Locations) {
         const child = childMapOf(loc)
@@ -1395,7 +783,7 @@ function redrawPlots() {
         // A footprint is a setting, not scenery: it is only drawn while its own place is being set,
         // so a map of forty doors is a map and not a quilt of dashed rectangles.
         if (!(mode.value === 'footprint' && loc.Id === modePin.value)) continue
-        const rect = footprintRect(loc, map, child, baseW, baseH)
+        const rect = footprintRect(loc, map, child, ms.baseW, ms.baseH)
         const colour = loc.Color || '#f59e0b'
         const aspect = childAspect(child)
         let w = rect.w
@@ -1408,7 +796,7 @@ function redrawPlots() {
             stroke: colour, strokeWidth: 1.5, dash: [7, 6],
             strokeScaleEnabled: false, listening: false,
         })
-        plots.add(box)
+        ms.plots.add(box)
 
         // Scaled about its own centre by `scalePins`, so it stays a grip rather than becoming a slab.
         const handle = new Konva.Rect({
@@ -1420,29 +808,29 @@ function redrawPlots() {
 
         const place = () => {
             const h = w * aspect
-            const x = loc.X * baseW - w / 2
-            const y = loc.Y * baseH - h / 2
+            const x = loc.X * ms.baseW - w / 2
+            const y = loc.Y * ms.baseH - h / 2
             box.setAttrs({ x, y, width: w, height: h })
             handle.position({ x: x + w, y: y + h })
         }
 
         handle.on('mouseenter', () => {
-            if (stage) stage.container().style.cursor = 'nwse-resize'
+            if (ms.stage) ms.stage.container().style.cursor = 'nwse-resize'
         })
-        handle.on('mouseleave', () => { if (stage) stage.container().style.cursor = '' })
+        handle.on('mouseleave', () => { if (ms.stage) ms.stage.container().style.cursor = '' })
         // Only the width is dragged: the corner follows the child's own proportions back to the pin.
         handle.on('dragmove', () => {
-            w = Math.min(baseW, Math.max(baseW * 0.004, 2 * Math.abs(handle.x() - loc.X * baseW)))
+            w = Math.min(ms.baseW, Math.max(ms.baseW * 0.004, 2 * Math.abs(handle.x() - loc.X * ms.baseW)))
             place()
         })
         handle.on('dragend', () => {
-            loc.FootprintW = w / baseW
+            loc.FootprintW = w / ms.baseW
             place()
-            layer?.batchDraw()
+            ms.layer?.batchDraw()
             void BackendAPI.SaveLocation(loc)
         })
 
-        plots.add(handle)
+        ms.plots.add(handle)
     }
     scalePins()
 }
@@ -1453,11 +841,11 @@ function redrawPlots() {
  * on screen and travel with a pin that is being moved.
  */
 function drawSelection(flare = true) {
-    if (!pinLayer) return
-    pinLayer.find('.sel-ring').forEach(n => n.destroy())
+    if (!ms.pinLayer) return
+    ms.pinLayer.find('.sel-ring').forEach(n => n.destroy())
     const map = current.value
     const loc = map?.Locations.find(l => l.Id === selectedId.value)
-    const group = loc ? pinLayer.findOne<Konva.Group>(`.${loc.Id}`) : null
+    const group = loc ? ms.pinLayer.findOne<Konva.Group>(`.${loc.Id}`) : null
     if (!map || !loc || !group) return
 
     const box = markerBox(resolveMarker(loc, map), !!loc.ChildMapId)
@@ -1479,7 +867,7 @@ function drawSelection(flare = true) {
             easing: Konva.Easings.EaseOut, onFinish: () => glow.destroy(),
         })
     }
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
 }
 
 // Selecting does not rebuild the pins, so the ring is drawn on its own — and put back by every redraw.
@@ -1890,12 +1278,12 @@ const AGE_RINGS = 3
  */
 function paintTime() {
     const map = current.value
-    if (!pinLayer || !map) return
-    pinLayer.find('.lit-ring').forEach(n => n.destroy())
+    if (!ms.pinLayer || !map) return
+    ms.pinLayer.find('.lit-ring').forEach(n => n.destroy())
     const ages = new Map<string, MapEvent[]>()
     for (const ev of backdrop.value) ages.set(ev.LocationId, [...ages.get(ev.LocationId) ?? [], ev])
     for (const loc of map.Locations) {
-        const group = pinLayer.findOne<Konva.Group>(`.${loc.Id}`)
+        const group = ms.pinLayer.findOne<Konva.Group>(`.${loc.Id}`)
         if (!group) continue
         const state = lit.value?.get(loc.Id)
         group.opacity(!timeOn.value || state ? 1 : DIMMED)
@@ -1939,7 +1327,7 @@ function paintTime() {
             }))
         }
     }
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
 }
 
 // ── Who is crossing the map, and where they have been ──────────────────────────
@@ -2172,16 +1560,16 @@ let frozen: { group: Konva.Group; still: Konva.Image } | null = null
  * ~100 MB on a 4K screen for as long as the drag lasts; take the ratio down if that ever bites.
  */
 function freezeTrails() {
-    const group = rangeOn.value ? summary : look.value ? ground : null
-    if (!stage || !group?.hasChildren() || frozen) return
-    const w = stage.width()
-    const h = stage.height()
-    const zoomNow = stage.scaleX()
+    const group = rangeOn.value ? ms.summary : look.value ? ground : null
+    if (!ms.stage || !group?.hasChildren() || frozen) return
+    const w = ms.stage.width()
+    const h = ms.stage.height()
+    const zoomNow = ms.stage.scaleX()
     const still = new Konva.Image({
         image: group.toCanvas({ x: -w / 2, y: -h / 2, width: w * 2, height: h * 2, pixelRatio: window.devicePixelRatio }),
         ...mapPointAt({ x: -w / 2, y: -h / 2 }),
         width: w * 2, height: h * 2,
-        scale: { x: 1 / zoomNow, y: 1 / zoomNow }, rotation: -stage.rotation(),
+        scale: { x: 1 / zoomNow, y: 1 / zoomNow }, rotation: -ms.stage.rotation(),
         listening: false,
     })
     group.parent?.add(still)
@@ -2196,13 +1584,13 @@ function thawTrails() {
     frozen.group.visible(true)
     frozen.still.destroy()
     frozen = null
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
 }
 
 watch(hovered, (id, was) => {
     swellDot(was, 1)
     swellDot(id, HOVER_SWELL)
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
 })
 
 /**
@@ -2212,7 +1600,7 @@ watch(hovered, (id, was) => {
  */
 function pointFor(locId: string): { x: number; y: number } | null {
     const pin = standingPin.value(locId)
-    return pin ? { x: pin.X * baseW, y: pin.Y * baseH } : null
+    return pin ? { x: pin.X * ms.baseW, y: pin.Y * ms.baseH } : null
 }
 
 /**
@@ -2238,15 +1626,15 @@ const standingPin = computed(() => {
  * per style — `paintCast` does the moving, because a scrubber being dragged must not rebuild nodes.
  */
 function drawCast() {
-    if (!movers) return
-    movers.destroyChildren()
+    if (!ms.movers) return
+    ms.movers.destroyChildren()
     castNodes.clear()
     // A dot rebuilt under the pointer never says it was left, and its cursor would stay behind.
-    if (stage?.container().style.cursor === 'pointer') stage.container().style.cursor = ''
+    if (ms.stage?.container().style.cursor === 'pointer') ms.stage.container().style.cursor = ''
     ground = swells = roads = routeWalked = routeAhead = null
     if (spotlight.value && !followed.value.some(w => w.CharacterId === spotlight.value)) spotlight.value = null
     if (!timeOn.value) {
-        layer?.batchDraw()
+        ms.layer?.batchDraw()
         return
     }
 
@@ -2255,7 +1643,7 @@ function drawCast() {
     // under everything, the gathering rings over them, and the names on top of the lot.
     ground = new Konva.Group({ listening: false })
     swells = new Konva.Group({ listening: false })
-    movers.add(ground, swells)
+    ms.movers.add(ground, swells)
     // Map coordinates, unscaled stroke: the way someone came is ground, not furniture, so it lies on the
     // map and stays a line of the same few pixels at any zoom. Shared by everyone rather than one per
     // person, because people walking together are drawn as one road.
@@ -2311,14 +1699,14 @@ function drawCast() {
         // Saying so before the click: the pointer, and the mark swells. One hit test per mouse move,
         // which Konva already does for the clicks.
         head.on('mouseenter', () => {
-            if (stage) stage.container().style.cursor = 'pointer'
+            if (ms.stage) ms.stage.container().style.cursor = 'pointer'
             hovered.value = who.CharacterId
         })
         head.on('mouseleave', () => {
-            if (stage) stage.container().style.cursor = ''
+            if (ms.stage) ms.stage.container().style.cursor = ''
             hovered.value = null
         })
-        movers.add(head)
+        ms.movers.add(head)
         castNodes.set(who.CharacterId, { head, rings: ringPool, colour })
     }
     // Over everyone else, or a crowd standing where they stand hides the one the map is about.
@@ -2400,7 +1788,7 @@ const STRAND_GAP = 1
  * nothing here does yet.
  */
 function paintRoads(pool: Konva.Group, how: TrailLook, legs: LegIn[]) {
-    const zoomNow = stage?.scaleX() || 1
+    const zoomNow = ms.stage?.scaleX() || 1
     cabled = false
     let n = 0
     for (const road of bundleLegs(legs)) {
@@ -2445,7 +1833,7 @@ watch(zoom, () => { if (cabled) paintCast() })
  * needs a point outside the picture to walk to, which is a bigger idea than this.
  */
 function paintCast() {
-    if (!movers || !castNodes.size) return
+    if (!ms.movers || !castNodes.size) return
     /** Who is standing on each point, so a crowd can be fanned apart rather than stacked. */
     const crowd = new Map<string, { at: { x: number; y: number }; ids: string[] }>()
     const at = new Map<string, { x: number; y: number }>()
@@ -2627,7 +2015,7 @@ function paintCast() {
 
     // A node made this pass has never been through `scalePins`, so it is still at map scale.
     if (born) scalePins()
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
 }
 
 // A rebuild is only needed when *who* is drawn changes, or how. Moving the scrubber does the cheap
@@ -2757,8 +2145,8 @@ function queueSummary() {
     cancelAnimationFrame(summaryFrame)
     if (holding.value && summaryJob.value) {
         summaryStale = true
-        summary?.opacity(STALE_ALPHA)
-        layer?.batchDraw()
+        ms.summary?.opacity(STALE_ALPHA)
+        ms.layer?.batchDraw()
         return
     }
     summaryFrame = requestAnimationFrame(() => {
@@ -2838,20 +2226,20 @@ function tipOn(node: Konva.Node, lines: () => string[]) {
  * of the handles ever stutters.
  */
 function paintSummary() {
-    if (!summary) return
+    if (!ms.summary) return
     const t0 = performance.now()
-    summary.destroyChildren()
-    summary.opacity(summaryStale ? STALE_ALPHA : 1)
+    ms.summary.destroyChildren()
+    ms.summary.opacity(summaryStale ? STALE_ALPHA : 1)
     tip.value = null
     const sum = rangeSummary.value
     const map = current.value
-    if (!sum || !map) { layer?.batchDraw(); return }
+    if (!sum || !map) { ms.layer?.batchDraw(); return }
 
     const pinAt = (id: string) => {
         const loc = map.Locations.find(l => l.Id === id)
-        return loc ? { x: loc.X * baseW, y: loc.Y * baseH } : null
+        return loc ? { x: loc.X * ms.baseW, y: loc.Y * ms.baseH } : null
     }
-    const z = stage?.scaleX() || 1
+    const z = ms.stage?.scaleX() || 1
 
     // Stays first, under the roads: a disc is where the roads come from, not something on top of them.
     // Or, asked for, the traffic: as big as the comings and goings, orange where more left than came and
@@ -2878,7 +2266,7 @@ function paintSummary() {
         tipOn(disc, () => flow
             ? [nameOfPin(pin), `${plural(came, 'arrival')}, ${plural(left, 'departure')}`]
             : [nameOfPin(pin), `${howLong(amount)} spent here, everyone together`])
-        summary.add(disc)
+        ms.summary.add(disc)
     }
 
     // Past "Roads shown", a road is one faint hairline: still there to hover, not there to read.
@@ -2899,7 +2287,7 @@ function paintSummary() {
                 hitStrokeWidth: 8,
             })
             tipOn(line, () => laneLines(lane))
-            summary.add(line)
+            ms.summary.add(line)
             continue
         }
         const widths = lane.strands.map(s => LANE_WIDTH * strandWeight(s.ids.length))
@@ -2913,7 +2301,7 @@ function paintSummary() {
                 hitStrokeWidth: Math.max(12, widths[i]! + 6),
             })
             tipOn(line, () => laneLines(lane))
-            summary!.add(line)
+            ms.summary!.add(line)
         })
 
         // Chevrons on the middle line, pointing the way the lane runs: one per stretch of about a
@@ -2928,7 +2316,7 @@ function paintSummary() {
             const p = mid[i]!, q = mid[Math.min(40, i + 1)]!, o = mid[Math.max(0, i - 1)]!
             const len = Math.hypot(q.x - o.x, q.y - o.y) || 1
             const tx = (q.x - o.x) / len, ty = (q.y - o.y) / len
-            summary.add(new Konva.Line({
+            ms.summary.add(new Konva.Line({
                 points: [
                     p.x - tx * size - ty * size, p.y - ty * size + tx * size,
                     p.x, p.y,
@@ -2946,7 +2334,7 @@ function paintSummary() {
                 text: `×${lane.trips}`, fontSize: 11, fontStyle: 'bold', fill: '#f8fafc', x: 5, y: -14,
                 stroke: '#0f172a', strokeWidth: 3, fillAfterStrokeEnabled: true,
             }))
-            summary.add(tag)
+            ms.summary.add(tag)
         }
 
         for (const s of lane.strands) {
@@ -2970,7 +2358,7 @@ function paintSummary() {
             fill: where.colour, x: 5, y: 4 + nth * 13,
             stroke: '#0f172a', strokeWidth: 3, fillAfterStrokeEnabled: true,
         }))
-        summary.add(tag)
+        ms.summary.add(tag)
     }
 
     for (const [pin, count] of sum.meetings) {
@@ -2987,11 +2375,11 @@ function paintSummary() {
             x: r * 0.7 + 1, y: -r * 0.7 - 11,
         }))
         tipOn(mark, () => [nameOfPin(pin), `${count} of them here together at once`])
-        summary.add(mark)
+        ms.summary.add(mark)
     }
 
     scalePins()
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
     cost.draw = performance.now() - t0
 }
 
@@ -3146,7 +2534,7 @@ const labelGeometry = () => labelLineFrom(labelEnds.a, labelEnds.b)
  * out. That the unit is the current zoom is the whole of it: a ground-written label is designed at the
  * zoom it is being looked at, and looks then exactly as it will at that zoom.
  */
-const labelUnit = (style: MarkerStyle) => (style.labelScales && stage ? stage.scaleX() : 1)
+const labelUnit = (style: MarkerStyle) => (style.labelScales && ms.stage ? ms.stage.scaleX() : 1)
 
 /** The modal closes, the map lets go of exactly one thing, and Finish puts the modal back. */
 function enterMode(what: 'place' | 'footprint' | 'label', pin: LocationItem) {
@@ -3215,7 +2603,7 @@ function clearDesign() {
     designGroup?.destroy()
     designGroup = null
     designPlace = null
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
 }
 
 /**
@@ -3231,7 +2619,7 @@ function drawDesign() {
     clearDesign()
     const map = current.value
     const pin = modeLoc.value
-    if (!pinLayer || !stage || !map || !pin || mode.value !== 'label') return
+    if (!ms.pinLayer || !ms.stage || !map || !pin || mode.value !== 'label') return
 
     const style = pinMarkerStyle(pin, map)
     const start = labelStartLine(style, pin.Name, !!pin.ChildMapId)
@@ -3248,7 +2636,7 @@ function drawDesign() {
         b: { x: mid.x + half.x, y: mid.y + half.y },
     }
 
-    const anchor = new Konva.Group({ x: pin.X * baseW, y: pin.Y * baseH })
+    const anchor = new Konva.Group({ x: pin.X * ms.baseW, y: pin.Y * ms.baseH })
     const line = new Konva.Group({ draggable: true })
     const rule = new Konva.Line({
         stroke: '#818cf8', strokeWidth: 2, dash: [6, 4],
@@ -3277,12 +2665,12 @@ function drawDesign() {
         text.position({ x: -text.width() / 2, y: -text.height() - LABEL_LIFT })
         ends[0]!.position({ x: -len / 2, y: 0 })
         ends[1]!.position({ x: len / 2, y: 0 })
-        layer?.batchDraw()
+        ms.layer?.batchDraw()
     }
 
     const cursor = (node: Konva.Node, shape: string) => {
-        node.on('mouseenter', () => { if (stage) stage.container().style.cursor = shape })
-        node.on('mouseleave', () => { if (stage) stage.container().style.cursor = '' })
+        node.on('mouseenter', () => { if (ms.stage) ms.stage.container().style.cursor = shape })
+        node.on('mouseleave', () => { if (ms.stage) ms.stage.container().style.cursor = '' })
     }
     cursor(rule, 'move')
     cursor(text, 'move')
@@ -3315,7 +2703,7 @@ function drawDesign() {
     line.add(text)
     for (const handle of ends) line.add(handle)
     anchor.add(line)
-    pinLayer.add(anchor)
+    ms.pinLayer.add(anchor)
     designGroup = anchor
     designPlace = place
     place()
@@ -3450,7 +2838,7 @@ function openMenu(evt: MouseEvent, pinId: string) {
     menu.value = {
         x: evt.clientX,
         y: evt.clientY,
-        at: imageNode?.getRelativePointerPosition() ?? null,
+        at: ms.imageNode?.getRelativePointerPosition() ?? null,
         pin: pinId,
     }
     void nextTick(() => menu.value && keepOnScreen(menuEl.value, menu.value))
@@ -3757,9 +3145,9 @@ function measureHere() {
  * copy is known to be the one loaded.
  */
 async function mapBlob(): Promise<Blob> {
-    if (!stage) throw new Error('the map is not drawn yet')
-    const shot = stage.toCanvas({
-        x: 0, y: 0, width: stage.width(), height: stage.height(), pixelRatio: 2,
+    if (!ms.stage) throw new Error('the map is not drawn yet')
+    const shot = ms.stage.toCanvas({
+        x: 0, y: 0, width: ms.stage.width(), height: ms.stage.height(), pixelRatio: 2,
     })
     // The stage is transparent wherever the map is not, and a picture wants something behind it.
     return await pngOf(shot, 2, 'plain')
@@ -3838,7 +3226,7 @@ function startPlacing() {
  * one takes the straight line the rubber band was already showing.
  */
 function addPickPoint(lock = false) {
-    const at = imageNode?.getRelativePointerPosition()
+    const at = ms.imageNode?.getRelativePointerPosition()
     if (!at) return
     const first = pickPoints.value[0]
     pickPoints.value = pickPoints.value.length >= 2
@@ -3879,13 +3267,13 @@ function distanceTag(a: { x: number; y: number }, b: { x: number; y: number }) {
  * down the line runs to the pointer instead, dashed, so what the second click will do is visible.
  */
 function drawPickMarks() {
-    if (!marks) return
-    marks.destroyChildren()
+    if (!ms.marks) return
+    ms.marks.destroyChildren()
     const [a, b] = pickPoints.value
     const far = b ?? pickHover
     if (a && far) {
-        for (const line of measureLine(a, far, !b)) marks.add(line)
-        if (current.value) marks.add(distanceTag(a, far))
+        for (const line of measureLine(a, far, !b)) ms.marks.add(line)
+        if (current.value) ms.marks.add(distanceTag(a, far))
     }
     for (const p of pickPoints.value) {
         const cross = new Konva.Group({ x: p.x, y: p.y, name: 'pick-mark' })
@@ -3893,10 +3281,10 @@ function drawPickMarks() {
             cross.add(new Konva.Line({ points, stroke: '#0f172a', strokeWidth: 4, lineCap: 'round' }))
             cross.add(new Konva.Line({ points, stroke: '#ffffff', strokeWidth: 1.6, lineCap: 'round' }))
         }
-        marks.add(cross)
+        ms.marks.add(cross)
     }
     scalePins()
-    layer?.batchDraw()
+    ms.layer?.batchDraw()
 }
 
 /**
@@ -3907,7 +3295,7 @@ async function applyCalibration() {
     const map = current.value
     const [a, b] = pickPoints.value
     if (!map || !a || !b) return
-    const fraction = Math.hypot(b.x - a.x, b.y - a.y) / baseW
+    const fraction = Math.hypot(b.x - a.x, b.y - a.y) / ms.baseW
     if (!(fraction > 0.002)) {
         calError.value = 'Those are practically the same spot — pick two points further apart.'
         return
@@ -3932,7 +3320,7 @@ async function select(id: string) {
 
 /** Where the last click landed, as fractions of the image. */
 async function placePin() {
-    const at = imageNode?.getRelativePointerPosition()
+    const at = ms.imageNode?.getRelativePointerPosition()
     if (!at) return
     placing.value = false
     await addPlaceAt(at)
@@ -3946,8 +3334,8 @@ async function addPlaceAt(at: { x: number; y: number }) {
         const saved = await BackendAPI.SaveLocation({
             MapId: map.Id,
             Name: 'New place',
-            X: clamp01(at.x / baseW),
-            Y: clamp01(at.y / baseH),
+            X: clamp01(at.x / ms.baseW),
+            Y: clamp01(at.y / ms.baseH),
         })
         if (!saved?.location) return
         map.Locations.push(saved.location)

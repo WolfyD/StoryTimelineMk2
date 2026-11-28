@@ -1342,6 +1342,21 @@ describe('MapApp — the lettered grid', () => {
         expect(turned.ctx.textAlign).toBe('right')
         expect(turned.ctx.textBaseline).toBe('bottom')
     })
+
+    it('is not ruled onto a map with no picture, however it was left on', async () => {
+        // Found in the 5c split: the canvas is cleared for a map with no picture, but changing that map's
+        // columns re-ran the grid's watcher, which ruled squares the last map's size behind the
+        // "no image yet" note.
+        const w = await open()
+        await aria(w, 'Show the lettered grid').trigger('click')
+        expect(gridShape()).toBeDefined()
+        await push('ShowMap', { MapId: 'blank' })
+        expect(w.text()).toContain('has no image yet')
+        expect(gridShape()).toBeUndefined()
+        await emit(w, 'MapInfoPanel', 'edit')
+        await emit(w, 'EditMapModal', 'save', { GridCols: 20 })
+        expect(gridShape()).toBeUndefined()
+    })
 })
 
 // ── The dock ──────────────────────────────────────────────────────────────────

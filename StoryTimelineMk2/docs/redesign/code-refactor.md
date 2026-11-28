@@ -136,7 +136,7 @@ Written from three read-only passes over the files on 2026-10-02; none of them w
 
 | Piece | From | ~Lines | Reuses |
 | --- | --- | --- | --- |
-| `composables/useMapStage.ts` | 430–1,042 | 610 | mapScale, mapGrid |
+| ~~`composables/useMapStage.ts`~~ done 5c (2026-11-29), 720 lines: the stage and its layers (`ms`), the pictures, the view, zoom, pan, the shift-drag box, `fly` (which owns `skipFlight`), turning and the lettered grid. The page hands in `MapStageHooks` — what map is on screen, whether a mode is busy, and what a click, a hover, a right-click or a pan means — and keeps the pins, the descent and every overlay. MapApp 5,650 → 5,038. 40 tests on the shared Konva fake; 41 of 42 mutations caught, the one left equivalent | 430–1,042 | 610 | mapScale, mapGrid |
 | `composables/useMapClock.ts` + `components/MapClockDock.vue` | 1,486–1,941, 3,670–3,679; template 4,422–4,596 with its CSS from 5,455–5,681 | 465 + the dock | TimeTrack, `clockKey`, `plural` |
 | `composables/useMapCast.ts` | 1,943–2,712 | 770 | castGroups, mapPaths, `followSection` |
 | `composables/useRangeSummary.ts` | 2,714–3,117 | 400 | mapSummary, `placeTip`, `plural` |
