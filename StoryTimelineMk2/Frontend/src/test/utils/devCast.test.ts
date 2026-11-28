@@ -5,18 +5,22 @@ import type { CastPlan, Span } from '@/utils/devCast'
 import type { CharacterItem, CharacterRelationship, LocationItem } from '@/types/models'
 
 /** Every invariant the generators have to hold whatever the dice do, checked over many rolls. */
+// One expect for the whole plan: four per relation made the 200-person cases slow enough to time
+// out when the full suite ran alongside them.
 function expectWellFormed(plan: CastPlan) {
 	const ids = new Set(plan.characters.map(c => c.Id))
-	expect(ids.size).toBe(plan.characters.length)
+	const problems: string[] = []
+	if (ids.size !== plan.characters.length) problems.push('duplicate character ids')
 	const pairs = new Set<string>()
 	for (const r of plan.relations) {
-		expect(ids.has(r.Character1Id)).toBe(true)
-		expect(ids.has(r.Character2Id)).toBe(true)
-		expect(r.Character1Id).not.toBe(r.Character2Id)
+		const at = `${r.RelationshipType} ${r.Character1Id} -> ${r.Character2Id}`
+		if (!ids.has(r.Character1Id) || !ids.has(r.Character2Id)) problems.push(`${at}: names someone not in the cast`)
+		if (r.Character1Id === r.Character2Id) problems.push(`${at}: relates someone to themself`)
 		const key = pairKey(r.Character1Id, r.Character2Id)
-		expect(pairs.has(key)).toBe(false)
+		if (pairs.has(key)) problems.push(`${at}: a second relation for the same pair`)
 		pairs.add(key)
 	}
+	expect(problems).toEqual([])
 }
 
 /** How many people the longest unbroken line of descent runs to. A lone founder is one. */
