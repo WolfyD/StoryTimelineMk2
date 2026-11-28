@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import type Konva from 'konva'
+import { computed } from 'vue'
 
 // Konva needs a real <canvas>; this records what was drawn instead.
 type Node = { type: string; opts: Record<string, unknown>; handlers: Record<string, () => void>; children: Node[]; dash?: number[] }
@@ -125,6 +126,18 @@ describe('useTimelineGrid', () => {
       expect(fold).toBeTruthy()
       fold!.handlers.click!()
       expect(grid.getActiveRanges()).toEqual([range])
+    })
+
+    // The measure overlay is a template, so it only follows an opened range if this is reactive.
+    // It was a plain Set: open a range and the dotted lines stayed where the folded one put them.
+    it('opening a range is seen by anything computed from the active ranges', () => {
+      store.hiddenRanges = [range]
+      const grid = make()
+      grid.renderGrid(ls)
+      const folded = computed(() => grid.getActiveRanges().length)
+      expect(folded.value).toBe(1)
+      buttons()[0]!.handlers.click!()
+      expect(folded.value).toBe(0)
     })
 
     it('an unnamed range is labelled by its years', () => {

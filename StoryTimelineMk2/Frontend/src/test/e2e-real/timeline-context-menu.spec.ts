@@ -127,6 +127,25 @@ test.describe('Timeline context menu — real backend', () => {
     expect(from).not.toBeNull()
   })
 
+  test('with both distance points set and shown in the timeline, the bracket joins them', async () => {
+    const box = await canvasBox(tl)
+    for (const [at, row] of [[box.width / 4, 'Distance – From'], [box.width * 3 / 4, 'Distance – To']] as const) {
+      await tl.mouse.click(box.x + at, box.y + 12, { button: 'right' })
+      await tl.locator('.context-menu').getByText(row, { exact: true }).click()
+    }
+    const setShown = (on: boolean) => tl.evaluate((v) => {
+      type Root = { __vue_app__: { config: { globalProperties: { $pinia: { _s: Map<string, { showMeasureInTimeline: boolean }> } } } } }
+      (document.getElementById('app') as unknown as Root).__vue_app__.config.globalProperties.$pinia._s.get('timeline')!.showMeasureInTimeline = v
+    }, on)
+    await setShown(true)
+    const lines = tl.locator('#timeline-main svg.measure line')
+    await expect(lines).toHaveCount(3)
+    const [from, to] = await Promise.all([0, 1].map(async i => Number(await lines.nth(i).getAttribute('x1'))))
+    expect(from).toBeLessThan(to)
+    await setShown(false)
+    await expect(lines).toHaveCount(0)
+  })
+
   test('right-click on an item names it and offers its actions, on screen', async () => {
     const item = (await items(tl)).find(i => i.TypeId === 1)
     test.skip(!item, 'the first timeline holds no event')

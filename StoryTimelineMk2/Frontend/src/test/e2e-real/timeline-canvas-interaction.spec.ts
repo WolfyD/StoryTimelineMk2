@@ -209,6 +209,21 @@ test.describe('Timeline canvas interactions — real backend', () => {
 
   // ── Pan + zoom combined ───────────────────────────────────────────────────
 
+  test('hovering the canvas draws the hover line with its date; leaving takes it away', async ({ appContext }) => {
+    const tl = findPageByRole(appContext, 'timeline')!
+    const { x, y } = await getCanvasCenter(tl)
+    await tl.mouse.move(x - 100, y - 40)
+    const line = tl.locator('#timeline-main .cursor-line')
+    await expect(line).toBeVisible()
+    await expect(tl.locator('#timeline-main .cursor-label')).toHaveText(/\d/)
+    // Snapped to a tick (BL-85), so near the pointer rather than on it — and in the top half it is in.
+    const box = (await line.boundingBox())!
+    expect(Math.abs(box.x - (x - 100))).toBeLessThan(200)
+    expect(box.y + box.height).toBeLessThanOrEqual(y + 2)
+    await tl.mouse.move(x, 2)   // the toolbar above the canvas
+    await expect(line).toHaveCount(0)
+  })
+
   test('pan then zoom does not crash or corrupt the view', async ({ appContext }) => {
     const tl = findPageByRole(appContext, 'timeline')!
     const { x, y } = await getCanvasCenter(tl)

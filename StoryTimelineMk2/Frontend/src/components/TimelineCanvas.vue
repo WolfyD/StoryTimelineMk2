@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useTimelineStore } from '@/stores/timelineStore';
 import Konva from 'konva';
 import { SIDELESS_TYPE_IDS, type LayoutSettings, type TimelineItem, type TimelineProject } from '@/types/models';
 import type { Stage } from 'konva/lib/Stage';
 import TimelineContextMenu, { type ContextMenuState } from './TimelineContextMenu.vue';
+import TimelineOverlays, { type CursorState, type TooltipState } from './TimelineOverlays.vue';
 import { useTimelineItemActions } from '@/composables/useTimelineItemActions';
 import { useTimelineNavigation, easeOutCubic } from '@/composables/useTimelineNavigation';
 import { useTimelineGrid } from '@/composables/useTimelineGrid';
@@ -27,8 +28,8 @@ const gridLayer = new Konva.Layer();
 const uiLayer = new Konva.Layer();
 uiLayer.listening(false);
 const boundaryOverlayLayer = new Konva.Layer();
-const tooltip = ref({ visible: false, text: '', x: 0, y: 0 });
-const cursor = ref({ visible: false, x: 0, lineY0: 0, lineY1: 0, labelRight: true, labelY: 0, labelText: '', fracText: '' });
+const tooltip = ref<TooltipState>({ visible: false, text: '', x: 0, y: 0 });
+const cursor = ref<CursorState>({ visible: false, x: 0, lineY0: 0, lineY1: 0, labelRight: true, labelY: 0, labelText: '', fracText: '' });
 
 let _fpsFrameCount = 0;
 let _fpsWindowStart = 0;
@@ -102,20 +103,6 @@ const contextMenu = reactive({
     itemAbsoluteStart: 0,
     itemAbsoluteEnd: 0,
 });
-
-// --- MEASUREMENT OVERLAY ---
-const measureFromX = computed(() => {
-    if (store.distanceFrom === null || !props.layoutSettings) return null;
-    return getXFromTime(store.distanceFrom, viewport.centerTime, viewport.lodStepFraction, viewport.width, viewport.tickDistance, store.hiddenRanges);
-});
-const measureToX = computed(() => {
-    if (store.distanceTo === null || !props.layoutSettings) return null;
-    return getXFromTime(store.distanceTo, viewport.centerTime, viewport.lodStepFraction, viewport.width, viewport.tickDistance, store.hiddenRanges);
-});
-const measureColor = computed(() => props.layoutSettings?.MeasureLineColor || '#0077aa');
-const showMeasureOverlay = computed(() =>
-    store.showMeasureInTimeline && (measureFromX.value !== null || measureToX.value !== null)
-);
 
 function setDistancePoint(which: 'from' | 'to' | 'both') {
     const onItem = contextMenu.type === 'item';
@@ -677,51 +664,8 @@ defineExpose({
     <div style="position: relative; width: 100%; height: 100%;">
         <div ref="containerRef" style="width: 100%; height: 100%;" @mousedown.middle.prevent></div>
 
-        <!-- CSS blur overlays for out-of-bounds areas (pointer-events:none so canvas stays interactive) -->
-        <div v-if="boundaryStartPx !== null && boundaryStartPx > 0"
-             class="boundary-blur"
-             :style="{ width: boundaryStartPx + 'px' }">
-        </div>
-        <div v-if="boundaryEndPx !== null"
-             class="boundary-blur"
-             :style="{ left: boundaryEndPx + 'px', right: '0' }">
-        </div>
-
-        <!-- Vue cursor line + label — above all Konva layers -->
-        <template v-if="cursor.visible && props.layoutSettings?.TimelineShowHoverLine !== false">
-            <div class="cursor-line"
-                 :style="{ left: cursor.x + 'px', top: cursor.lineY0 + 'px', height: (cursor.lineY1 - cursor.lineY0) + 'px', borderLeft: `${props.layoutSettings?.TimelineHoverLineWidth ?? 1}px ${props.layoutSettings?.TimelineHoverLineStyle ?? 'solid'} ${props.layoutSettings?.TimelineHoverLineColor ?? 'rgba(255,80,80,0.8)'}` }">
-            </div>
-            <div class="cursor-label"
-                 :style="{ left: cursor.x + 'px', top: cursor.labelY + 'px', transform: cursor.labelRight ? 'translateX(8px)' : 'translateX(calc(-100% - 8px))' }">
-                {{ cursor.labelText }}<span v-if="cursor.fracText" class="cursor-frac">{{ cursor.fracText }}</span>
-            </div>
-        </template>
-
-        <!-- Vue tooltip — above all Konva layers -->
-        <div v-if="tooltip.visible"
-             class="canvas-tooltip"
-             :style="{ left: tooltip.x + 'px', top: tooltip.y + 'px' }">
-            {{ tooltip.text }}
-        </div>
-
-        <!-- Measurement overlay — dotted bracket between distanceFrom and distanceTo -->
-        <svg v-if="showMeasureOverlay"
-             style="position:absolute;inset:0;pointer-events:none;overflow:hidden;"
-             :width="viewport.width" :height="viewport.height">
-            <line v-if="measureFromX !== null"
-                  :x1="measureFromX" :y1="viewport.height / 2"
-                  :x2="measureFromX" y2="8"
-                  :stroke="measureColor" stroke-dasharray="6 4" stroke-width="2" stroke-linecap="round" />
-            <line v-if="measureToX !== null"
-                  :x1="measureToX" :y1="viewport.height / 2"
-                  :x2="measureToX" y2="8"
-                  :stroke="measureColor" stroke-dasharray="6 4" stroke-width="2" stroke-linecap="round" />
-            <line v-if="measureFromX !== null && measureToX !== null"
-                  :x1="measureFromX" y1="8"
-                  :x2="measureToX" y2="8"
-                  :stroke="measureColor" stroke-dasharray="6 4" stroke-width="2" stroke-linecap="round" />
-        </svg>
+        <TimelineOverlays :layout-settings="props.layoutSettings" :viewport="viewport" :ranges="getActiveRanges()"
+            :boundary-start-px="boundaryStartPx" :boundary-end-px="boundaryEndPx" :cursor="cursor" :tooltip="tooltip" />
     </div>
 
     <!-- Teleported to body so it escapes the canvas's overflow and z-index -->
@@ -741,49 +685,3 @@ defineExpose({
         @delete="deleteItem(contextMenu.itemId!)" />
 </template>
 
-<style scoped lang="scss">
-.boundary-blur {
-    position: absolute;
-    top: 0;
-    height: 100%;
-    backdrop-filter: blur(6px);
-    background: rgba(255, 255, 255, 0.08);
-    pointer-events: none;
-    z-index: 5;
-}
-
-.cursor-line {
-    position: absolute;
-    width: 0;
-    pointer-events: none;
-    z-index: 10;
-}
-
-.cursor-label {
-    position: absolute;
-    color: #ff5050;
-    font-size: 14px;
-    font-family: sans-serif;
-    pointer-events: none;
-    z-index: 10;
-    white-space: nowrap;
-}
-
-.cursor-frac {
-    font-style: italic;
-}
-
-.canvas-tooltip {
-    position: absolute;
-    background: #1e293b;
-    color: #f1f5f9;
-    font-family: sans-serif;
-    font-size: 12px;
-    padding: 5px;
-    border-radius: 3px;
-    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.35);
-    pointer-events: none;
-    z-index: 10;
-    white-space: nowrap;
-}
-</style>

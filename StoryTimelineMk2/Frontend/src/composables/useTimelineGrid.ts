@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { ref, reactive } from 'vue';
 import Konva from 'konva';
 import type { LayoutSettings } from '@/types/models';
 import { useTimelineStore } from '@/stores/timelineStore';
@@ -28,7 +28,8 @@ export function useTimelineGrid(d: GridDeps) {
     const boundaryStartPx = ref<number | null>(null);
     const boundaryEndPx   = ref<number | null>(null);
 
-    const expandedRangeIds = new Set<number>();
+    // Reactive so the measure overlay, a template, moves with an opened range too.
+    const expandedRangeIds = reactive(new Set<number>());
     const getActiveRanges = () => store.hiddenRanges.filter(r => !expandedRangeIds.has(r.Id));
 
     // Pan state: gridPanOffset tracks how far we've panned since the last full grid rebuild.
