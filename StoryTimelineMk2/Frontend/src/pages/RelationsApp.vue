@@ -6,7 +6,6 @@
  * and one set of node drawings.
  */
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
-import Konva from 'konva'
 import { BackendAPI } from '@/bridge/api'
 import { failureReporter } from '@/utils/failureReporter'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
@@ -28,12 +27,12 @@ import {
     factionsOf, chordMatrix as chordMatrixOf, chordRows as chordRowsOf, chordPickLabel as chordPickLabelOf,
     type ChordBy, type ChordPick,
 } from '@/utils/relationsChord'
-import { plural } from '@/utils/plural'
 import {
-    createStage, clearStage, zoomAtPointer, buildNode, fitStage, markSelection, holdSelection, drawnBox,
+    createStage, zoomAtPointer, fitStage, markSelection, holdSelection, drawnBox,
     type RelStage, type DiscHooks,
 } from '@/utils/relationsStage'
 import * as V from '@/utils/relationsViews'
+import { useKnotsGraph } from '@/composables/useKnotsGraph'
 
 const params = new URLSearchParams(location.search)
 // A ref, not a const: the host pre-navigates this page before it knows which timeline to show,
@@ -144,7 +143,7 @@ const visibleEdges = computed(() =>
 const clusters = computed(() => L.communities(sorted.value.map(c => c.Id), visibleEdges.value))
 /**
  * The one view the sim runs in. Every other view builds its own shapes and never moves them, so
- * this doubles as "is this the view `paintGraph` paints" — there used to be a second computed
+ * this doubles as "is this the view `knots.paint` paints" — there used to be a second computed
  * saying exactly that, back when Rings and Rows were also circles-and-lines.
  */
 const isForce = computed(() => mode.value === 'clusters')
@@ -242,7 +241,7 @@ async function load() {
 
         const span = range.value
         if (span) year.value = span.max
-        pinned = await loadPinned()
+        await knots.loadPinned()
         // Reads in a row rather than one `Promise.all`: they are settings, not the cast, and the
         // window is already drawn by the time any of them land.
         arcSpread.value = await arcSpreadPref.load()
@@ -281,34 +280,7 @@ const stopContextListener = BackendAPI.onHostMessage(msg => {
 
 onMounted(() => { if (timelineId.value) load() })
 
-// ── Pinned positions ──────────────────────────────────────────────────────────
-// A dragged node stays put, and staying put is only worth anything if it survives the window.
-// misc_settings already keys on (key, timeline_id), so this needs no table of its own.
-
-const POSITIONS_KEY = 'relations_positions'
-let pinned: Record<string, { x: number; y: number }> = {}
-let saveTimer = 0
-
-async function loadPinned(): Promise<Record<string, { x: number; y: number }>> {
-    try {
-        const res = await BackendAPI.GetMiscSetting(POSITIONS_KEY, timelineId.value)
-        const parsed = res?.value ? JSON.parse(res.value) : null
-        return parsed && typeof parsed === 'object' ? parsed : {}
-    } catch (ex) {
-        // A lost layout is not worth an error dialog over the window it was opening: the banner.
-        failed('Could not read where you put them, so they start loose', ex)
-        return {}
-    }
-}
-
-function savePinnedSoon() {
-    window.clearTimeout(saveTimer)
-    saveTimer = window.setTimeout(() => {
-        BackendAPI.SetMiscSetting(POSITIONS_KEY, JSON.stringify(pinned), timelineId.value).catch(ex => {
-            failed('Could not remember where you put them', ex)
-        })
-    }, 600)
-}
+// ── Remembered sliders ────────────────────────────────────────────────────────
 
 /**
  * A slider the window remembers, per timeline. Both of them are 0-100 numbers nobody would open a
@@ -352,10 +324,7 @@ const knotRoomPref = rememberedSlider('relations_knot_room', 'knot distance')
 
 function unpinAll() {
     menu.value = null
-    pinned = {}
-    for (const n of simNodes) n.pinned = false
-    savePinnedSoon()
-    kick()
+    knots.unpinAll()
 }
 
 // ── The stage ─────────────────────────────────────────────────────────────────
@@ -363,10 +332,6 @@ function unpinAll() {
 const stageHost = ref<HTMLDivElement | null>(null)
 /** The stage, once the cast has loaded and there is a host to put it in. */
 let rs: RelStage | null = null
-let simNodes: G.SimNode[] = []
-let raf = 0
-/** How hot the sim is. A kick reheats it; every tick cools it, and at ALPHA_MIN it stops. */
-let alpha = 1
 /** True once the current gesture has moved the view, so the click that ends it picks nothing. */
 let panned = false
 /**
@@ -375,8 +340,6 @@ let panned = false
  * comes before both the menu and the click that would read it.
  */
 let menuPick = false
-/** Fit the view once the sim first settles — knots shoved apart can end up wider than the stage. */
-let fitOnSettle = false
 let observer: ResizeObserver | null = null
 
 /** What a click, a right-click or a drag on somebody's disc means in this window. */
@@ -398,19 +361,8 @@ const discHooks: DiscHooks = {
         selectedId.value = id
         menu.value = { x, y, id }
     },
-    // Grabbing somebody ends the opening fit. The view is not allowed to move under the hand that
-    // is moving somebody in it, and the fit now runs every frame rather than once at the end.
-    grab() { fitOnSettle = false },
-    drop(id, x, y) {
-        const node = simNodes.find(n => n.id === id)
-        if (!node) return
-        node.x = x
-        node.y = y
-        node.pinned = true
-        pinned[id] = { x, y }
-        savePinnedSoon()
-        kick()
-    },
+    grab: () => knots.grab(),
+    drop: (id, x, y) => knots.drop(id, x, y),
 }
 
 function mountStage() {
@@ -457,228 +409,16 @@ function mountStage() {
 
 onBeforeUnmount(() => {
     stopContextListener()
-    window.clearTimeout(saveTimer)
-    cancelAnimationFrame(raf)
     observer?.disconnect()
     rs?.stage.destroy()
 })
 
-// ── Graph mode ────────────────────────────────────────────────────────────────
+// ── The knots ─────────────────────────────────────────────────────────────────
 
-function buildGraph() {
-    if (!rs) return
-    clearStage(rs)
-
-    const width = rs.stage.width()
-    const height = rs.stage.height()
-    const ids = characters.value.map(c => c.Id)
-    // Only the clusters view is a force layout, so only it gets here.
-    simNodes = L.clusterSeed(ids, clusters.value, width, height)
-    for (const n of simNodes) {
-        const saved = pinned[n.id]
-        if (!saved) continue
-        n.x = saved.x
-        n.y = saved.y
-        n.pinned = true
-    }
-
-    for (const e of allEdges.value) {
-        rs.links.add(new Konva.Line({
-            name: `edge-${e.id}`,
-            points: [0, 0, 0, 0],
-            stroke: G.categoryColor(e.category),
-            strokeWidth: G.edgeWidth(e.strength),
-            dash: G.edgeDash(e.modifier),
-        }))
-    }
-    for (const c of characters.value) {
-        const group = buildNode(rs, c, true)
-        rs.shapes.set(c.Id, group)
-        rs.nodes.add(group)
-    }
-    paintGraph()
-    // Only on the way in. The fit then runs every frame until the sim stops, and grabbing anybody
-    // cancels it, so the view never moves under a hand that is dragging somebody about.
-    fitOnSettle = mode.value === 'clusters'
-    kick()
-}
-
-/** Reheats the sim; called whenever something moved or the set of edges changed. */
-function kick(heat = 1) {
-    if (!isForce.value || !rs) return
-    alpha = Math.max(alpha, heat)
-    cancelAnimationFrame(raf)
-    raf = requestAnimationFrame(tick)
-}
-
-function tick() {
-    if (!rs || !isForce.value) return
-    const moved = G.stepForces(simNodes, visibleEdges.value, {
-        width: rs.stage.width(),
-        height: rs.stage.height(),
-        clusterOf: mode.value === 'clusters' ? clusters.value : undefined,
-        clusterRoom: L.knotRoomPx(knotRoom.value),
-        alpha,
-    })
-    alpha *= G.ALPHA_DECAY
-    paintGraph()
-    // Two ways to stop. Settled: under a twentieth of a pixel a frame each, which is a total
-    // across the cast, not a fixed number — at eighty nodes a fixed one asks for stillness no
-    // spring sim ever reaches. Or cooled off: a big enough web never quite settles, and a layout
-    // that keeps crawling is unreadable and eats the battery.
-    raf = alpha > G.ALPHA_MIN && moved > simNodes.length * 0.05 ? requestAnimationFrame(tick) : 0
-    if (!fitOnSettle) return
-    // Keep the picture framed while it is still moving, rather than only once it stops. Fitting on
-    // the settle alone made the first seconds of the window the layout flying out of view and then
-    // snapping back: the fit was always right, it just arrived three seconds late. `fitStage` eases
-    // the closing-in and not the widening, so nothing ever leaves the frame on the way; the last
-    // call is exact and lands where the eased one had all but arrived.
-    fitOnSettle = !!raf
-    // Room for the blob round the outermost node and the name sitting above it.
-    const pad = L.HULL_PAD + 34
-    fitStage(rs,
-        Math.min(...simNodes.map(n => n.x)) - pad, Math.min(...simNodes.map(n => n.y)) - pad,
-        Math.max(...simNodes.map(n => n.x)) + pad, Math.max(...simNodes.map(n => n.y)) + pad,
-        raf ? 0.1 : 1,
-    )
-}
-
-function paintGraph() {
-    if (!rs || !isForce.value) return
-    const byId = new Map(simNodes.map(n => [n.id, n]))
-    paintHulls(byId)
-    // Dimming belongs to the views that move: in a fixed layout the shape is the answer, and
-    // greying out everyone but one person hides it. There the selection gets a ring instead.
-    const focus = isForce.value && selectedId.value ? G.oneHop(visibleEdges.value, selectedId.value) : null
-    const shown = new Set(visibleEdges.value.map(e => e.id))
-    const path = pathNodes.value
-
-    for (const e of allEdges.value) {
-        const line = rs.links.findOne<Konva.Line>(`.edge-${e.id}`)
-        const a = byId.get(e.aId)
-        const b = byId.get(e.bId)
-        if (!line || !a || !b) continue
-        const onPath = path.has(e.aId) && path.has(e.bId)
-        const dim = focus ? !(focus.has(e.aId) && focus.has(e.bId)) : false
-        line.points([a.x, a.y, b.x, b.y])
-        line.visible(shown.has(e.id))
-        line.strokeWidth(onPath ? 3.4 : G.edgeWidth(e.strength))
-        line.opacity(onPath ? 1 : dim ? 0.1 : 0.55)
-    }
-
-    for (const c of characters.value) {
-        const group = rs.shapes.get(c.Id)
-        const node = byId.get(c.Id)
-        if (!group || !node) continue
-        group.position({ x: node.x, y: node.y })
-        const state = G.lifeStateAt(c, asOfYear.value)
-        const dim = focus ? !focus.has(c.Id) : false
-        // Not born yet is a stronger statement than dead: one is "not here", the other "was".
-        const life = state === 'unborn' ? 0.12 : state === 'dead' ? 0.45 : 1
-        group.opacity(path.size && !path.has(c.Id) ? 0.15 : dim ? 0.18 : life)
-        group.findOne<Konva.Circle>('Circle')?.strokeWidth(c.Id === selectedId.value ? 5 : 2.5)
-    }
-    rs.layer.batchDraw()
-}
-
-// ── Knots ─────────────────────────────────────────────────────────────────────
-
-/** A knot of one is a stray, not a group; a blob drawn round a lone character is just noise. */
-const HULL_MIN = 2
-const HULL_FILL = 0.16
-const HULL_LABEL = 0.78
-
-/** What the knots were last built for, so they are only rebuilt when they actually change. */
-let hullSig = ''
-
-/**
- * The soft blob behind each knot. Runs inside the sim loop, so it does as little as it can get
- * away with: the shapes are only rebuilt when the knots themselves change — which is when the
- * edges do, not when the nodes move — and every other frame is just new points on the same Line.
- */
-function paintHulls(byId: Map<string, G.SimNode>) {
-    if (!rs) return
-    const hullGroup = rs.hulls
-    hullGroup.visible(mode.value === 'clusters')
-    if (mode.value !== 'clusters') return
-
-    const byKnot = new Map<number, string[]>()
-    for (const n of simNodes) {
-        const key = clusters.value.get(n.id)
-        if (key === undefined) continue
-        const got = byKnot.get(key)
-        if (got) got.push(n.id)
-        else byKnot.set(key, [n.id])
-    }
-    const keys = [...byKnot.keys()]
-        .filter(k => (byKnot.get(k)?.length ?? 0) >= HULL_MIN)
-        .sort((a, b) => a - b)
-
-    const sig = keys.map(k => `${k}:${byKnot.get(k)!.length}`).join('|')
-    if (sig !== hullSig) {
-        hullSig = sig
-        hullGroup.destroyChildren()
-        const degree = new Map<string, number>()
-        for (const e of visibleEdges.value) {
-            degree.set(e.aId, (degree.get(e.aId) ?? 0) + 1)
-            degree.set(e.bId, (degree.get(e.bId) ?? 0) + 1)
-        }
-        for (const [i, k] of keys.entries()) {
-            const ids = byKnot.get(k)!
-            // Spread evenly round the wheel rather than hashed: a hash is free but it collides,
-            // and two knots sitting side by side in the same dusty pink is the one thing this
-            // view cannot afford. Keys are sorted, so a knot keeps its colour while you look.
-            const color = `hsl(${Math.round((i / keys.length) * 360)}, 68%, 62%)`
-            hullGroup.add(new Konva.Line({
-                name: `hull-${k}`,
-                points: [0, 0],
-                fill: color,
-                stroke: color,
-                // The stroke *is* the padding: half of it lands outside the hull, and round joins
-                // and caps turn the corners over. No offsetting maths, no inflated polygon.
-                strokeWidth: L.HULL_PAD * 2,
-                lineJoin: 'round',
-                lineCap: 'round',
-                opacity: HULL_FILL,
-            }))
-            // Named after whoever in it has the most ties. "Knot 3" says nothing; this is usually
-            // the character the rest of them are in the same knot because of.
-            const lead = ids.reduce((a, b) => ((degree.get(b) ?? 0) > (degree.get(a) ?? 0) ? b : a))
-            const name = characters.value.find(c => c.Id === lead)?.Name ?? ''
-            hullGroup.add(new Konva.Text({
-                name: `hullname-${k}`,
-                text: `${name} and ${plural(ids.length - 1, 'other')}`,
-                fontSize: 13,
-                fontStyle: '600',
-                fill: color,
-                opacity: HULL_LABEL,
-                listening: false,
-            }))
-        }
-    }
-
-    for (const k of keys) {
-        const line = hullGroup.findOne<Konva.Line>(`.hull-${k}`)
-        if (!line) continue
-        const pts: { x: number; y: number }[] = []
-        for (const id of byKnot.get(k)!) {
-            const n = byId.get(id)
-            if (n) pts.push({ x: n.x, y: n.y })
-        }
-        if (!pts.length) continue
-        const hull = L.convexHull(pts)
-        line.points(hull.flatMap(p => [p.x, p.y]))
-        // Two people make a capsule, not a polygon — closing it would double the line back.
-        line.closed(hull.length >= 3)
-        const label = hullGroup.findOne<Konva.Text>(`.hullname-${k}`)
-        if (!label) continue
-        label.position({
-            x: hull.reduce((s, p) => s + p.x, 0) / hull.length,
-            y: Math.min(...hull.map(p => p.y)) - L.HULL_PAD - 20,
-        })
-        label.offsetX(label.width() / 2)
-    }
-}
+const knots = useKnotsGraph({
+    stage: () => rs, active: () => isForce.value, timelineId, characters, allEdges, visibleEdges,
+    clusters, selectedId, asOfYear, pathNodes, knotRoom, failed,
+})
 
 // ── The laid-out views ───────────────────────────────────────────────────────
 
@@ -697,9 +437,7 @@ const views: V.RelViews = {
 /** Every laid-out view starts the same way: the sim stopped and nobody left in it. */
 function draw(build: (s: RelStage, v: V.RelViews) => void) {
     if (!rs) return
-    cancelAnimationFrame(raf)
-    raf = 0
-    simNodes = []
+    knots.stop()
     build(rs, views)
 }
 const buildMatrix = () => draw(V.buildMatrix)
@@ -716,8 +454,7 @@ function rebuild() {
     // The views that draw their own shapes never reach `paintHulls`, so the blobs have to be put
     // away here or a switch to the chord leaves last knot's backdrop sitting under it.
     rs.hulls.visible(mode.value === 'clusters')
-    hullSig = ''
-    if (isForce.value) buildGraph()
+    if (isForce.value) knots.build()
     else if (mode.value === 'tree') buildTree()
     else if (mode.value === 'matrix') buildMatrix()
     else if (mode.value === 'arc') buildArc()
@@ -759,7 +496,7 @@ watch(selectedId, () => {
     // The matrix bands their row, and the arc and the sociogram light their threads alone: those
     // three lay out again. The knots only change what is lit.
     if (mode.value === 'matrix' || mode.value === 'arc' || mode.value === 'sociogram') rebuild()
-    else if (isForce.value) paintGraph()
+    else if (isForce.value) knots.paint()
     markSelection(rs, selectedId.value)
     if (!isForce.value) holdSelection(rs, selectedId.value)
     rs.layer.batchDraw()
@@ -780,8 +517,7 @@ watch(knotRoom, () => {
     // how much slack the ties between them get — `stepForces` reads both off `clusterRoom` — and
     // rebuilding would throw away a layout the writer may have spent a while dragging into shape.
     // The picture changes size, so it has to be re-framed while it moves and again when it stops.
-    fitOnSettle = true
-    kick()
+    knots.refit()
 })
 watch([asOfYear, hiddenCategories, treeShown, pathNodes], () => {
     if (mode.value === 'matrix') buildMatrix()
@@ -797,7 +533,7 @@ watch([asOfYear, hiddenCategories, treeShown, pathNodes], () => {
     else if (mode.value === 'chain') buildChain()
     // A nudge, not a kick: dragging the year scrubber would otherwise reheat the sim every frame
     // and the layout would never stand still long enough to read.
-    else if (isForce.value) { paintGraph(); kick(0.4) }
+    else if (isForce.value) { knots.paint(); knots.kick(0.4) }
 }, { deep: true })
 
 function toggleCategory(category: string) {
@@ -821,7 +557,7 @@ function focusCharacter(id: string) {
     if (mode.value === 'matrix') return
     // The sim only exists in the knots. Everywhere else the shape that got drawn knows where it
     // went, which is the same answer — and the only one the laid-out views have.
-    const spot = simNodes.find(n => n.id === id) ?? rs?.shapes.get(id)?.position()
+    const spot = knots.spot(id) ?? rs?.shapes.get(id)?.position()
     if (!rs || !spot) return
     const { stage } = rs
     const scale = stage.scaleX()
@@ -971,11 +707,7 @@ function treeFrom(id: string) {
 
 function unpinOne(id: string) {
     menu.value = null
-    delete pinned[id]
-    const node = simNodes.find(n => n.id === id)
-    if (node) node.pinned = false
-    savePinnedSoon()
-    kick()
+    knots.unpinOne(id)
 }
 </script>
 
