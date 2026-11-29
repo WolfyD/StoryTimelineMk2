@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { clockKey, listSections, followSection, isTimed, type CastPerson, type ChartId } from '@/utils/mapCast'
+import { clockKey, listSections, followCommand, followSection, follows, isTimed, type CastPerson, type ChartId } from '@/utils/mapCast'
 
 const who = (id: string, name: string): CastPerson => ({ id, name, colour: '', next: false, prev: false })
 const cast = [who('m', 'Mira'), who('c', 'Corin'), who('a', 'Ash')]
@@ -24,6 +24,20 @@ describe('followSection', () => {
 
   it('ticking adds to what was already followed', () => {
     expect(followSection(['m'], ['m', 'c', 'a'], ['a'], true)).toEqual(['m', 'a'])
+  })
+})
+
+describe('follows and followCommand', () => {
+  it('with no one in particular followed, everyone is on the map; otherwise only those listed', () => {
+    expect(follows({ following: null }, 'c')).toBe(true)
+    expect(follows({ following: ['m'] }, 'm')).toBe(true)
+    expect(follows({ following: ['m'] }, 'c')).toBe(false)
+    expect(follows({ following: [] }, 'm')).toBe(false)
+  })
+
+  it('asks the map for the cast less one, or plus one, from what it last said', () => {
+    expect(followCommand({ following: null, cast }, ['c'], false)).toEqual({ kind: 'follow', ids: ['m', 'a'] })
+    expect(followCommand({ following: ['m'], cast }, ['a', 'c'], true)).toEqual({ kind: 'follow', ids: ['m', 'a', 'c'] })
   })
 })
 

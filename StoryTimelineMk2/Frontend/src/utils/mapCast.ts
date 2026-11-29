@@ -314,3 +314,11 @@ export function followSection(
   }
   return [...next]
 }
+
+/** Whether someone is on the map: following no one in particular is following everyone. */
+export const follows = (s: Pick<CastState, 'following'>, id: string) => !s.following || s.following.includes(id)
+
+/** The map's command to put these people on it, or take them off, from what it last said. */
+export function followCommand(s: Pick<CastState, 'following' | 'cast'>, ids: string[], on: boolean): CastCommand {
+  return { kind: 'follow', ids: followSection(s.following, s.cast.map(p => p.id), ids, on) }
+}

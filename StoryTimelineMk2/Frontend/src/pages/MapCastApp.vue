@@ -6,25 +6,25 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
-    PhArrowCounterClockwise, PhArrowsInLineVertical, PhArrowsLeftRight, PhArrowsOutLineVertical, PhCaretRight, PhChartBarHorizontal, PhClock, PhFlowArrow, PhFootprints,
-    PhGridNine, PhHandshake, PhMagnifyingGlass, PhMagnifyingGlassMinus, PhMapPinArea, PhPencilSimple, PhQuestion, PhRows,
-    PhSlidersHorizontal, PhSquaresFour, PhTable, PhUserFocus, PhUsers, PhWaveSine, PhX,
+    PhArrowsLeftRight, PhChartBarHorizontal, PhClock, PhFlowArrow, PhGridNine, PhHandshake, PhMagnifyingGlassMinus, PhMapPinArea,
+    PhQuestion, PhRows, PhSlidersHorizontal, PhSquaresFour, PhTable, PhUsers, PhWaveSine, PhX,
 } from '@phosphor-icons/vue'
 import CastCharts from '@/components/CastCharts.vue'
 import CastDetailCard from '@/components/CastDetailCard.vue'
+import CastPeopleList from '@/components/CastPeopleList.vue'
 import CastRangeFacts from '@/components/CastRangeFacts.vue'
 import CastWhoMenu from '@/components/CastWhoMenu.vue'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import HoverTip from '@/components/HoverTip.vue'
 import { BackendAPI, type BridgeMessage } from '@/bridge/api'
 import { failureReporter } from '@/utils/failureReporter'
-import { keepOnScreen, reveal } from '@/utils/modal'
+import { keepOnScreen } from '@/utils/modal'
 import {
-    clockKey, followSection, isTimed, listSections,
-    type CastCommand, type CastGrouping, type CastPerson, type CastPrefs, type CastState, type ChartAsk, type ChartId,
+    clockKey, followCommand, follows, isTimed,
+    type CastCommand, type CastPrefs, type CastState, type ChartAsk, type ChartId,
     type ChartState, type WhoAction,
 } from '@/utils/mapCast'
-import { HEX, ROADS_SHOWN, loadMapCastView, saveMapCastView } from '@/utils/timelinePrefs'
+import { ROADS_SHOWN, loadMapCastView, saveMapCastView } from '@/utils/timelinePrefs'
 
 const state = ref<CastState | null>(null)
 const tab = ref<'people' | ChartId>('people')
@@ -142,55 +142,7 @@ watch([query, closed], () => {
     }, 500)
 })
 
-const everyone = computed(() => state.value?.cast.map(p => p.id) ?? [])
-const followCount = computed(() => state.value?.following?.length ?? everyone.value.length)
-const isFollowed = (id: string) => !state.value?.following || state.value.following.includes(id)
-
-const sections = computed(() => (state.value ? listSections(state.value, query.value) : []))
-const visible = (s: { key: string; label: string; members: CastPerson[] }) =>
-    s.label && closed.value.has(s.key) ? [] : s.members
-
-function toggleClosed(key: string) {
-    const next = new Set(closed.value)
-    if (!next.delete(key)) next.add(key)
-    closed.value = next
-}
-
-const groupKeys = computed(() => sections.value.filter(s => s.label).map(s => s.key))
-const allFolded = computed(() => groupKeys.value.length > 0 && groupKeys.value.every(k => closed.value.has(k)))
-/** Any group open folds them all; all folded opens them all. Groups of another grouping keep theirs. */
-function foldAll() {
-    const keys = new Set(groupKeys.value)
-    closed.value = allFolded.value
-        ? new Set([...closed.value].filter(k => !keys.has(k)))
-        : new Set([...closed.value, ...keys])
-}
-
-let paint: CanvasRenderingContext2D | null | undefined
-/**
- * What a colour picker can open on: it takes #rrggbb only, and a group's own hue is an hsl(). A canvas
- * reads any CSS colour back as #rrggbb.
- */
-function pickerHex(colour: string): string {
-    paint ??= document.createElement('canvas').getContext('2d')
-    if (!paint) return HEX.test(colour) ? colour : '#94a3b8'
-    paint.fillStyle = '#94a3b8'
-    paint.fillStyle = colour
-    return String(paint.fillStyle)
-}
-
-function follow(ids: string[], on: boolean) {
-    send({ kind: 'follow', ids: followSection(state.value?.following ?? null, everyone.value, ids, on) })
-}
-
-function groupState(members: CastPerson[]): 'all' | 'some' | 'none' {
-    const on = members.filter(p => isFollowed(p.id)).length
-    return on === members.length ? 'all' : on ? 'some' : 'none'
-}
-
-function setGrouping(e: Event) {
-    send({ kind: 'group', grouping: (e.target as HTMLSelectElement).value as CastGrouping })
-}
+const isFollowed = (id: string) => !!state.value && follows(state.value, id)
 
 // ── The one picked out ─────────────────────────────────────────────────────────
 
@@ -198,12 +150,6 @@ function setGrouping(e: Event) {
 const spot = (id: string | null) => send({ kind: 'spot', id: id && state.value?.spotlight === id ? null : id })
 /** Point at someone here and their dot swells on the map. */
 const hover = (id: string | null) => send({ kind: 'hover', id })
-
-const listEl = ref<HTMLElement | null>(null)
-// Someone clicked on the map: bring their name into view here.
-watch(() => state.value?.spotlight, id => {
-    if (id) void nextTick(() => reveal(listEl.value, listEl.value?.querySelector(`[data-who="${CSS.escape(id)}"]`)))
-})
 
 // ── How the window is laid out ─────────────────────────────────────────────────
 // Per machine, like the sidebar widths (see useSideWidth): about the screen, not the story.
@@ -254,8 +200,9 @@ function fromMenu(what: WhoAction | 'toggle' | 'everyone') {
     const who = menuWho.value
     menu.value = null
     if (what === 'everyone') { send({ kind: 'follow', ids: null }); return }
-    if (!who) return
-    if (what === 'toggle') follow([who.id], !isFollowed(who.id))
+    const s = state.value
+    if (!who || !s) return
+    if (what === 'toggle') send(followCommand(s, [who.id], !follows(s, who.id)))
     else send({ kind: 'who', what, id: who.id })
 }
 
@@ -443,134 +390,15 @@ const ms = (n: number) => n.toFixed(1)
                     @dblclick="resetCard"
                 />
 
-                <section class="side-block cast-block">
-                    <header class="side-head"><PhFootprints :size="14" /> Who is on the map</header>
-
-                    <p v-if="!state.cast.length" class="side-note">Nobody in this timeline has been anywhere yet.</p>
-                    <template v-else>
-                        <!-- Opened from one character's timeline: the list is already only who they meet. -->
-                        <p v-if="state.focus" class="cast-focus">
-                            <PhUserFocus :size="13" />
-                            <span class="focus-name">Around {{ state.focus.name || 'that character' }}</span>
-                            <button class="icon-btn" aria-label="Show everyone on this timeline" data-tip="Show everyone on this timeline" @click="send({ kind: 'unfocus' })">
-                                <PhX :size="11" />
-                            </button>
-                        </p>
-
-                        <div class="search-row">
-                            <PhMagnifyingGlass :size="13" class="search-icon" />
-                            <input v-model="query" placeholder="Find someone…" />
-                            <button v-if="query" class="icon-btn" aria-label="Clear" data-tip="Clear" @click="query = ''">
-                                <PhX :size="12" />
-                            </button>
-                        </div>
-
-                        <div class="cast-tools">
-                            <button class="chip" data-tip="Show everyone" @click="send({ kind: 'follow', ids: null })">All</button>
-                            <button class="chip" data-tip="Show nobody" @click="send({ kind: 'follow', ids: [] })">None</button>
-                            <select :value="state.grouping" class="cast-pick" aria-label="How the list is cut up" data-tip="How the list is cut up" @change="setGrouping">
-                                <option value="none">Flat list</option>
-                                <option value="moving">By who is moving</option>
-                                <option value="family">By family</option>
-                                <option value="faction">By faction</option>
-                            </select>
-                        </div>
-
-                        <!-- Above the carets it works on. -->
-                        <div class="list-head">
-                            <button
-                                v-if="state.grouping !== 'none'"
-                                class="chip"
-                                :data-tip="allFolded ? 'Open every group' : 'Fold every group'"
-                                @click="foldAll"
-                            >
-                                <PhArrowsOutLineVertical v-if="allFolded" :size="12" />
-                                <PhArrowsInLineVertical v-else :size="12" />
-                                {{ allFolded ? 'Open all' : 'Fold all' }}
-                            </button>
-                            <p class="side-note">{{ followCount }} of {{ state.cast.length }} on the map</p>
-                        </div>
-
-                        <ul ref="listEl" class="cast-list">
-                            <template v-for="group in sections" :key="group.key">
-                                <li v-if="group.label" class="cast-group-head">
-                                    <button
-                                        class="icon-btn twisty"
-                                        :aria-label="closed.has(group.key) ? 'Show them' : 'Hide them'"
-                                        :data-tip="closed.has(group.key) ? 'Show them' : 'Hide them'"
-                                        @click="toggleClosed(group.key)"
-                                    >
-                                        <PhCaretRight :size="11" :class="{ open: !closed.has(group.key) }" />
-                                    </button>
-                                    <input
-                                        type="checkbox"
-                                        :checked="groupState(group.members) === 'all'"
-                                        :indeterminate="groupState(group.members) === 'some'"
-                                        :aria-label="`Show all of ${group.label}`"
-                                        :data-tip="`Show all of ${group.label}`"
-                                        @change="follow(group.members.map(p => p.id), groupState(group.members) !== 'all')"
-                                    />
-                                    <span v-if="group.colour" class="place-dot" :style="{ background: group.colour }" />
-                                    <span class="group-name">{{ group.label }}</span>
-                                    <template v-if="group.colour">
-                                        <!-- The picker itself, unseen over the pencil, so it opens where it was clicked. -->
-                                        <label class="icon-btn colour-btn" :data-tip="`Colour ${group.label} on the map and in the relations window`">
-                                            <PhPencilSimple :size="11" />
-                                            <input
-                                                type="color"
-                                                :aria-label="`Colour ${group.label} on the map and in the relations window`"
-                                                :value="pickerHex(group.colour)"
-                                                @change="send({ kind: 'colour', group: group.label, colour: valueOf($event) })"
-                                            />
-                                        </label>
-                                        <button
-                                            v-if="group.own"
-                                            class="icon-btn"
-                                            :aria-label="`Give ${group.label} back its own colour`"
-                                            :data-tip="`Give ${group.label} back its own colour`"
-                                            @click="send({ kind: 'colour', group: group.label, colour: null })"
-                                        >
-                                            <PhArrowCounterClockwise :size="11" />
-                                        </button>
-                                    </template>
-                                    <span class="pin-count">{{ group.members.length }}</span>
-                                </li>
-                                <!-- The box puts them on the map; the name picks them out. -->
-                                <li
-                                    v-for="who in visible(group)"
-                                    :key="who.id"
-                                    class="cast-row"
-                                    :class="{ nested: !!group.label, on: state.spotlight === who.id, hot: state.hover === who.id }"
-                                    :data-who="who.id"
-                                    @contextmenu.prevent="openMenu($event, who.id)"
-                                    @mouseenter="hover(who.id)"
-                                    @mouseleave="hover(null)"
-                                >
-                                    <input
-                                        type="checkbox"
-                                        :aria-label="isFollowed(who.id) ? 'Take them off the map' : 'Show them on the map'"
-                                        :data-tip="isFollowed(who.id) ? 'Take them off the map' : 'Show them on the map'"
-                                        :checked="isFollowed(who.id)"
-                                        @change="follow([who.id], !isFollowed(who.id))"
-                                    />
-                                    <!-- The second click of a double-click is not a second toggle. -->
-                                    <button
-                                        class="who"
-                                        :data-tip="state.spotlight === who.id
-                                            ? 'Put them back among everyone — double-click to go to them'
-                                            : 'Pick them out on the map — double-click to go to them'"
-                                        @click="$event.detail < 2 && spot(who.id)"
-                                        @dblclick="send({ kind: 'fly', id: who.id })"
-                                    >
-                                        <span class="place-dot" :style="{ background: who.colour }" />
-                                        {{ who.name }}
-                                    </button>
-                                </li>
-                            </template>
-                            <li v-if="!sections.length" class="side-note">Nobody by that name.</li>
-                        </ul>
-                    </template>
-                </section>
+                <CastPeopleList
+                    v-model:query="query"
+                    v-model:closed="closed"
+                    :state="state"
+                    @send="send"
+                    @spot="spot"
+                    @hover="hover"
+                    @menu="openMenu"
+                />
                 </template>
 
                 <!-- The chart whose tab is up, over the people followed: the range if one is open, else the whole story. -->
@@ -718,14 +546,6 @@ const ms = (n: number) => n.toFixed(1)
     gap: 14px;
 }
 
-// A zero basis: the list takes what the card leaves. Sized by its content it shared every drag
-// with the card, which then moved half as far as the pointer.
-.cast-block {
-    flex: 1 1 0;
-
-    .cast-list { flex: 1 1 auto; min-height: 0; }
-}
-
 .cast-flash {
     display: flex;
     align-items: center;
@@ -741,49 +561,6 @@ const ms = (n: number) => n.toFixed(1)
     .icon-btn { margin-left: auto; }
 }
 
-.cast-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    overflow-y: auto;
-}
-
-.cast-list { position: relative; }
-
-.cast-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 4px 0 2px;
-    border-radius: var(--app-radius-sm, 4px);
-    font-size: 0.8rem;
-    color: var(--app-text, #e2e8f0);
-
-    input { accent-color: var(--app-accent, #6366f1); margin: 0; cursor: pointer; }
-    &.nested { padding-left: 15px; }
-    // Pointed at here or on the map.
-    &.hot { background: color-mix(in srgb, var(--app-accent, #6366f1) 14%, transparent); }
-
-    .who {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 2px 0;
-        border: none;
-        background: none;
-        color: inherit;
-        font: inherit;
-        text-align: left;
-        cursor: pointer;
-
-        &:hover { color: var(--app-accent, #6366f1); }
-    }
-
-    &.on .who { color: var(--app-accent-hover, #818cf8); font-weight: 600; }
-}
-
 // Sits in the gap between the card and the list, so it costs no room.
 .card-grip {
     flex: 0 0 6px;
@@ -794,70 +571,6 @@ const ms = (n: number) => n.toFixed(1)
     transition: background 0.12s ease;
 
     &:hover, &:active { background: var(--app-accent, #6366f1); }
-}
-
-.cast-tools {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-
-    .cast-pick {
-        flex: 1;
-        min-width: 0;
-        padding: 2px 4px;
-        border: 1px solid var(--app-border, #2d3a56);
-        border-radius: var(--app-radius-sm, 4px);
-        background: var(--app-bg, #0f172a);
-        color: var(--app-text, #e2e8f0);
-        font: inherit;
-        font-size: 0.72rem;
-    }
-}
-
-.cast-focus {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    margin: 0;
-    font-size: 0.74rem;
-    color: var(--app-accent, #818cf8);
-
-    .focus-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-
-.cast-group-head {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 5px 0 1px;
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--app-text-dim, #64748b);
-    user-select: none;
-
-    input { accent-color: var(--app-accent, #6366f1); margin: 0; flex-shrink: 0; }
-
-    .group-name {
-        flex: 1;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .colour-btn {
-        position: relative;
-        display: inline-flex;
-
-        input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
-    }
-}
-
-.list-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
 }
 
 .cast-clock {
