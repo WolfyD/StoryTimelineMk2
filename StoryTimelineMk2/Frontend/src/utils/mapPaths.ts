@@ -3,9 +3,23 @@
  * are related; it does not say anybody travelled. A leg that bows says a road — and two people on the
  * same road bowing opposite ways are two people, rather than one line drawn twice.
  *
- * Only geometry lives here. What colour, how faint and how thick is the style table in `MapApp`, and
- * the Konva nodes are its business — this is the arithmetic that wants a test.
+ * Only geometry lives here, and the few sizes both the moment view and a date range draw it at. What
+ * colour, how faint and how thick is the style table in `MapApp`, and the Konva nodes are its business —
+ * this is the arithmetic that wants a test.
  */
+
+/** The tightest ring two characters standing in the same place are fanned onto, in screen pixels. */
+export const FAN_RADIUS = 13
+/** Elbow room each of them gets on that ring once there are enough to need more of it. */
+export const FAN_GAP = 17
+/** How many have to be in one place before it is a gathering worth marking rather than a queue. */
+export const GATHER_MIN = 3
+/** Segments a bowed leg is drawn with. Ten is past the point where the curve shows its corners. */
+export const BOW_STEPS = 10
+/** The biggest a dwell ring gets, in screen pixels — a stay as long as the trail reaches. */
+export const DWELL_MAX = 17
+/** Screen pixels between two strands of one cable. */
+export const STRAND_GAP = 1
 
 export interface Pt {
   x: number
