@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { placeTip, noNativeMenu } from '@/utils/modal'
+import { placeTip, noNativeMenu, reveal } from '@/utils/modal'
 
 describe('placeTip', () => {
   const tip = () => {
@@ -42,5 +42,47 @@ describe('noNativeMenu', () => {
     } finally {
       root.remove()
     }
+  })
+})
+
+describe('reveal', () => {
+  // jsdom lays nothing out, so each box is given its numbers by hand.
+  const box = (el: HTMLElement, top: number, height: number) => {
+    Object.defineProperty(el, 'offsetTop', { value: top })
+    Object.defineProperty(el, 'offsetHeight', { value: height })
+    return el
+  }
+  const list = (scrollTop: number) => {
+    const el = document.createElement('ol')
+    Object.defineProperty(el, 'clientHeight', { value: 100 })
+    el.scrollTop = scrollTop
+    return el
+  }
+  const row = (top: number) => box(document.createElement('li'), top, 20)
+
+  it('scrolls up to a row above, down just far enough for one below, and leaves one in view be', () => {
+    const l = list(50)
+    reveal(l, row(30))
+    expect(l.scrollTop).toBe(30)
+    reveal(l, row(200))
+    expect(l.scrollTop).toBe(120)
+    reveal(l, row(150))
+    expect(l.scrollTop).toBe(120)
+    // Its bottom edge exactly at the list's: in view.
+    reveal(l, row(200))
+    expect(l.scrollTop).toBe(120)
+    // A pixel short of the bottom edge: in view too.
+    reveal(l, row(199))
+    expect(l.scrollTop).toBe(120)
+  })
+
+  it('does nothing without a list or a row', () => {
+    const l = list(40)
+    reveal(null, row(0))
+    reveal(l, null)
+    reveal(l, undefined)
+    // Not an HTML element, so it has no box to scroll to, whatever it says.
+    reveal(l, box(document.createElementNS('http://www.w3.org/2000/svg', 'g') as unknown as HTMLElement, 0, 20))
+    expect(l.scrollTop).toBe(40)
   })
 })

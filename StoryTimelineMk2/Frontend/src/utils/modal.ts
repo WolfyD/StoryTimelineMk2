@@ -162,3 +162,11 @@ export function noNativeMenu(evt: MouseEvent) {
     if ((evt.target as HTMLElement | null)?.closest('input, textarea, select')) return
     evt.preventDefault()
 }
+
+/** Scroll a list just enough to show one of its rows — the list only, never the window round it. */
+export function reveal(list: HTMLElement | null, row: Element | null | undefined) {
+    if (!list || !(row instanceof HTMLElement)) return
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
+        list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight
+}

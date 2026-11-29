@@ -7,17 +7,18 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
     PhArrowCounterClockwise, PhArrowsInLineVertical, PhArrowsLeftRight, PhArrowsOutLineVertical, PhCaretRight, PhChartBarHorizontal, PhClock, PhFlowArrow, PhFootprints,
-    PhGridNine, PhHandshake, PhMagnifyingGlass, PhMagnifyingGlassMinus, PhMapPin, PhMapPinArea, PhPath, PhPencilSimple, PhQuestion, PhRows,
+    PhGridNine, PhHandshake, PhMagnifyingGlass, PhMagnifyingGlassMinus, PhMapPinArea, PhPencilSimple, PhQuestion, PhRows,
     PhSlidersHorizontal, PhSquaresFour, PhTable, PhUserFocus, PhUsers, PhWaveSine, PhX,
 } from '@phosphor-icons/vue'
 import CastCharts from '@/components/CastCharts.vue'
+import CastDetailCard from '@/components/CastDetailCard.vue'
+import CastRangeFacts from '@/components/CastRangeFacts.vue'
 import CastWhoMenu from '@/components/CastWhoMenu.vue'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import HoverTip from '@/components/HoverTip.vue'
 import { BackendAPI, type BridgeMessage } from '@/bridge/api'
 import { failureReporter } from '@/utils/failureReporter'
-import { plural } from '@/utils/plural'
-import { keepOnScreen } from '@/utils/modal'
+import { keepOnScreen, reveal } from '@/utils/modal'
 import {
     clockKey, followSection, isTimed, listSections,
     type CastCommand, type CastGrouping, type CastPerson, type CastPrefs, type CastState, type ChartAsk, type ChartId,
@@ -198,58 +199,24 @@ const spot = (id: string | null) => send({ kind: 'spot', id: id && state.value?.
 /** Point at someone here and their dot swells on the map. */
 const hover = (id: string | null) => send({ kind: 'hover', id })
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-
-/** Scroll a list just enough to show one of its rows — the list only, never the window round it. */
-function reveal(list: HTMLElement | null, row: Element | null | undefined) {
-    if (!list || !(row instanceof HTMLElement)) return
-    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop
-    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
-        list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight
-}
-
 const listEl = ref<HTMLElement | null>(null)
 // Someone clicked on the map: bring their name into view here.
 watch(() => state.value?.spotlight, id => {
     if (id) void nextTick(() => reveal(listEl.value, listEl.value?.querySelector(`[data-who="${CSS.escape(id)}"]`)))
 })
 
-/** A long list of company is the top dozen until asked for the rest. */
-const COMPANY_SHOWN = 12
-const allCompany = ref(false)
-watch(() => state.value?.detail?.id, () => { allCompany.value = false })
-const company = computed(() => {
-    const all = state.value?.detail?.company ?? []
-    return allCompany.value ? all : all.slice(0, COMPANY_SHOWN)
-})
-
-/** The last stop they had reached by the map's clock: the one the stops list keeps in view. */
-const nowStop = computed(() => {
-    const at = state.value?.clock.at ?? 0
-    return state.value?.detail?.stops.reduce((last, s, i) => (s.from <= at ? i : last), -1) ?? -1
-})
-/** Stops outside the range are faint; with no range, the ones still to come are. */
-function faint(s: { from: number; to: number }) {
-    const c = state.value!.clock
-    return c.from !== null ? s.to < c.from || s.from > c.at : s.from > c.at
-}
-const stopsEl = ref<HTMLElement | null>(null)
-watch([() => state.value?.detail?.id, nowStop], () =>
-    void nextTick(() => reveal(stopsEl.value, stopsEl.value?.querySelector('.now'))))
-
 // ── How the window is laid out ─────────────────────────────────────────────────
-// Both per machine, like the sidebar widths (see useSideWidth): about the screen, not the story.
+// Per machine, like the sidebar widths (see useSideWidth): about the screen, not the story.
 
 const CARD_KEY = 'mapCastCardHeight'
-const RANGE_KEY = 'mapCastRangeFolded'
 const HELP_KEY = 'mapCastHelpOpen'
 /** The card's height, dragged by the strip under it. Null is the default: up to half the window. */
 const cardHeight = ref<number | null>(Number(localStorage.getItem(CARD_KEY)) || null)
-const cardEl = ref<HTMLElement | null>(null)
+const cardEl = ref<InstanceType<typeof CastDetailCard> | null>(null)
 
 function resizeCard(e: PointerEvent) {
     const grip = e.currentTarget as HTMLElement
-    const card = cardEl.value
+    const card = cardEl.value?.$el as HTMLElement | undefined
     if (!card) return
     grip.setPointerCapture(e.pointerId)
     const top = card.getBoundingClientRect().top
@@ -267,9 +234,6 @@ function resetCard() {
     cardHeight.value = null
     localStorage.removeItem(CARD_KEY)
 }
-
-const rangeFolded = ref(localStorage.getItem(RANGE_KEY) === '1')
-watch(rangeFolded, f => localStorage.setItem(RANGE_KEY, f ? '1' : '0'))
 
 /** "How to read this" under a chart: opened or folded for every chart at once. */
 const helpOpen = ref(localStorage.getItem(HELP_KEY) === '1')
@@ -457,95 +421,19 @@ const ms = (n: number) => n.toFixed(1)
                 </div>
 
                 <template v-if="tab === 'people'">
-                <!-- A range, said in words: the map shows the shape, this says the numbers. -->
-                <section v-if="state.facts" class="side-block range-block">
-                    <button class="side-head fold-head" :aria-expanded="!rangeFolded" @click="rangeFolded = !rangeFolded">
-                        <PhCaretRight :size="11" class="fold-caret" :class="{ open: !rangeFolded }" />
-                        <PhPath :size="14" /> In this range
-                    </button>
-                    <template v-if="!rangeFolded">
-                    <p v-if="!state.facts.trips" class="side-note">Nobody shown moved between places here.</p>
-                    <template v-else>
-                        <p class="range-line">
-                            {{ plural(state.facts.moved, 'person', 'people') }} travelled,
-                            {{ plural(state.facts.trips, 'journey') }}
-                            along {{ plural(state.facts.roads, 'road') }}
-                        </p>
-                        <p v-if="state.facts.busiest" class="range-line">
-                            Busiest: {{ state.facts.busiest.text }}
-                            <span class="pin-count">{{ state.facts.busiest.people }}</span>
-                        </p>
-                        <p v-if="state.facts.faint" class="side-note">
-                            +{{ plural(state.facts.faint, 'minor road') }} drawn faint
-                        </p>
-                        <p v-if="state.facts.parties.length" class="range-line" data-tip="People who made every journey of the range together">
-                            Together: {{ state.facts.parties.join(' · ') }}
-                        </p>
-                    </template>
-                    <p v-if="state.facts.stay" class="range-line">
-                        Longest stay: {{ state.facts.stay.text }}, {{ state.facts.stay.long }}
-                    </p>
-                    <p v-for="m in state.facts.meetings" :key="m.text" class="range-line">
-                        Met at {{ m.text }} <span class="pin-count">{{ m.n }}</span>
-                    </p>
-                    </template>
-                </section>
+                <CastRangeFacts v-if="state.facts" :facts="state.facts" />
 
-                <!-- The one picked out: where they are, where they have been, how far, and with whom. -->
-                <section
+                <CastDetailCard
                     v-if="state.detail"
                     ref="cardEl"
-                    class="side-block who-block"
                     :style="cardHeight ? { height: `${cardHeight}px`, maxHeight: 'none' } : undefined"
-                >
-                    <header class="who-head">
-                        <span class="place-dot" :style="{ background: state.detail.colour }" />
-                        <span class="who-name">{{ state.detail.name }}</span>
-                        <button class="icon-btn" aria-label="Put them back among everyone" data-tip="Put them back among everyone" @click="spot(null)">
-                            <PhX :size="12" />
-                        </button>
-                    </header>
-                    <p class="who-now">{{ state.detail.now.text }}</p>
-                    <p v-if="state.detail.now.why" class="side-note">{{ state.detail.now.why }}</p>
-                    <p class="range-line">
-                        <span class="who-label">{{ state.clock.from !== null ? 'In this range' : 'In all' }}:</span>
-                        {{ count(state.detail.trips, 'journey') }}, {{ count(state.detail.places, 'place') }}<template v-if="state.detail.trips">, {{ state.detail.road }} on the road</template>
-                        <template v-if="state.detail.distance">, {{ state.detail.distance }}</template>
-                    </p>
-                    <div v-if="state.detail.company.length" class="who-company">
-                        <span class="who-label"><PhUsers :size="12" /> Most often with</span>
-                        <button
-                            v-for="c in company"
-                            :key="c.id"
-                            class="chip"
-                            :class="{ hot: state.hover === c.id }"
-                            :data-tip="`${count(c.n, 'event')} together — pick them out`"
-                            @click="spot(c.id)"
-                            @mouseenter="hover(c.id)"
-                            @mouseleave="hover(null)"
-                        >
-                            <span class="place-dot" :style="{ background: c.colour }" /> {{ c.name }}
-                            <span class="pin-count">{{ c.n }}</span>
-                        </button>
-                        <button v-if="company.length < state.detail.company.length" class="chip" @click="allCompany = true">
-                            +{{ state.detail.company.length - company.length }} more
-                        </button>
-                    </div>
-                    <span class="who-label"><PhMapPin :size="12" /> {{ count(state.detail.stops.length, 'stop') }}</span>
-                    <ol ref="stopsEl" class="who-stops">
-                        <li v-for="(s, i) in state.detail.stops" :key="i">
-                            <button
-                                :class="{ now: i === nowStop, faint: faint(s) }"
-                                :data-tip="`${s.event} — set the map's clock here`"
-                                @click="send({ kind: 'clock', at: s.from })"
-                            >
-                                <span class="stop-date">{{ s.date }}</span>
-                                <span class="stop-place">{{ s.place }}</span>
-                                <span class="stop-event">{{ s.event }}</span>
-                            </button>
-                        </li>
-                    </ol>
-                </section>
+                    :detail="state.detail"
+                    :clock="state.clock"
+                    :hover="state.hover"
+                    @spot="spot"
+                    @hover="hover"
+                    @clock="at => send({ kind: 'clock', at })"
+                />
                 <!-- Between the card and the list, so the reader decides which gets the room. -->
                 <div
                     v-if="state.detail"
@@ -809,6 +697,7 @@ const ms = (n: number) => n.toFixed(1)
 
 <style scoped lang="scss">
 @use '@/styles/mapShared';
+@use '@/styles/castShared';
 
 // The same look as the map's sidebar it came out of, so the two read as one thing on two screens.
 .cast-root {
@@ -829,25 +718,12 @@ const ms = (n: number) => n.toFixed(1)
     gap: 14px;
 }
 
-.range-block { flex: 0 0 auto; }
-
 // A zero basis: the list takes what the card leaves. Sized by its content it shared every drag
 // with the card, which then moved half as far as the pointer.
 .cast-block {
     flex: 1 1 0;
 
     .cast-list { flex: 1 1 auto; min-height: 0; }
-}
-
-.side-head {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    margin: 0;
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--app-text-dim, #64748b);
 }
 
 .cast-flash {
@@ -865,15 +741,6 @@ const ms = (n: number) => n.toFixed(1)
     .icon-btn { margin-left: auto; }
 }
 
-.range-line { margin: 0 0 3px; font-size: 0.78rem; }
-
-.pin-count {
-    margin-left: auto;
-    flex-shrink: 0;
-    font-size: 0.7rem;
-    color: var(--app-text-dim, #4a6080);
-}
-
 .cast-list {
     list-style: none;
     margin: 0;
@@ -881,7 +748,7 @@ const ms = (n: number) => n.toFixed(1)
     overflow-y: auto;
 }
 
-.cast-list, .who-stops { position: relative; }
+.cast-list { position: relative; }
 
 .cast-row {
     display: flex;
@@ -917,17 +784,6 @@ const ms = (n: number) => n.toFixed(1)
     &.on .who { color: var(--app-accent-hover, #818cf8); font-weight: 600; }
 }
 
-.who-block {
-    flex: 0 1 auto;
-    max-height: 50%;
-    // The stops list gives way first; past its floor, the whole panel scrolls.
-    overflow-y: auto;
-    padding: 7px 8px;
-    border: 1px solid var(--app-border, #2d3a56);
-    border-radius: var(--app-radius-sm, 4px);
-    gap: 5px;
-}
-
 // Sits in the gap between the card and the list, so it costs no room.
 .card-grip {
     flex: 0 0 6px;
@@ -938,101 +794,6 @@ const ms = (n: number) => n.toFixed(1)
     transition: background 0.12s ease;
 
     &:hover, &:active { background: var(--app-accent, #6366f1); }
-}
-
-.fold-head {
-    padding: 0;
-    border: none;
-    background: none;
-    font-family: inherit;
-    cursor: pointer;
-
-    &:hover { color: var(--app-text, #e2e8f0); }
-
-    .fold-caret { transition: transform 0.14s; }
-    .fold-caret.open { transform: rotate(90deg); }
-}
-
-.who-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.85rem;
-    font-weight: 600;
-
-    .who-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-
-.who-now { margin: 0; font-size: 0.8rem; }
-
-.who-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 0.68rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--app-text-dim, #64748b);
-}
-
-.who-company {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 3px;
-
-    .who-label { flex-basis: 100%; }
-}
-
-.chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-    padding: 2px 7px;
-    border: 1px solid var(--app-border, #2d3a56);
-    border-radius: var(--app-radius-sm, 4px);
-    background: var(--app-bg, #0f172a);
-    color: var(--app-text-muted, #94a3b8);
-    font: inherit;
-    font-size: 0.72rem;
-    cursor: pointer;
-
-    &:hover, &.hot { color: var(--app-text, #e2e8f0); border-color: var(--app-accent, #6366f1); }
-    .pin-count { margin-left: 2px; }
-}
-
-.who-stops {
-    flex: 1 1 auto;
-    min-height: 48px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    overflow-y: auto;
-
-    button {
-        display: flex;
-        gap: 8px;
-        width: 100%;
-        padding: 2px 4px;
-        border: none;
-        border-radius: var(--app-radius-sm, 4px);
-        background: none;
-        color: var(--app-text, #e2e8f0);
-        font: inherit;
-        font-size: 0.74rem;
-        text-align: left;
-        white-space: nowrap;
-        cursor: pointer;
-
-        &:hover { background: var(--app-surface-high, #1e293b); }
-        &.faint { opacity: 0.45; }
-        &.now { box-shadow: inset 2px 0 #fbbf24; background: color-mix(in srgb, #fbbf24 10%, transparent); }
-    }
-
-    .stop-date { flex-shrink: 0; color: var(--app-text-muted, #94a3b8); font-variant-numeric: tabular-nums; }
-    .stop-place { flex-shrink: 0; }
-    .stop-event { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--app-text-dim, #64748b); }
 }
 
 .cast-tools {

@@ -281,8 +281,8 @@ The shell keeps BaseModal, ConfirmModal, SwatchEditorModal and LodMaskModal.
 | Piece | ~Lines | Reuses |
 | --- | --- | --- |
 | `components/CastPeopleList.vue` | 315 | — |
-| `components/CastDetailCard.vue` | 250 | — |
-| `components/CastRangeFacts.vue` | 40 | — |
+| ~~`components/CastDetailCard.vue`~~ done 5c (2026-11-29), 171 lines: the one picked out — where they are and why, the journeys and distance over the story or the range, a dozen of their company until asked for the rest, and every stop, the one reached kept in view, each setting the clock. It emits `spot`, `hover` and `clock` for the page to send on; its height is set on it from outside, since the grip that drags it is the page's. `count` gave way to `plural`, and `reveal` moved to `utils/modal.ts` for it and the list. The headings, lines, counts and chips it shares with the page are `styles/castShared.scss`. 17 tests | 250 | `plural`, `reveal` |
+| ~~`components/CastRangeFacts.vue`~~ done 5c (2026-11-29), 71 lines: the range in words, with its fold and the fold's per-machine memory (`mapCastRangeFolded`) moved in with it. 6 tests. With the card: MapCastApp 1,236 → 997; all 65 mutations caught once four gaps were covered (a stop starting on the clock's moment, a range from 0, and `reveal` a pixel short of the edge and on a non-HTML row) | 40 | `plural` |
 | `composables/useCastChartTabs.ts` | 75, plus `CHARTS`/`CHART_HELP` 70 | `useMenu` for `openPick`, `isTimed` |
 | `components/MapCastSettings.vue` | 130 | — |
 | `components/CastWhoMenu.vue` | 90 | shared with MapApp 4,793–4,814; `keepOnScreen` |

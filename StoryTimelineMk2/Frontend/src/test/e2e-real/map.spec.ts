@@ -55,6 +55,43 @@ async function call<T>(page: Page, action: string, payload: unknown): Promise<T>
 
 const crumbs = (map: Page) => map.locator('.crumbs .crumb')
 
+/** The map clock's controls. The date is the button's first span; the rest are unseen sizers. */
+const clockControls = (map: Page) => ({
+  date: map.locator('.date-btn > span:first-child'),
+  year: map.locator('[aria-label="Year"]'),
+  next: map.locator('[aria-label="On to the next thing that happens (→)"]'),
+  back: map.locator('[aria-label="Back to the previous thing that happened (←)"]'),
+})
+
+/**
+ * A picture, an inn and a fort on a map just made, and three events at them: arriving at the inn in
+ * 1000, a siege at the fort in 1004, leaving the inn in 1010. Whole years, so the dates read the same
+ * whatever calendar the seed's timeline has. `who`, if given, is at all three. Each event's id goes
+ * into `items` as it is made, for the test's `finally` to delete.
+ */
+async function stockClockMap(page: Page, mapId: string, timelineId: number, items: string[], who?: string): Promise<void> {
+  await call(page, 'SetMapPictureFromPath', { mapId, path: path.resolve('../Resources/title.png') })
+  const pin = async (Name: string, X: number) =>
+    (await call<{ location: { Id: string } }>(page, 'SaveLocation', { MapId: mapId, Name, X, Y: 0.5 })).location.Id
+  const inn = await pin('E2E Inn', 0.3)
+  const fort = await pin('E2E Fort', 0.7)
+  for (const [Title, year, LocationId] of [['E2E Arrive', 1000, inn], ['E2E Siege', 1004, fort], ['E2E Leave', 1010, inn]] as const) {
+    const Id = crypto.randomUUID()
+    items.push(Id)
+    await call(page, 'SaveItem', {
+      item: {
+        Id, Title, TypeId: 1, TimelineId: timelineId, LocationId,
+        Year: year, EndYear: year, AbsoluteStart: year, AbsoluteEnd: year,
+        Description: '', Content: '', BookTitle: '', Chapter: '', Page: '', Color: '#6366f1', ItemNotes: '',
+        CreationGranularity: 3, Importance: 5, MinLodLevel: 3, LodVisibilityMask: 255, ShowTitle: true, ShowInNotes: true,
+      },
+      tagNames: [],
+      characterAppearances: who ? [{ CharacterId: who, Role: null, AutoDetected: false, MentionedOnly: false }] : [],
+      storyRefs: [], chapterRefs: [],
+    })
+  }
+}
+
 /** What `GetMaps` sends back, as far as these tests read it. */
 type MapRow = {
   Id: string; ScaleFraction: number; ScaleLength: number; ScaleUnit: string; CompassX: number; CompassY: number
@@ -275,35 +312,14 @@ test.describe('Map window — real backend', () => {
     const made = (await call<{ map: { Id: string } }>(map, 'SaveMap', { TimelineId: timelineId, Name: 'E2E Clock' })).map
     const items: string[] = []
     try {
-      await call(map, 'SetMapPictureFromPath', { mapId: made.Id, path: path.resolve('../Resources/title.png') })
-      const pin = async (Name: string, X: number) =>
-        (await call<{ location: { Id: string } }>(map, 'SaveLocation', { MapId: made.Id, Name, X, Y: 0.5 })).location.Id
-      const inn = await pin('E2E Inn', 0.3)
-      const fort = await pin('E2E Fort', 0.7)
-      // Whole years, so the dates read the same whatever calendar the seed's timeline has.
-      for (const [Title, year, LocationId] of [['E2E Arrive', 1000, inn], ['E2E Siege', 1004, fort], ['E2E Leave', 1010, inn]] as const) {
-        const Id = crypto.randomUUID()
-        items.push(Id)
-        await call(map, 'SaveItem', {
-          item: {
-            Id, Title, TypeId: 1, TimelineId: timelineId, LocationId,
-            Year: year, EndYear: year, AbsoluteStart: year, AbsoluteEnd: year,
-            Description: '', Content: '', BookTitle: '', Chapter: '', Page: '', Color: '#6366f1', ItemNotes: '',
-            CreationGranularity: 3, Importance: 5, MinLodLevel: 3, LodVisibilityMask: 255, ShowTitle: true, ShowInNotes: true,
-          },
-          tagNames: [], characterAppearances: [], storyRefs: [], chapterRefs: [],
-        })
-      }
+      await stockClockMap(map, made.Id, timelineId, items)
       await closeWindow(map)
       await call(tl, 'OpenMapWindow', { timelineId, mapId: made.Id })
       map = await waitForNewPage(appContext, 'map', 15_000, pageErrors)
       await expect(map.locator('.map-stage canvas').first()).toBeVisible({ timeout: 15_000 })
 
-      // The date is the button's first span; the rest are unseen sizers.
-      const date = map.locator('.date-btn > span:first-child')
       const count = map.locator('.time-count > span:first-child')
-      const next = map.locator('[aria-label="On to the next thing that happens (→)"]')
-      const back = map.locator('[aria-label="Back to the previous thing that happened (←)"]')
+      const { date, year, next, back } = clockControls(map)
 
       await map.locator('.tool', { hasText: 'Time' }).click()
       await expect(date).toHaveText('1000')
@@ -321,7 +337,6 @@ test.describe('Map window — real backend', () => {
 
       // A typed date goes there; one outside the story goes as far as it runs and says so.
       await date.click()
-      const year = map.locator('[aria-label="Year"]')
       await expect(year).toBeFocused()
       await year.fill('1000')
       await year.press('Enter')
@@ -372,6 +387,64 @@ test.describe('Map window — real backend', () => {
     // The map answers the cast's hello: "Waiting for the map…" gives way to the clock's state.
     await expect(cast.locator('.side-note', { hasText: "The map's clock is off" })).toBeVisible({ timeout: 10_000 })
     await closeWindow(cast)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('Who is where lists who walks the clock, picks one out, and says a range in words', async ({ appContext, pageErrors }) => {
+    const timelineId = Number(new URL(map.url()).searchParams.get('timelineId'))
+    const made = (await call<{ map: { Id: string } }>(map, 'SaveMap', { TimelineId: timelineId, Name: 'E2E Cast' })).map
+    const who = crypto.randomUUID()
+    const items: string[] = []
+    let cast: Page | null = null
+    try {
+      await call(map, 'SaveCharacter', { Id: who, FirstName: 'E2E', LastName: 'Wanderer', TimelineId: timelineId })
+      await stockClockMap(map, made.Id, timelineId, items, who)
+      await closeWindow(map)
+      await call(tl, 'OpenMapWindow', { timelineId, mapId: made.Id })
+      map = await waitForNewPage(appContext, 'map', 15_000, pageErrors)
+      await expect(map.locator('.map-stage canvas').first()).toBeVisible({ timeout: 15_000 })
+      const { date, year } = clockControls(map)
+
+      // With someone to show, turning Time on opens the window by itself.
+      await map.locator('.tool', { hasText: 'Time' }).click()
+      await expect(date).toHaveText('1000')
+      cast = await waitForNewPage(appContext, 'mapCast', 15_000, pageErrors)
+      const name = cast.locator('.cast-row .who', { hasText: 'E2E Wanderer' })
+      await expect(name).toBeVisible({ timeout: 10_000 })
+      await expect(cast.locator('.cast-clock')).toContainText('1000')
+
+      // Picked out: where they have been, and a stop sets the map's clock there.
+      await name.click()
+      const card = cast.locator('.who-block')
+      await expect(card.locator('.who-name')).toHaveText('E2E Wanderer')
+      await expect(card).toContainText('In all: 2 journeys, 2 places')
+      const stops = card.locator('.who-stops button')
+      await expect(stops).toHaveCount(3)
+      await expect(stops.nth(1)).toContainText('E2E Fort')
+      await stops.nth(1).click()
+      await expect(date).toHaveText('1004')
+      await expect(stops.nth(1)).toHaveClass(/\bnow\b/)
+
+      // A range over the whole story, said in words, and the card counts over it.
+      await map.locator('[aria-label^="Open a date range"]').click()
+      await date.last().click()
+      await year.fill('1010')
+      await year.press('Enter')
+      await date.first().click()
+      await year.fill('1000')
+      await year.press('Enter')
+      await expect(cast.locator('.range-block')).toContainText('1 person travelled, 2 journeys')
+      await expect(card).toContainText('In this range:')
+
+      // Put back among everyone: the card goes.
+      await card.locator('.who-head button').click()
+      await expect(card).toHaveCount(0)
+    } finally {
+      if (cast) await closeWindow(cast)
+      for (const id of items) await call(map, 'DeleteItem', { itemId: id }).catch(() => {})
+      await call(map, 'DeleteCharacter', { id: who }).catch(() => {})
+      await call(map, 'DeleteMap', { mapId: made.Id }).catch(() => {})
+    }
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 })

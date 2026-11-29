@@ -1,0 +1,40 @@
+// The cast window's headings, lines of numbers, counts and chips: the page, its picked-out card and its
+// range facts all use them, so each pulls them in.
+
+.side-head {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--app-text-dim, #64748b);
+}
+
+.range-line { margin: 0 0 3px; font-size: 0.78rem; }
+
+.pin-count {
+    margin-left: auto;
+    flex-shrink: 0;
+    font-size: 0.7rem;
+    color: var(--app-text-dim, #4a6080);
+}
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    padding: 2px 7px;
+    border: 1px solid var(--app-border, #2d3a56);
+    border-radius: var(--app-radius-sm, 4px);
+    background: var(--app-bg, #0f172a);
+    color: var(--app-text-muted, #94a3b8);
+    font: inherit;
+    font-size: 0.72rem;
+    cursor: pointer;
+
+    &:hover, &.hot { color: var(--app-text, #e2e8f0); border-color: var(--app-accent, #6366f1); }
+    .pin-count { margin-left: 2px; }
+}
