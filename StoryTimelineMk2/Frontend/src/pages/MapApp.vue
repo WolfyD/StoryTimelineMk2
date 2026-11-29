@@ -57,7 +57,8 @@ import {
     arc, bundleLegs, dwellRadius, fanRadius, leanOf, sideways, strandOffsets, strandWeight, type LegIn,
 } from '@/utils/mapPaths'
 import { personFacts, summarise, type CompanyStop, type Lane, type RangeSummary } from '@/utils/mapSummary'
-import { buildChart, type ChartJob, type ChartWords } from '@/utils/mapCharts'
+import type { ChartJob, ChartWords } from '@/utils/mapCharts'
+import { useCastLink, type MapCastCommand } from '@/composables/useCastLink'
 import { parseCalendarConfig } from '@/utils/calendarDef'
 import { categoryColor } from '@/utils/relationsGraph'
 import {
@@ -65,8 +66,8 @@ import {
 } from '@/utils/timelineLayout'
 import { groupCast, kinGroups, kinNames, type CastGroup } from '@/utils/castGroups'
 import {
-    clockKey, followSection, type CastCommand, type CastDetail, type ClockKey, type CastGrouping, type CastPrefs, type CastState,
-    type ChartAsk, type ChartId, type ChartState, type RangeFacts, type WhoAction,
+    clockKey, followSection, type CastDetail, type ClockKey, type CastGrouping, type CastPrefs, type CastState,
+    type ChartAsk, type ChartId, type RangeFacts, type WhoAction,
 } from '@/utils/mapCast'
 import { keepOnScreen, noNativeMenu, placeTip } from '@/utils/modal'
 import { pngOf, copyPng, downloadPng } from '@/utils/imageExport'
@@ -411,7 +412,6 @@ function onBridgeMessage(data: BridgeMessage) {
 onBeforeUnmount(() => {
     stopListening?.()
     stopCastListening?.()
-    window.clearTimeout(castTimer)
     cancelAnimationFrame(summaryFrame)
     pausePlay()
 })
@@ -2647,54 +2647,17 @@ function castSnapshot(): CastState {
     }
 }
 
-/** How often the window hears about a running clock: a list re-sorting itself every frame is noise. */
-const CAST_SEND_MS = 150
-let castTimer = 0
 /**
- * Whether there is a cast window to talk to: its hello says it is, the host says when it closes. The
- * snapshot goes to every open page, so a clock playing with nobody listening is not worth sending.
+ * What the chart the window has up is worked out from: the people followed, over the range while one is
+ * open and the whole story otherwise. Null while there is no clock, no map, or no time on it.
  */
-let castOpen = false
-/** Closed by the reader while the clock ran, so turning the clock on stops opening it. Until it says hello again. */
-let castDismissed = false
-
-function sendCast() {
-    window.clearTimeout(castTimer)
-    castTimer = 0
-    if (!castOpen) return
-    BackendAPI.MapCast(castSnapshot()).catch(ex => failed('Could not update the cast window', ex))
-}
-
-/** Trailing: whatever changed in the meantime goes out with the one send. */
-function queueCast() {
-    if (castOpen && !castTimer) castTimer = window.setTimeout(sendCast, CAST_SEND_MS)
-}
-
-watch([
-    timeOn, cast, following, grouping, focusId, sideColours, groupColours, rangeSummary, now, window0, web,
-    movement, trailPercent, flight, descentFade, roadsShown, placesShow, spotlight, hovered, spotStops,
-], queueCast)
-
-// ── The cast window's charts ───────────────────────────────────────────────────
-
-/** The chart tab the cast window has up: nobody looking, nothing worked out. */
-const chartOpen = ref<ChartId | null>(null)
-/** What that chart was asked about beyond the cast: a place, or two people. */
-const chartAsk = ref<ChartAsk>({})
-
-/**
- * What the open chart is worked out from: the people followed, over the range while one is open and the
- * whole story otherwise. A computed of the inputs only, like `summaryJob`: the chart itself waits for the
- * send, so a playing clock does not work it out on every frame.
- */
-const chartJob = computed<ChartJob | null>(() => {
-    const id = chartOpen.value
+function chartJobOf(id: ChartId, ask: ChartAsk): ChartJob | null {
     const map = current.value
     const at = span.value
-    if (!id || !timeOn.value || !map || !at) return null
+    if (!timeOn.value || !map || !at) return null
     return {
         id,
-        ask: chartAsk.value,
+        ask,
         map,
         lo: rangeOn.value ? window0.value : at.min,
         hi: rangeOn.value ? now.value : at.max,
@@ -2708,44 +2671,22 @@ const chartJob = computed<ChartJob | null>(() => {
         // Read only by the one chart that starts from them, so picking someone out redraws no other.
         spotlight: id === 'apart' ? spotlight.value : null,
     }
-})
+}
 
 const chartWords: ChartWords = { date: dateOf, long: howLong, leg: (a, b) => legLength.value(a, b) }
-let chartTimer = 0
-/** Whether the chart in the window is for a range the handles have since left. */
-let chartStale = false
-
-/** As often as the list at most, and not at all while the handles are held — see `queueSummary`. */
-function queueChart() {
-    if (holding.value) {
-        chartStale = true
-        return
-    }
-    if (!chartTimer) chartTimer = window.setTimeout(sendChart, CAST_SEND_MS)
-}
-
-function sendChart() {
-    window.clearTimeout(chartTimer)
-    chartTimer = 0
-    const job = chartJob.value
-    if (!job || !castOpen) return
-    // A hand came down on the scrubber while this one was waiting to go.
-    if (holding.value) return queueChart()
-    let chart: ChartState
-    try {
-        chart = buildChart(job, chartWords)
-    } catch (ex) {
-        return failed('Could not work the chart out', ex)
-    }
-    BackendAPI.MapCast(chart).catch(ex => failed('Could not send the chart to the cast window', ex))
-}
-
-watch(chartJob, queueChart)
-watch(holding, held => {
-    if (held || !chartStale) return
-    chartStale = false
-    queueChart()
+const { queueCast, onCastMessage, openCastWindow } = useCastLink({
+    timelineId, timeOn, holding, hasCast: () => cast.value.length > 0,
+    snapshot: castSnapshot, chartJob: chartJobOf, chartWords,
+    command: castCommand,
+    // A window shut with a name under the pointer never says it left.
+    closed: () => { hovered.value = null },
+    say, failed,
 })
+
+watch([
+    timeOn, cast, following, grouping, focusId, sideColours, groupColours, rangeSummary, now, window0, web,
+    movement, trailPercent, flight, descentFade, roadsShown, placesShow, spotlight, hovered, spotStops,
+], queueCast)
 
 /** A click on a chart: the clock to there. A window keeps its length and slides with it. */
 function setClock(at: number) {
@@ -2759,30 +2700,15 @@ function setClock(at: number) {
     rangeFrom.value = now.value - len
 }
 
-function onCastMessage(data: BridgeMessage) {
-    // A window shut with a name under the pointer never says it left.
-    if (data?.action === 'MapCastClosed') {
-        // Shut by hand with the clock still on: it stays shut until asked for, not back on the next toggle.
-        if (timeOn.value) castDismissed = true
-        castOpen = false
-        chartOpen.value = null
-        hovered.value = null
-    }
-    if (data?.action !== 'MapCast') return
-    const m = data.payload as CastCommand | CastState | ChartState
-    switch (m?.kind) {
-        // A window just opened starts on its people tab.
-        case 'hello': castOpen = true; castDismissed = false; chartOpen.value = null; sendCast(); break
+/** What the cast window asks the map to do. */
+function castCommand(m: MapCastCommand) {
+    switch (m.kind) {
         case 'follow': following.value = m.ids ? new Set(m.ids) : null; break
         case 'group': grouping.value = m.grouping; break
         case 'colour': setGroupColour(m.group, m.colour); break
         case 'unfocus': focusId.value = null; break
         case 'who': doForWho(m.what, m.id); break
         case 'prefs': setPrefs(m.prefs); break
-        case 'tab':
-            chartOpen.value = m.tab === 'people' ? null : m.tab
-            chartAsk.value = m.ask ?? {}
-            break
         case 'clock': setClock(m.at); break
         case 'spot':
             // Picked out has to be drawn: someone not followed is followed first.
@@ -2794,24 +2720,6 @@ function onCastMessage(data: BridgeMessage) {
         case 'fly': flyToWho(m.id).catch(ex => failed('Could not go to them', ex)); break
     }
 }
-
-function openCastWindow(activate: boolean) {
-    BackendAPI.OpenMapCastWindow(timelineId, activate)
-        .then(r => {
-            // In a browser, opened with no click behind it: pop-ups need one.
-            if (r?.status === 'blocked') say('The browser held back the Who is where window — the people button opens it.', 8000)
-        })
-        .catch(ex => failed('Could not open the cast window', ex))
-}
-
-// It comes and goes with the clock. Nobody to list is no reason for a window.
-watch(timeOn, on => {
-    if (on) {
-        if (cast.value.length && !castDismissed) openCastWindow(false)
-    } else {
-        BackendAPI.CloseMapCastWindow().catch(ex => failed('Could not close the cast window', ex))
-    }
-})
 
 /** Measure from where the menu was opened — or to there, if one end is already down. */
 function measureHere() {
