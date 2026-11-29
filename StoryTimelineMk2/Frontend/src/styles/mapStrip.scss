@@ -1,0 +1,89 @@
+// The map's buttons and the small inputs in its strips: the top bar, the editing strips, the nav pad
+// and the clock dock all use them, so MapApp and MapClockDock both pull them in.
+
+.tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: var(--app-radius-sm, 4px);
+    border: 1px solid var(--app-border, #2d3a56);
+    background: transparent;
+    color: var(--app-text-muted, #94a3b8);
+    font-size: 0.75rem;
+    cursor: pointer;
+    transition: color 0.14s, background 0.14s, border-color 0.14s;
+
+    &:hover:not(:disabled) { color: var(--app-text, #e2e8f0); }
+    &:disabled { opacity: 0.4; cursor: default; }
+
+    &.active {
+        color: var(--app-accent-hover, #818cf8);
+        border-color: var(--app-accent, #6366f1);
+        background: color-mix(in srgb, var(--app-accent, #6366f1) 14%, transparent);
+    }
+
+    &.danger:hover { color: #fecaca; border-color: #7f1d1d; background: #7f1d1d33; }
+}
+
+// These sit on top of a picture that can be any colour, so the contrast has to come from the button
+// itself: a near-opaque chip, a bright icon on it, and a shadow to lift it off a pale map.
+.nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--app-border, #2d3a56) 65%, #fff);
+    background: color-mix(in srgb, var(--app-surface, #0c1524) 96%, transparent);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 55%);
+    color: var(--app-text, #e2e8f0);
+    cursor: pointer;
+    transition: color 0.14s, border-color 0.14s, background 0.14s;
+
+    &:hover {
+        color: #fff;
+        background: var(--app-accent, #6366f1);
+        border-color: var(--app-accent-hover, #818cf8);
+    }
+
+    &:active { transform: translateY(1px); }
+
+    // A toggle that is on says so, the way the ruler and the ⓘ do.
+    &.on {
+        color: #fff;
+        background: var(--app-accent, #6366f1);
+        border-color: var(--app-accent-hover, #818cf8);
+    }
+
+    // Straightening a map that is already straight: still there, so the row never changes shape.
+    &:disabled {
+        opacity: 0.4;
+        cursor: default;
+
+        &:hover {
+            color: var(--app-text, #e2e8f0);
+            background: color-mix(in srgb, var(--app-surface, #0c1524) 96%, transparent);
+            border-color: color-mix(in srgb, var(--app-border, #2d3a56) 65%, #fff);
+        }
+    }
+}
+
+.strip-value { color: var(--app-text, #e2e8f0); font-weight: 600; font-size: 0.82rem; }
+
+.strip-num, .strip-unit {
+    border: 1px solid var(--app-border, #2d3a56);
+    border-radius: var(--app-radius-sm, 4px);
+    background: var(--app-bg, #0f172a);
+    color: var(--app-text, #e2e8f0);
+    font-family: inherit;
+    font-size: 0.74rem;
+    padding: 2px 5px;
+    outline: none;
+
+    &:focus { border-color: var(--app-accent, #6366f1); }
+}
+
+.strip-num { width: 62px; }
+.strip-unit { width: 92px; }
