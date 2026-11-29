@@ -90,6 +90,14 @@ class Node {
         return out
     }
     findOne(sel: string) { return this.find(sel)[0] }
+    /** Last of its parent's children, which is what drawing on top of the rest means. */
+    moveToTop() {
+        if (this.parent) {
+            this.parent.children = this.parent.children.filter((c: any) => c !== this.self)
+            this.parent.children.push(this.self)
+        }
+        return this.self
+    }
     position(p?: { x: number; y: number }) {
         if (!p) return { x: this.attrs.x, y: this.attrs.y }
         this.attrs.x = p.x
@@ -154,8 +162,15 @@ const linear = (t: number, b: number, c: number, d: number) => b + (c * t) / d
 export const Konva = {
     Stage: kind('Stage'), Layer: kind('Layer'), Group: kind('Group'), Circle: kind('Circle'),
     Rect: kind('Rect'), Line: kind('Line'), Text: kind('Text'), Shape: kind('Shape'), Arc: kind('Arc'),
-    Image: kind('Image'), Label: kind('Label'), Tag: kind('Tag'),
+    Image: kind('Image'), Label: kind('Label'), Tag: kind('Tag'), Star: kind('Star'),
     Animation,
     Tween: class { play() {} destroy() {} },
     Easings: { EaseInOut: linear, EaseOut: linear },
+    /** `#rrggbb` only; anything else is a colour Konva could not read. */
+    Util: {
+        colorToRGBA(c: string) {
+            const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c)
+            return m ? { r: parseInt(m[1]!, 16), g: parseInt(m[2]!, 16), b: parseInt(m[3]!, 16), a: 1 } : undefined
+        },
+    },
 }
