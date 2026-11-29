@@ -270,6 +270,98 @@ test.describe('Map window — real backend', () => {
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 
+  test('the clock steps, plays, takes a typed date and opens a range over what happened where', async ({ appContext, pageErrors }) => {
+    const timelineId = Number(new URL(map.url()).searchParams.get('timelineId'))
+    const made = (await call<{ map: { Id: string } }>(map, 'SaveMap', { TimelineId: timelineId, Name: 'E2E Clock' })).map
+    const items: string[] = []
+    try {
+      await call(map, 'SetMapPictureFromPath', { mapId: made.Id, path: path.resolve('../Resources/title.png') })
+      const pin = async (Name: string, X: number) =>
+        (await call<{ location: { Id: string } }>(map, 'SaveLocation', { MapId: made.Id, Name, X, Y: 0.5 })).location.Id
+      const inn = await pin('E2E Inn', 0.3)
+      const fort = await pin('E2E Fort', 0.7)
+      // Whole years, so the dates read the same whatever calendar the seed's timeline has.
+      for (const [Title, year, LocationId] of [['E2E Arrive', 1000, inn], ['E2E Siege', 1004, fort], ['E2E Leave', 1010, inn]] as const) {
+        const Id = crypto.randomUUID()
+        items.push(Id)
+        await call(map, 'SaveItem', {
+          item: {
+            Id, Title, TypeId: 1, TimelineId: timelineId, LocationId,
+            Year: year, EndYear: year, AbsoluteStart: year, AbsoluteEnd: year,
+            Description: '', Content: '', BookTitle: '', Chapter: '', Page: '', Color: '#6366f1', ItemNotes: '',
+            CreationGranularity: 3, Importance: 5, MinLodLevel: 3, LodVisibilityMask: 255, ShowTitle: true, ShowInNotes: true,
+          },
+          tagNames: [], characterAppearances: [], storyRefs: [], chapterRefs: [],
+        })
+      }
+      await closeWindow(map)
+      await call(tl, 'OpenMapWindow', { timelineId, mapId: made.Id })
+      map = await waitForNewPage(appContext, 'map', 15_000, pageErrors)
+      await expect(map.locator('.map-stage canvas').first()).toBeVisible({ timeout: 15_000 })
+
+      // The date is the button's first span; the rest are unseen sizers.
+      const date = map.locator('.date-btn > span:first-child')
+      const count = map.locator('.time-count > span:first-child')
+      const next = map.locator('[aria-label="On to the next thing that happens (→)"]')
+      const back = map.locator('[aria-label="Back to the previous thing that happened (←)"]')
+
+      await map.locator('.tool', { hasText: 'Time' }).click()
+      await expect(date).toHaveText('1000')
+      await expect(count).toHaveText('1 event')
+      await expect(back).toBeDisabled()
+
+      // Stepped by the button and by the keys, gliding to each happening in turn.
+      await next.click()
+      await expect(date).toHaveText('1004')
+      await map.keyboard.press('ArrowRight')
+      await expect(date).toHaveText('1010')
+      await expect(next).toBeDisabled()
+      await map.keyboard.press('ArrowLeft')
+      await expect(date).toHaveText('1004')
+
+      // A typed date goes there; one outside the story goes as far as it runs and says so.
+      await date.click()
+      const year = map.locator('[aria-label="Year"]')
+      await expect(year).toBeFocused()
+      await year.fill('1000')
+      await year.press('Enter')
+      await expect(date).toHaveText('1000')
+      await date.click()
+      await year.fill('900')
+      await year.press('Enter')
+      await expect(map.locator('.map-flash')).toContainText('so that is as far as it goes')
+      await expect(date).toHaveText('1000')
+
+      // Play from the start walks to the end and stops there.
+      await map.locator('[aria-label^="Play"]').click()
+      await expect(map.locator('[aria-label="Pause (Space)"]')).toBeVisible()
+      await expect(date).toHaveText('1010', { timeout: 8000 })
+      await expect(map.locator('[aria-label^="Play"]')).toBeVisible()
+
+      // A range: the stepper goes, the near end is a date of its own, and the far end can be typed.
+      await map.locator('[aria-label^="Open a date range"]').click()
+      await expect(next).toHaveCount(0)
+      await expect(date).toHaveCount(2)
+      await date.last().click()
+      await year.fill('1004')
+      await year.press('Enter')
+      await expect(date.last()).toHaveText('1004')
+      await date.first().click()
+      await year.fill('1000')
+      await year.press('Enter')
+      await expect(date.first()).toHaveText('1000')
+      await expect(date.last()).toHaveText('1004')
+      await map.locator('[aria-label="Back to one date at a time"]').click()
+      await expect(date).toHaveCount(1)
+      await expect(date).toHaveText('1004')
+      await expect(next).toBeEnabled()
+    } finally {
+      for (const id of items) await call(map, 'DeleteItem', { itemId: id }).catch(() => {})
+      await call(map, 'DeleteMap', { mapId: made.Id }).catch(() => {})
+    }
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
   test('the Who is where window opens beside the map and hears its clock is off', async ({ appContext, pageErrors }) => {
     await map.evaluate(() => {
       const id = Number(new URLSearchParams(location.search).get('timelineId'))
