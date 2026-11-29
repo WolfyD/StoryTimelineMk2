@@ -9,6 +9,9 @@ import type { CastCommand, CastState, ChartAsk, ChartId } from '@/utils/mapCast'
 
 export const WHO_TIP = ' — click to pick them out, double-click to go to them, right-click for more'
 export const PLACE_TIP = ' — click for who was there, and when'
+/** What a time chart does, said while the pointer is on nothing in particular. */
+export const ZOOM_TIP = 'Drag across to zoom in'
+export const CLICK_TIP = `Click to set the map's clock to that moment. ${ZOOM_TIP}`
 
 export function useChartPeople(o: {
     /** What the map last said: who is picked out, and who pointed at. */
