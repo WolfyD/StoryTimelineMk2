@@ -141,7 +141,7 @@ Written from three read-only passes over the files on 2026-10-02; none of them w
 | `composables/useMapCast.ts` | 1,943–2,712 | 770 | castGroups, mapPaths, `followSection` |
 | `composables/useRangeSummary.ts` | 2,714–3,117 | 400 | mapSummary, `placeTip`, `plural` |
 | `composables/useCastLink.ts` | 3,521–3,733 | 205 | `buildChart` |
-| `composables/useMapTools.ts` | 3,119–3,430, 3,818–3,954 | 450 | — |
+| ~~`composables/useMapTools.ts`~~ done 5c (2026-11-29), 540 lines, three composables that share a file and nothing else: `useMapModes` (one on-map edit at a time, with the label designer), `useMapCompass` (where the rose sits, its size, and which way is north) and `useMapRuler` (the two-point pick that measures and calibrates, and the scale bar). The stage's hover hook calls the ruler's `hoverAt`, and the menu's *Measure from here* calls `measureAt`. MapApp 5,038 → 4,588. 51 unit tests on the shared Konva fake; all 76 mutations caught. Nothing drove these tools end to end before; map.spec.ts now measures, calibrates, moves the compass and designs a label against the real backend, and reads all four back from `GetMaps` | 3,119–3,430, 3,818–3,954 | 450 | — |
 
 About 1,200 script lines stay in the page. `mapBlob`'s background fill (3,767–3,769) is `paintBackdrop(..., 'plain', bg)` from imageExport.
 

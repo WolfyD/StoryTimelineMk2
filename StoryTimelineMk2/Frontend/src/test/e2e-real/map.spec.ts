@@ -55,6 +55,12 @@ async function call<T>(page: Page, action: string, payload: unknown): Promise<T>
 
 const crumbs = (map: Page) => map.locator('.crumbs .crumb')
 
+/** What `GetMaps` sends back, as far as these tests read it. */
+type MapRow = {
+  Id: string; ScaleFraction: number; ScaleLength: number; ScaleUnit: string; CompassX: number; CompassY: number
+  Locations: { Name: string; MarkerStyle: string | null }[]
+}
+
 test.describe('Map window — real backend', () => {
   let tl: Page
   let map: Page
@@ -132,6 +138,84 @@ test.describe('Map window — real backend', () => {
         ['file', 'image/png', `${NAME} v2.png`],
       ])
       for (const p of got) expect(p.head).toEqual(PNG_HEAD)
+    } finally {
+      await call(map, 'DeleteMap', { mapId: made.Id }).catch(() => {})
+    }
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('the ruler measures and sets the scale, the compass moves, and a label is designed, all written down', async ({ appContext, pageErrors }) => {
+    const timelineId = Number(new URL(map.url()).searchParams.get('timelineId'))
+    const made = (await call<{ map: { Id: string } }>(map, 'SaveMap', { TimelineId: timelineId, Name: 'E2E Tools' })).map
+    try {
+      await call(map, 'SetMapPictureFromPath', { mapId: made.Id, path: path.resolve('../Resources/title.png') })
+      await call(map, 'SaveLocation', { MapId: made.Id, Name: 'E2E Inn', X: 0.5, Y: 0.5 })
+      await closeWindow(map)
+      await call(tl, 'OpenMapWindow', { timelineId, mapId: made.Id })
+      map = await waitForNewPage(appContext, 'map', 15_000, pageErrors)
+      const stage = map.locator('.map-stage canvas').first()
+      await expect(stage).toBeVisible({ timeout: 15_000 })
+      const strip = map.locator('.pick-strip')
+      // Two spots on the picture — a 480 × 115 strip across the middle — left of the pin in its centre.
+      const pickTwo = async () => {
+        const box = (await stage.boundingBox())!
+        await stage.click({ position: { x: box.width * 0.3, y: box.height * 0.5 } })
+        await stage.click({ position: { x: box.width * 0.42, y: box.height * 0.5 } })
+      }
+
+      // Measuring: two clicks read a distance out, and Done puts the strip away.
+      await map.locator('[aria-label="Measure between two places"]').click()
+      await expect(strip).toContainText('Click two places to measure between.')
+      await pickTwo()
+      await expect(strip.locator('.strip-value')).toContainText('miles')
+      await strip.locator('button', { hasText: 'Done' }).click()
+      await expect(strip).toHaveCount(0)
+
+      // Setting the scale from the map: the same two clicks, then what they really are apart.
+      await map.locator('.edit-btn', { hasText: 'Edit map' }).click()
+      await map.locator('.bm-panel button', { hasText: 'Set from map' }).click()
+      await expect(strip).toContainText('Click the two places you know the distance between.')
+      await pickTwo()
+      await strip.locator('.strip-num').fill('50')
+      await strip.locator('.strip-unit').fill('leagues')
+      await strip.locator('button', { hasText: 'Set scale' }).click()
+      await expect(strip).toHaveCount(0)
+      await expect(map.locator('.scale-label')).toContainText('leagues')
+
+      // The compass: moved by its grip, then Finish hands the map's editor back, and its Save keeps it.
+      await map.locator('.edit-btn', { hasText: 'Edit map' }).click()
+      await map.locator('.bm-panel button', { hasText: 'Place the compass' }).click()
+      await expect(map.locator('.compass.live')).toBeVisible()
+      const grip = (await map.locator('[aria-label="Move the compass"]').boundingBox())!
+      const stageBox = (await stage.boundingBox())!
+      await map.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+      await map.mouse.down()
+      await map.mouse.move(stageBox.x + stageBox.width * 0.2, stageBox.y + stageBox.height * 0.7, { steps: 5 })
+      await map.mouse.up()
+      await strip.locator('button', { hasText: 'Finish' }).click()
+      const editor = map.locator('.bm-panel', { hasText: 'Edit map' })
+      await expect(editor).toBeVisible()
+      await editor.locator('[data-primary]').click()
+      await expect(editor).toHaveCount(0)
+
+      // The label designer: the name typed in the strip, the line Finish stores.
+      await row(map, 'E2E Inn').locator('[aria-label="Edit this place"]').click()
+      await map.locator('.bm-panel button', { hasText: 'Set label design' }).click()
+      const name = map.locator('[aria-label="What the label says"]')
+      await expect(name).toHaveValue('E2E Inn')
+      await name.fill('E2E Tavern')
+      await strip.locator('button', { hasText: 'Finish' }).click()
+      await expect(map.locator('.bm-panel').first()).toBeVisible()
+
+      const saved = (await call<MapRow[]>(map, 'GetMaps', { timelineId })).find(m => m.Id === made.Id)!
+      expect(saved).toMatchObject({ ScaleLength: 50, ScaleUnit: 'leagues' })
+      expect(saved.ScaleFraction).toBeGreaterThan(0.002)
+      // Dragged towards the bottom left, from the top-right corner it starts in.
+      expect(saved.CompassX).toBeLessThan(0.5)
+      expect(saved.CompassY).toBeGreaterThan(0.5)
+      const inn = saved.Locations[0]!
+      expect(inn.Name).toBe('E2E Tavern')
+      expect(JSON.parse(inn.MarkerStyle ?? '{}').labelW).toBeGreaterThan(0)
     } finally {
       await call(map, 'DeleteMap', { mapId: made.Id }).catch(() => {})
     }

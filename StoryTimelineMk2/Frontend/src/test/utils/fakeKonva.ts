@@ -1,7 +1,7 @@
 /**
  * A fake Konva that keeps the tree of what was drawn, so a test can click a disc, an arc or the
  * matrix and read what the code did. The relations window, its stage and views modules, and the map's
- * stage share it:
+ * stage and tools share it:
  *
  *     vi.mock('konva', async () => ({ default: (await import('@/test/utils/fakeKonva')).Konva }))
  *
@@ -154,7 +154,7 @@ const linear = (t: number, b: number, c: number, d: number) => b + (c * t) / d
 export const Konva = {
     Stage: kind('Stage'), Layer: kind('Layer'), Group: kind('Group'), Circle: kind('Circle'),
     Rect: kind('Rect'), Line: kind('Line'), Text: kind('Text'), Shape: kind('Shape'), Arc: kind('Arc'),
-    Image: kind('Image'),
+    Image: kind('Image'), Label: kind('Label'), Tag: kind('Tag'),
     Animation,
     Tween: class { play() {} destroy() {} },
     Easings: { EaseInOut: linear, EaseOut: linear },
