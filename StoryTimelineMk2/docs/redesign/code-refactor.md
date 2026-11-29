@@ -303,8 +303,8 @@ The shell keeps BaseModal, ConfirmModal, SwatchEditorModal and LodMaskModal.
 | `composables/useChartLines.ts` | 120 |
 | `components/ChartTimeFrame.vue` (axis, storyline, weave, heat, crowd, strips, apart) | 530 |
 | ~~`components/ChartTables.vue`~~ done 5c (2026-11-29), 175 lines: the people and places tables, each with its own sort (numbers biggest first, names A to Z by locale). A person's row picks out, flies, has the menu and swells the dot; a place's opens its chart and nothing else. It has no readout, as the line above is hidden on this tab. 8 tests; CastCharts 1,257 → 1,062; all 60 mutations caught once seven gaps were covered (columns with equal test values, numbers that sort the same as text, names that sort the same by code as by locale, the places table's own sort, a place's colour that jsdom dropped, and the caret on every column) | 150 |
-| `components/ChartMet.vue` | 90 |
-| `components/ChartSankey.vue` | 125 |
+| ~~`components/ChartMet.vue`~~ done 5c (2026-11-29), 118 lines: who met whom, a name and its own square per person, a square each way for two who met, darker the more often, the best-connected 26 until asked for everyone. `readout` and `all` are models; the charts keep `all`, so it outlasts a tab away (a test pins that). 9 tests | 90 |
+| ~~`components/ChartSankey.vue`~~ done 5c (2026-11-29), 150 lines: the roads travelled, the busiest 30 until asked for the rest; a place opens its own chart. It needs no `state`, so it emits `go` itself instead of taking `useChartPeople`. 7 tests; with ChartMet: CastCharts 1,062 → 865; all 69 mutations caught (the parent's wiring among them) once three gaps were covered (the folded size, one meeting, a road that bends) | 125 |
 
 About 200 lines stay. `count` already gave way to `plural` with CastDetailCard.
 

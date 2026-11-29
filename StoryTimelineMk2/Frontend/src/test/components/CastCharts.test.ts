@@ -332,6 +332,30 @@ describe('CastCharts', () => {
       expect(w!.findAll('.met-cell')).toHaveLength(2)
       expect(w!.find('.chart-more').exists()).toBe(false)
     })
+
+    it('everyone met and every road, once asked for, are still there after a tab away', async () => {
+      const people = Array.from({ length: 30 }, (_, i) => ({ id: `p${i}`, name: `Person ${i}`, colour: '#000', n: 1 }))
+      const links = Array.from({ length: 32 }, (_, i) => ({ from: `a${i}`, to: `b${i}`, trips: 1, people: 1 }))
+      const metChart: ChartState = { ...FRAME, chart: 'met', people, pairs: [[0, 1, 1]] }
+      const sankeyChart: ChartState = { ...FRAME, chart: 'sankey', places: [], links }
+      make(metChart)
+      await w!.find('.chart-more').trigger('click')
+      await w!.setProps({ chart: sankeyChart })
+      expect(w!.findAll('.sankey-bands path')).toHaveLength(30)
+      await w!.find('.chart-more').trigger('click')
+      await w!.setProps({ chart: strips() })
+      await w!.setProps({ chart: metChart })
+      expect(w!.findAll('.met-who')).toHaveLength(30)
+      await w!.setProps({ chart: sankeyChart })
+      expect(w!.findAll('.sankey-bands path')).toHaveLength(32)
+    })
+
+    it('pointing at a name says it on the line above', async () => {
+      make({ ...FRAME, chart: 'met', people: [{ ...ANN, n: 2 }, { ...BEN, n: 2 }], pairs: [[0, 1, 2]] })
+      await w!.find('.met-who').trigger('mouseenter')
+      expect(w!.find('.chart-read').text()).toMatch(/^Ann: 2 events with someone else shown/)
+      expect(sent()).toEqual([{ kind: 'hover', id: 'ann' }])
+    })
   })
 
   describe('flows', () => {

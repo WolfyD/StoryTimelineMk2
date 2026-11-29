@@ -15,10 +15,12 @@
  */
 import { computed, ref, watch } from 'vue'
 import { PhArrowsLeftRight } from '@phosphor-icons/vue'
+import ChartMet from '@/components/ChartMet.vue'
+import ChartSankey from '@/components/ChartSankey.vue'
 import ChartTables from '@/components/ChartTables.vue'
 import { PLACE_TIP, WHO_TIP, useChartPeople } from '@/composables/useChartPeople'
 import { isTimed, type CastCommand, type CastState, type ChartAsk, type ChartId, type ChartState } from '@/utils/mapCast'
-import { COLUMNS, SLICES, sankeyLayout, weaveBands, weaveLayout, weaveNames, type SankeyNode } from '@/utils/mapCharts'
+import { COLUMNS, SLICES, weaveBands, weaveLayout, weaveNames } from '@/utils/mapCharts'
 import { formatDistance } from '@/utils/mapScale'
 import { categoryColor } from '@/utils/relationsGraph'
 import { layoutStory } from '@/utils/storyline'
@@ -382,69 +384,9 @@ const frameHeight = computed(() => {
     return (crowd.value ? CROWD_H : 0) + lanes.value.length * ROW
 })
 
-// ── Who met whom ───────────────────────────────────────────────────────────────
-
-/** A cell, and the room for names down the side, in pixels. */
-const MET_CELL = 10
-const MET_NAME = 96
-/** The best-connected until asked for everyone: as many as fit the window. */
-const MET_SHOWN = 26
+// Everyone met and every road, once asked for: kept here, so they outlast a tab away.
 const metAll = ref(false)
-const metView = computed(() => {
-    const c = met.value
-    if (!c) return null
-    const n = metAll.value ? c.people.length : Math.min(MET_SHOWN, c.people.length)
-    const pairs = c.pairs.filter(([, j]) => j < n)
-    const most = pairs.reduce((m, [, , t]) => Math.max(m, t), 1)
-    return {
-        people: c.people.slice(0, n),
-        size: n * MET_CELL,
-        hidden: c.people.length - n,
-        // Both halves: a row reads across as everyone that person met.
-        // A click measures from the row's person to the column's.
-        cells: pairs.flatMap(([i, j, t]) => {
-            const o = 0.2 + (0.8 * t) / most
-            const [a, b] = [c.people[i]!, c.people[j]!]
-            const text = `${a.name} & ${b.name}: ${plural(t, 'event')} together — click for how far apart they were`
-            return [
-                { key: `${i}-${j}`, x: j, y: i, a: a.id, b: b.id, o, text },
-                { key: `${j}-${i}`, x: i, y: j, a: b.id, b: a.id, o, text },
-            ]
-        }),
-    }
-})
-const short = (name: string) => (name.length > 16 ? `${name.slice(0, 15)}…` : name)
-
-// ── Flows ──────────────────────────────────────────────────────────────────────
-
-const SANKEY_SHOWN = 30
 const sankeyAll = ref(false)
-const sankeyView = computed(() => {
-    const c = sankey.value
-    if (!c) return null
-    const links = sankeyAll.value ? c.links : c.links.slice(0, SANKEY_SHOWN)
-    // The busiest place 160px tall, none too thin for its name, 5px between two.
-    const l = sankeyLayout(links, 160, 14, 5)
-    const names = new Map(c.places.map(p => [p.id, p.name]))
-    const node = (n: SankeyNode) => ({ ...n, name: names.get(n.id) ?? '', colour: categoryColor(n.id) })
-    return {
-        left: l.left.map(node),
-        right: l.right.map(node),
-        height: l.height,
-        hidden: c.links.length - links.length,
-        bands: l.bands.map(b => {
-            const y0 = b.y0.toFixed(1)
-            const y1 = b.y1.toFixed(1)
-            return {
-                key: `${b.from}>${b.to}`,
-                d: `M0 ${y0}C${W / 2} ${y0} ${W / 2} ${y1} ${W} ${y1}`,
-                w: Math.max(1, b.w),
-                colour: categoryColor(b.from),
-                text: `${names.get(b.from)} → ${names.get(b.to)}: ${plural(b.trips, 'journey')} by ${plural(b.people, 'person', 'people')}`,
-            }
-        }),
-    }
-})
 </script>
 
 <template>
@@ -681,90 +623,24 @@ const sankeyView = computed(() => {
                     @menu="(e, id) => emit('menu', e, id)"
                 />
 
-                <template v-else-if="metView">
-                    <div class="chart-scroll">
-                        <svg class="met" :width="MET_NAME + metView.size" :height="metView.size">
-                            <!-- Each name, and their own square on the diagonal, in their colour. -->
-                            <g
-                                v-for="(p, i) in metView.people"
-                                :key="p.id"
-                                class="met-who"
-                                :class="{ dim: dim(p.id), lit: lit(p.id) }"
-                                @click="$event.detail < 2 && spot(p.id)"
-                                @dblclick="fly(p.id)"
-                                @contextmenu="menuOf($event, p.id)"
-                                @mouseenter="point(p, `${p.name}: ${plural(p.n, 'event')} with someone else shown${WHO_TIP}`)"
-                                @mouseleave="point(null)"
-                            >
-                                <text :x="MET_NAME - 5" :y="(i + 0.5) * MET_CELL">{{ short(p.name) }}</text>
-                                <rect :x="MET_NAME + i * MET_CELL" :y="i * MET_CELL" :width="MET_CELL" :height="MET_CELL" :fill="p.colour" />
-                            </g>
-                            <rect
-                                v-for="c in metView.cells"
-                                :key="c.key"
-                                class="met-cell"
-                                :x="MET_NAME + c.x * MET_CELL + 0.5"
-                                :y="c.y * MET_CELL + 0.5"
-                                :width="MET_CELL - 1"
-                                :height="MET_CELL - 1"
-                                :fill-opacity="c.o"
-                                @click="emit('go', 'apart', { a: c.a, b: c.b })"
-                                @mouseenter="readout = c.text"
-                                @mouseleave="readout = ''"
-                            />
-                        </svg>
-                    </div>
-                    <button v-if="metView.hidden" class="chart-more" @click="metAll = true">
-                        +{{ plural(metView.hidden, 'more person', 'more people') }}
-                    </button>
-                </template>
+                <ChartMet
+                    v-else-if="met"
+                    v-model:readout="readout"
+                    v-model:all="metAll"
+                    :chart="met"
+                    :state="state"
+                    @send="c => emit('send', c)"
+                    @go="(t, a) => emit('go', t, a)"
+                    @menu="(e, id) => emit('menu', e, id)"
+                />
 
-                <template v-else-if="sankeyView">
-                    <div class="sankey-head"><span>Set off from</span><span>Arrived at</span></div>
-                    <div class="chart-scroll sankey">
-                        <div class="sankey-side" :style="{ height: `${sankeyView.height}px` }">
-                            <button
-                                v-for="n in sankeyView.left"
-                                :key="n.id"
-                                class="sankey-node"
-                                :style="{ top: `${n.y}px`, height: `${n.h}px`, lineHeight: `${n.h}px`, borderColor: n.colour }"
-                                @click="toPlace(n.id)"
-                                @mouseenter="readout = n.name + PLACE_TIP"
-                                @mouseleave="readout = ''"
-                            >{{ n.name }}</button>
-                        </div>
-                        <svg
-                            class="sankey-bands"
-                            :viewBox="`0 0 ${W} ${sankeyView.height}`"
-                            preserveAspectRatio="none"
-                            :style="{ height: `${sankeyView.height}px` }"
-                        >
-                            <path
-                                v-for="b in sankeyView.bands"
-                                :key="b.key"
-                                :d="b.d"
-                                :stroke="b.colour"
-                                :stroke-width="b.w"
-                                @mouseenter="readout = b.text"
-                                @mouseleave="readout = ''"
-                            />
-                        </svg>
-                        <div class="sankey-side right" :style="{ height: `${sankeyView.height}px` }">
-                            <button
-                                v-for="n in sankeyView.right"
-                                :key="n.id"
-                                class="sankey-node"
-                                :style="{ top: `${n.y}px`, height: `${n.h}px`, lineHeight: `${n.h}px`, borderColor: n.colour }"
-                                @click="toPlace(n.id)"
-                                @mouseenter="readout = n.name + PLACE_TIP"
-                                @mouseleave="readout = ''"
-                            >{{ n.name }}</button>
-                        </div>
-                    </div>
-                    <button v-if="sankeyView.hidden" class="chart-more" @click="sankeyAll = true">
-                        +{{ plural(sankeyView.hidden, 'quieter road') }}
-                    </button>
-                </template>
+                <ChartSankey
+                    v-else-if="sankey"
+                    v-model:readout="readout"
+                    v-model:all="sankeyAll"
+                    :chart="sankey"
+                    @go="(t, a) => emit('go', t, a)"
+                />
             </template>
         </template>
     </div>
@@ -984,79 +860,6 @@ const sankeyView = computed(() => {
         font-size: 0.66rem;
         white-space: nowrap;
         color: var(--app-text-dim, #64748b);
-    }
-}
-
-.met {
-    display: block;
-
-    text {
-        font-size: 9px;
-        fill: var(--app-text-muted, #94a3b8);
-        text-anchor: end;
-        dominant-baseline: central;
-    }
-
-    .met-who { cursor: pointer; }
-    .met-who:hover text, .lit text { fill: var(--app-accent-hover, #818cf8); font-weight: 600; }
-    .dim { opacity: 0.4; }
-
-    .met-cell {
-        fill: #fbbf24;
-        cursor: pointer;
-
-        &:hover { fill-opacity: 1; stroke: var(--app-text, #e2e8f0); }
-    }
-}
-
-.sankey-head {
-    display: flex;
-    justify-content: space-between;
-    font-size: 0.66rem;
-    color: var(--app-text-dim, #64748b);
-}
-
-.sankey {
-    display: grid;
-    grid-template-columns: 96px 1fr 96px;
-    align-content: start;
-}
-
-.sankey-side { position: relative; }
-
-// A place's name, with its bar where the bands meet it.
-.sankey-node {
-    position: absolute;
-    left: 0;
-    right: 0;
-    padding: 0 5px 0 0;
-    border: none;
-    border-right: 4px solid;
-    background: none;
-    overflow: hidden;
-    font: inherit;
-    font-size: 0.7rem;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    text-align: right;
-    color: var(--app-text-muted, #94a3b8);
-    cursor: pointer;
-
-    &:hover { color: var(--app-accent-hover, #818cf8); }
-    .right & { padding: 0 0 0 5px; border-right: none; border-left: 4px solid; text-align: left; }
-}
-
-.sankey-bands {
-    display: block;
-    width: 100%;
-
-    path {
-        fill: none;
-        stroke-opacity: 0.45;
-        vector-effect: non-scaling-stroke;
-        transition: stroke-opacity 0.1s;
-
-        &:hover { stroke-opacity: 0.85; }
     }
 }
 </style>
