@@ -6,13 +6,14 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-    PhClock, PhMagnifyingGlassMinus, PhQuestion, PhSlidersHorizontal, PhSquaresFour, PhUsers, PhX,
+    PhClock, PhMagnifyingGlassMinus, PhQuestion, PhSquaresFour, PhUsers, PhX,
 } from '@phosphor-icons/vue'
 import CastCharts from '@/components/CastCharts.vue'
 import CastDetailCard from '@/components/CastDetailCard.vue'
 import CastPeopleList from '@/components/CastPeopleList.vue'
 import CastRangeFacts from '@/components/CastRangeFacts.vue'
 import CastWhoMenu from '@/components/CastWhoMenu.vue'
+import MapCastSettings from '@/components/MapCastSettings.vue'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import HoverTip from '@/components/HoverTip.vue'
 import { BackendAPI, type BridgeMessage } from '@/bridge/api'
@@ -21,9 +22,9 @@ import { failureReporter } from '@/utils/failureReporter'
 import { keepOnScreen } from '@/utils/modal'
 import {
     clockKey, followCommand, follows, isTimed,
-    type CastCommand, type CastPrefs, type CastState, type ChartState, type WhoAction,
+    type CastCommand, type CastState, type ChartState, type WhoAction,
 } from '@/utils/mapCast'
-import { ROADS_SHOWN, loadMapCastView, saveMapCastView } from '@/utils/timelinePrefs'
+import { loadMapCastView, saveMapCastView } from '@/utils/timelinePrefs'
 
 const state = ref<CastState | null>(null)
 const error = ref('')
@@ -177,15 +178,6 @@ function fromMenu(what: WhoAction | 'toggle' | 'everyone') {
     if (what === 'toggle') send(followCommand(s, [who.id], !follows(s, who.id)))
     else send({ kind: 'who', what, id: who.id })
 }
-
-// ── The map's settings ─────────────────────────────────────────────────────────
-
-function setPref<K extends keyof CastPrefs>(key: K, value: CastPrefs[K]) {
-    send({ kind: 'prefs', prefs: { [key]: value } })
-}
-
-const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement).value
-const ms = (n: number) => n.toFixed(1)
 </script>
 
 <template>
@@ -296,59 +288,7 @@ const ms = (n: number) => n.toFixed(1)
         </div>
 
         <!-- The map's own settings: set here, they reach the open map at once and are kept per timeline. -->
-        <details v-if="state" class="cast-settings">
-            <summary><PhSlidersHorizontal :size="13" /> Map settings</summary>
-            <label class="set-row" data-tip="How people get from one place to the next on the map">
-                <span>Movement</span>
-                <select :value="state.prefs.movement" @change="setPref('movement', valueOf($event) as CastPrefs['movement'])">
-                    <option value="glide">Glide</option>
-                    <option value="trail">Dashed trail</option>
-                    <option value="flow">Flowing trail</option>
-                    <option value="comet">Comet</option>
-                </select>
-            </label>
-            <label v-if="state.prefs.movement !== 'glide'" class="set-row" data-tip="How far back the trail reaches, as a share of the whole story">
-                <span>Trail length (%)</span>
-                <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="5"
-                    :value="state.prefs.trail"
-                    @change="setPref('trail', Number(valueOf($event)))"
-                />
-            </label>
-            <label class="set-row" data-tip="How much of a journey across several maps is flown">
-                <span>Flight</span>
-                <select :value="state.prefs.flight" @change="setPref('flight', valueOf($event) as CastPrefs['flight'])">
-                    <option value="full">Every level</option>
-                    <option value="ends">Ends only</option>
-                    <option value="cut">Arrive</option>
-                </select>
-            </label>
-            <label class="set-row" data-tip="Dissolve into the map behind a place while the view flies into it; off cuts instead">
-                <span>Descent fade</span>
-                <input type="checkbox" :checked="state.prefs.fade" @change="setPref('fade', ($event.target as HTMLInputElement).checked)" />
-            </label>
-            <label class="set-row" data-tip="In a date range, how many of the busiest roads are drawn in full; the rest are faint">
-                <span>Roads shown</span>
-                <select :value="state.prefs.roads" @change="setPref('roads', Number(valueOf($event)))">
-                    <option v-for="n in ROADS_SHOWN" :key="n" :value="n">{{ n ? `Busiest ${n}` : 'All' }}</option>
-                </select>
-            </label>
-            <label class="set-row" data-tip="In a date range, what the soft disc at each place measures">
-                <span>Places show</span>
-                <select :value="state.prefs.places" @change="setPref('places', valueOf($event) as CastPrefs['places'])">
-                    <option value="time">Time spent</option>
-                    <option value="flow">Arrivals vs departures</option>
-                </select>
-            </label>
-            <!-- Debug builds only: what the last frame of a drag cost, to find what is slow. -->
-            <p v-if="state.timing" class="side-note timing">
-                frame {{ ms(state.timing.frame) }} ms · summary {{ ms(state.timing.sum) }} ms ·
-                build {{ ms(state.timing.draw) }} ms · paint {{ ms(state.timing.paint) }} ms
-            </p>
-        </details>
+        <MapCastSettings v-if="state" :prefs="state.prefs" :timing="state.timing" @send="send" />
 
         <div v-if="menu && menuWho" ref="menuEl" class="map-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }">
             <CastWhoMenu
@@ -495,8 +435,8 @@ const ms = (n: number) => n.toFixed(1)
     &:hover { color: var(--app-text, #e2e8f0); }
 }
 
-// A fold's heading, under the chart and at the foot of the window alike.
-.chart-help summary, .cast-settings summary {
+// A fold's heading; MapCastSettings at the foot of the window has the same.
+.chart-help summary {
     display: flex;
     align-items: center;
     gap: 5px;
@@ -530,39 +470,6 @@ const ms = (n: number) => n.toFixed(1)
         letter-spacing: 0.05em;
         color: var(--app-text-dim, #64748b);
     }
-}
-
-.cast-settings {
-    flex-shrink: 0;
-    padding: 6px 10px 8px;
-    border-top: 1px solid var(--app-border, #2d3a56);
-    font-size: 0.76rem;
-
-    &[open] summary { margin-bottom: 6px; }
-
-    .timing { margin-top: 6px; font-style: normal; font-variant-numeric: tabular-nums; }
-}
-
-.set-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 2px 0;
-
-    span { flex: 1; color: var(--app-text-muted, #94a3b8); }
-
-    select, input[type='number'] {
-        width: 150px;
-        padding: 2px 4px;
-        border: 1px solid var(--app-border, #2d3a56);
-        border-radius: var(--app-radius-sm, 4px);
-        background: var(--app-bg, #0f172a);
-        color: var(--app-text, #e2e8f0);
-        font: inherit;
-        font-size: 0.74rem;
-    }
-
-    input[type='checkbox'] { accent-color: var(--app-accent, #6366f1); margin: 0; }
 }
 
 </style>
