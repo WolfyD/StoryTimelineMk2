@@ -299,14 +299,14 @@ The shell keeps BaseModal, ConfirmModal, SwatchEditorModal and LodMaskModal.
 
 | Piece | ~Lines |
 | --- | --- |
-| `composables/useChartPeople.ts` | 30 |
+| ~~`composables/useChartPeople.ts`~~ done 5c (2026-11-29), 56 lines: what every chart does with a person or place — pick out (again lets go), point (the dot swells; the line above says who, when the chart has one), fly, the menu, dim/lit, the one picked out drawn last, and a place's own chart — with `WHO_TIP` and `PLACE_TIP`. The toggles, "+N more" and scroll the charts share are `styles/chartShared.scss`. 8 tests | 30 |
 | `composables/useChartLines.ts` | 120 |
 | `components/ChartTimeFrame.vue` (axis, storyline, weave, heat, crowd, strips, apart) | 530 |
-| `components/ChartTables.vue` | 150 |
+| ~~`components/ChartTables.vue`~~ done 5c (2026-11-29), 175 lines: the people and places tables, each with its own sort (numbers biggest first, names A to Z by locale). A person's row picks out, flies, has the menu and swells the dot; a place's opens its chart and nothing else. It has no readout, as the line above is hidden on this tab. 8 tests; CastCharts 1,257 → 1,062; all 60 mutations caught once seven gaps were covered (columns with equal test values, numbers that sort the same as text, names that sort the same by code as by locale, the places table's own sort, a place's colour that jsdom dropped, and the caret on every column) | 150 |
 | `components/ChartMet.vue` | 90 |
 | `components/ChartSankey.vue` | 125 |
 
-About 200 lines stay. `plural` replaces `count` at 323, 335, 480, 515, 529, 814, 836, 883.
+About 200 lines stay. `count` already gave way to `plural` with CastDetailCard.
 
 **Riskiest coupling.** `readout` is written from template handlers in every chart (ten sites) plus `point`/`pointThread`; `swept` is shared by three handlers on one element; `frameHeight` reads six charts; the same five-handler set on a person repeats five times (576–580, 588–592, 637–642, 786–790, 811–815); the pointer-share maths repeats at 146, 159, 302, 372. The `ChartState` / `CastCommand` unions in `utils/mapCast.ts` are the contract between the map, this component and MapCastApp. No Konva code overlaps MapApp.
 

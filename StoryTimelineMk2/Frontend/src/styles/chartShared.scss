@@ -1,0 +1,32 @@
+// What the cast window's charts share: the row of pickers and toggles over a chart, the "+N more"
+// button under one, and the scroll a chart sits in. Pulled into each one's scoped block with @use.
+
+.chart-tools {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--app-text-dim, #64748b);
+}
+
+.chart-toggle, .chart-more {
+    padding: 2px 7px;
+    border: 1px solid var(--app-border, #2d3a56);
+    border-radius: var(--app-radius-sm, 4px);
+    background: var(--app-bg, #0f172a);
+    color: var(--app-text-muted, #94a3b8);
+    font: inherit;
+    font-size: 0.72rem;
+    cursor: pointer;
+
+    &:hover, &.on { color: var(--app-text, #e2e8f0); border-color: var(--app-accent, #6366f1); }
+}
+
+.chart-more { align-self: flex-start; }
+
+.chart-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    // Clicked and hovered, never read off.
+    user-select: none;
+}

@@ -14,8 +14,10 @@
  * Whatever is pointed at is said on one line above the chart, at once, instead of in a tooltip.
  */
 import { computed, ref, watch } from 'vue'
-import { PhArrowsLeftRight, PhCaretDown, PhCaretUp } from '@phosphor-icons/vue'
-import { isTimed, type CastCommand, type CastState, type ChartAsk, type ChartId, type ChartState, type PersonRow, type PlaceRow } from '@/utils/mapCast'
+import { PhArrowsLeftRight } from '@phosphor-icons/vue'
+import ChartTables from '@/components/ChartTables.vue'
+import { PLACE_TIP, WHO_TIP, useChartPeople } from '@/composables/useChartPeople'
+import { isTimed, type CastCommand, type CastState, type ChartAsk, type ChartId, type ChartState } from '@/utils/mapCast'
 import { COLUMNS, SLICES, sankeyLayout, weaveBands, weaveLayout, weaveNames, type SankeyNode } from '@/utils/mapCharts'
 import { formatDistance } from '@/utils/mapScale'
 import { categoryColor } from '@/utils/relationsGraph'
@@ -54,8 +56,6 @@ const W = 1000
 const ROW = 14
 const ZOOM_TIP = 'Drag across to zoom in'
 const CLICK_TIP = `Click to set the map's clock to that moment. ${ZOOM_TIP}`
-const PLACE_TIP = ' — click for who was there, and when'
-const WHO_TIP = ' — click to pick them out, double-click to go to them, right-click for more'
 
 const valueOf = (e: Event) => (e.target as HTMLSelectElement).value
 
@@ -100,29 +100,13 @@ watch(() => props.chart?.chart, () => { readout.value = '' })
 
 // ── Who is picked out ──────────────────────────────────────────────────────────
 
-/** Pick someone out on the map, or put the one already picked back among everyone. */
-const spot = (id: string) => emit('send', { kind: 'spot', id: props.state.spotlight === id ? null : id })
-const hover = (id: string | null) => emit('send', { kind: 'hover', id })
-/** Pointing at someone: their dot swells on the map, and the line above the chart says who, and what a click does. */
-function point(p: { id: string; name: string } | null, text = p ? p.name + WHO_TIP : '') {
-    hover(p?.id ?? null)
-    readout.value = text
-}
-/** Go to them on the map, and to when they are next in the story if not now. */
-const fly = (id: string) => emit('send', { kind: 'fly', id })
-/** Their menu, the same one as on the People tab. */
-function menuOf(e: MouseEvent, id: string) {
-    e.preventDefault()
-    emit('menu', e, id)
-}
-/** Someone else is picked out, and this one is not being pointed at. */
-const dim = (id: string) => !!props.state.spotlight && props.state.spotlight !== id && props.state.hover !== id
-const lit = (id: string) => props.state.spotlight === id || props.state.hover === id
-/** The one picked out drawn last, so they run over everyone they cross. */
-function spotLast<T extends { id: string }>(list: T[]) {
-    const id = props.state.spotlight
-    return id ? [...list.filter(p => p.id !== id), ...list.filter(p => p.id === id)] : list
-}
+const { spot, hover, point, fly, menuOf, dim, lit, spotLast, toPlace } = useChartPeople({
+    state: () => props.state,
+    send: c => emit('send', c),
+    go: (t, a) => emit('go', t, a),
+    menu: (e, id) => emit('menu', e, id),
+    readout,
+})
 
 // ── Time, left to right ────────────────────────────────────────────────────────
 
@@ -179,12 +163,6 @@ function sweepStart(e: PointerEvent) {
 }
 function sweepClick(e: MouseEvent) {
     if (swept) e.stopPropagation()
-}
-
-/** A place's own chart, from its name or a bar of time spent there. */
-function toPlace(place: string, e?: Event) {
-    e?.stopPropagation()
-    emit('go', 'crowd', { place })
 }
 
 // ── The storyline: a row per place, a line per person ──────────────────────────
@@ -402,56 +380,6 @@ const frameHeight = computed(() => {
     if (heat.value) return heat.value.rows.length * ROW
     if (apart.value) return APART_H
     return (crowd.value ? CROWD_H : 0) + lanes.value.length * ROW
-})
-
-// ── Tables ─────────────────────────────────────────────────────────────────────
-
-interface Col<T> {
-    label: string
-    /** What the column sorts by, and says unless `text` says it in words. */
-    v: (row: T) => string | number
-    text?: (row: T) => string
-    title?: string
-}
-const PERSON_COLS: Col<PersonRow>[] = [
-    { label: 'Name', v: r => r.name },
-    { label: 'Journeys', v: r => r.trips },
-    { label: 'Places', v: r => r.places },
-    { label: 'On the road', v: r => r.road, text: r => r.roadText },
-    { label: 'Distance', v: r => r.distance, text: r => r.distanceText, title: 'Maps in different units are added together to sort; the words keep them apart' },
-    { label: 'First seen', v: r => r.first, text: r => r.firstText },
-    { label: 'Last seen', v: r => r.last, text: r => r.lastText },
-]
-const PLACE_COLS: Col<PlaceRow>[] = [
-    { label: 'Place', v: r => r.name },
-    { label: 'People', v: r => r.people },
-    { label: 'Visits', v: r => r.visits },
-    { label: 'Time there', v: r => r.time, text: r => r.timeText, title: "Everyone's time there, added up" },
-    { label: 'Most at once', v: r => r.most },
-]
-
-const tableOf = ref<'people' | 'places'>('people')
-/** Each table's sort: names A to Z first, numbers biggest first. */
-const sorts = ref({ people: { col: 1, dir: -1 }, places: { col: 1, dir: -1 } })
-const sort = computed(() => sorts.value[tableOf.value])
-function sortBy(col: number) {
-    sorts.value[tableOf.value] = { col, dir: sort.value.col === col ? -sort.value.dir : col ? -1 : 1 }
-}
-const cellsOf = <T,>(row: T, cols: Col<T>[]) => cols.map(c => ({ v: c.v(row), text: c.text?.(row) ?? String(c.v(row)) }))
-const table = computed(() => {
-    const c = tables.value
-    if (!c) return null
-    const people = tableOf.value === 'people'
-    const rows = people
-        ? c.people.map(p => ({ id: p.id, colour: p.colour, cells: cellsOf(p, PERSON_COLS) }))
-        : c.places.map(p => ({ id: p.id, colour: categoryColor(p.id), cells: cellsOf(p, PLACE_COLS) }))
-    const { col, dir } = sort.value
-    rows.sort((x, y) => {
-        const a = x.cells[col]!.v
-        const b = y.cells[col]!.v
-        return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))) * dir
-    })
-    return { cols: people ? PERSON_COLS : PLACE_COLS, rows }
 })
 
 // ── Who met whom ───────────────────────────────────────────────────────────────
@@ -744,60 +672,14 @@ const sankeyView = computed(() => {
                     </div>
                 </div>
 
-                <template v-else-if="tables && table">
-                    <div class="chart-tools">
-                        <button class="chart-toggle" :class="{ on: tableOf === 'people' }" @click="tableOf = 'people'">
-                            People · {{ tables.people.length }}
-                        </button>
-                        <button class="chart-toggle" :class="{ on: tableOf === 'places' }" @click="tableOf = 'places'">
-                            Places · {{ tables.places.length }}
-                        </button>
-                    </div>
-                    <p v-if="!table.rows.length" class="side-note">
-                        {{ tableOf === 'people' ? 'Nobody shown turns up in this stretch of the story.' : 'Nobody shown was at a place on this map.' }}
-                    </p>
-                    <div v-else class="chart-scroll">
-                        <table class="chart-table">
-                            <thead>
-                                <tr>
-                                    <th
-                                        v-for="(col, i) in table.cols"
-                                        :key="col.label"
-                                        :class="{ on: sort.col === i }"
-                                        :data-tip="col.title ?? 'Sort by this'"
-                                        @click="sortBy(i)"
-                                    >
-                                        {{ col.label }}
-                                        <template v-if="sort.col === i">
-                                            <PhCaretUp v-if="sort.dir > 0" :size="9" />
-                                            <PhCaretDown v-else :size="9" />
-                                        </template>
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr
-                                    v-for="r in table.rows"
-                                    :key="r.id"
-                                    :class="{ on: state.spotlight === r.id, hot: state.hover === r.id }"
-                                    :data-tip="tableOf === 'places'
-                                        ? 'Click for who was there, and when'
-                                        : 'Pick them out — double-click to go to them, right-click for more'"
-                                    @click="tableOf === 'places' ? toPlace(r.id) : $event.detail < 2 && spot(r.id)"
-                                    @dblclick="tableOf === 'people' && fly(r.id)"
-                                    @contextmenu="tableOf === 'people' && menuOf($event, r.id)"
-                                    @mouseenter="tableOf === 'people' && hover(r.id)"
-                                    @mouseleave="tableOf === 'people' && hover(null)"
-                                >
-                                    <td :data-tip="r.cells[0]!.text">
-                                        <span class="dot" :style="{ background: r.colour }" />{{ r.cells[0]!.text }}
-                                    </td>
-                                    <td v-for="(c, i) in r.cells.slice(1)" :key="i">{{ c.text }}</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </template>
+                <ChartTables
+                    v-else-if="tables"
+                    :chart="tables"
+                    :state="state"
+                    @send="c => emit('send', c)"
+                    @go="(t, a) => emit('go', t, a)"
+                    @menu="(e, id) => emit('menu', e, id)"
+                />
 
                 <template v-else-if="metView">
                     <div class="chart-scroll">
@@ -889,21 +771,15 @@ const sankeyView = computed(() => {
 </template>
 
 <style scoped lang="scss">
+@use '@/styles/mapShared';
+@use '@/styles/chartShared';
+
 .charts {
     flex: 1 1 auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 7px;
-}
-
-.side-note { margin: 0; font-size: 0.75rem; font-style: italic; color: var(--app-text-dim, #64748b); }
-
-.chart-tools {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--app-text-dim, #64748b);
 }
 
 .chart-pick {
@@ -927,29 +803,6 @@ const sankeyView = computed(() => {
     // The readout: one line whatever it says, so the chart under it stays put.
     &.live { flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     &.faint { font-style: italic; color: var(--app-text-dim, #64748b); }
-}
-
-.chart-toggle, .chart-more {
-    padding: 2px 7px;
-    border: 1px solid var(--app-border, #2d3a56);
-    border-radius: var(--app-radius-sm, 4px);
-    background: var(--app-bg, #0f172a);
-    color: var(--app-text-muted, #94a3b8);
-    font: inherit;
-    font-size: 0.72rem;
-    cursor: pointer;
-
-    &:hover, &.on { color: var(--app-text, #e2e8f0); border-color: var(--app-accent, #6366f1); }
-}
-
-.chart-more { align-self: flex-start; }
-
-.chart-scroll {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: auto;
-    // Clicked and hovered, never read off.
-    user-select: none;
 }
 
 // Names down the left, the chart beside them, the dates along the bottom — one scroll for all three.
@@ -1131,54 +984,6 @@ const sankeyView = computed(() => {
         font-size: 0.66rem;
         white-space: nowrap;
         color: var(--app-text-dim, #64748b);
-    }
-}
-
-.chart-table {
-    border-collapse: collapse;
-    font-size: 0.72rem;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-
-    th, td { padding: 3px 8px 3px 0; text-align: right; }
-
-    // The names stay put while the numbers scroll under them.
-    th:first-child, td:first-child {
-        position: sticky;
-        left: 0;
-        max-width: 110px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        text-align: left;
-        background: var(--app-surface, #0c1524);
-    }
-
-    th {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-        background: var(--app-surface, #0c1524);
-        color: var(--app-text-dim, #64748b);
-        font-weight: 600;
-        cursor: pointer;
-
-        &:hover, &.on { color: var(--app-text, #e2e8f0); }
-        &:first-child { z-index: 2; }
-    }
-
-    tbody tr {
-        cursor: pointer;
-
-        &:hover td, &.hot td { background: var(--app-surface-high, #1e293b); }
-        &.on td { color: var(--app-accent-hover, #818cf8); }
-    }
-
-    .dot {
-        display: inline-block;
-        width: 8px;
-        height: 8px;
-        margin-right: 5px;
-        border-radius: 50%;
     }
 }
 
