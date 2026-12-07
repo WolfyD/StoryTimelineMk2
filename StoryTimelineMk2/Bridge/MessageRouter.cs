@@ -779,7 +779,7 @@ namespace StoryTimelineMk2.Bridge
                 return;
             }
 
-            var window = f_Map.TakePrewarmed() ?? new f_Map();
+            var window = f_Map.Prewarm.Take() ?? new f_Map();
             window.TimelineId = timelineId;
             window.MapId = mapId;
             window.LocationId = locationId;
@@ -788,7 +788,7 @@ namespace StoryTimelineMk2.Bridge
             window.FormClosed += (_, _) =>
             {
                 if (ReferenceEquals(_mapWindow, window)) _mapWindow = null;
-                f_Map.BeginPrewarm();   // closing it is the best hint it will be opened again
+                _ = f_Map.Prewarm.Begin();   // closing it is the best hint it will be opened again
             };
             Announce(window, "map");
             window.Show(_parentForm);
