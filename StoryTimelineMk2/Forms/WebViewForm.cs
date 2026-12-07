@@ -133,6 +133,7 @@ namespace StoryTimelineMk2.Forms
                     if (ContextAction != null) SendContext(core);
                 }
                 else LoadPage(Query);
+                OnOpening(core);
             }
             catch (Exception ex)
             {
@@ -172,6 +173,12 @@ namespace StoryTimelineMk2.Forms
         /// already done its check.
         /// </summary>
         public virtual void CloseFromPage() => Close();
+
+        /// <summary>
+        /// On Load, once the page is asked for or (loaded early) handed its context: what only the
+        /// window being opened knows, which <see cref="OnBrowserReady"/> may run too early for.
+        /// </summary>
+        protected virtual void OnOpening(CoreWebView2 core) { }
 
         /// <summary>The browser is up and the router made; the page has not been asked for yet.</summary>
         protected virtual void OnBrowserReady(CoreWebView2 core) { }

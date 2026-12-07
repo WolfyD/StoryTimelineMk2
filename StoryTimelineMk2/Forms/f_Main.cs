@@ -106,7 +106,7 @@ namespace StoryTimelineMk2.Forms
         private static async Task PrewarmTimelineAsync()
         {
             await Task.Delay(600); // let the main window fully render first
-            f_Timeline.BeginPrewarm();
+            _ = f_Timeline.Prewarm.Begin();
         }
     }
 }

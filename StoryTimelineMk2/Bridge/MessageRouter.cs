@@ -246,7 +246,7 @@ namespace StoryTimelineMk2.Bridge
                 if (f.Name == "f_Main") mainForm = f as f_Main;
             }
 
-            f_Timeline TimelineForm = f_Timeline.TakePrewarmed() ?? new f_Timeline();
+            f_Timeline TimelineForm = f_Timeline.Prewarm.Take() ?? new f_Timeline();
             JsonElement ot_pl_id = message.Payload.GetProperty("id");
             if (ot_pl_id.TryGetInt32(out int ot_timeline_id))
                 TimelineForm.TimelineId = ot_timeline_id;
@@ -800,7 +800,7 @@ namespace StoryTimelineMk2.Bridge
         /// <summary>
         /// BL-88: the Archive. One per app like the other views onto the open timeline. Its close
         /// goes through the page (<see cref="f_Archive"/>), so a toggle may only ask it to close.
-        /// ponytail: no pre-warm — add the TakePrewarmed pair the others have if it opens slowly.
+        /// ponytail: no pre-warm — add a Prewarmer like the others have if it opens slowly.
         /// </summary>
         private void HandleOpenArchiveWindow(BridgeMessage message)
         {

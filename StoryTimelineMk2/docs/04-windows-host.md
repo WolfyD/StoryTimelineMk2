@@ -77,7 +77,7 @@ Notes:
 
 - Every form derives from `BorderlessFormBase` and sets `FormBorderStyle.None`, except
   `f_splash` and `f_ErrorReport`.
-- Each form overrides `PropagateTopMost` to push `TopMostChanged { isTopmost }` to its own
+- `WebViewForm.PropagateTopMost` pushes `TopMostChanged { isTopmost }` to the window's own
   page.
 - The landing page is found by scanning `Application.OpenForms` for `Name == "f_Main"`. That
   happens in `HandleOpenTimeline` and in `f_Timeline`'s `FormClosing`.
@@ -99,9 +99,9 @@ OpenXWindow { timelineId, …, toggle? }
                                       characters/relations → FocusCharacter
                                       map                  → ShowMap
                                       family tree          → SetTreeRoot (its page only)
-  new                               TakePrewarmed() ?? new; set its properties;
+  new                               Prewarm.Take() ?? new; set its properties;
                                     FormClosed → clear the field (if it is still this one)
-                                                 and BeginPrewarm() the next one
+                                                 and Prewarm.Begin() the next one
                                     Announce(window, "<name>")  → WindowOpened now, WindowClosed on close
                                     Show(_parentForm); TopMost = opener's; Activate()
 ```
@@ -118,9 +118,11 @@ OpenXWindow { timelineId, …, toggle? }
 
 A WebView2 takes a noticeable while to start. Most windows therefore build one in advance:
 
-- `static BeginPrewarm()` creates the form and forces its HWND without showing it.
-- It runs `EnsureCoreWebView2Async` and parks the form in a static `_prewarmed`.
-- `TakePrewarmed()` hands it over, or returns null if there is none or it has been disposed.
+- Each such form has a static `Prewarmer<T> Prewarm`. `Prewarm.Begin()` builds the form, forces
+  its HWND without showing it and starts its browser (`WebViewForm.WarmAsync`), unless one is warm
+  or warming already.
+- `Prewarm.Take()` hands it over, or returns null if there is none or it has been closed. A failed
+  warm is logged, and the window is built cold when asked for.
 
 `f_Calendar` is the first form moved to the shared pieces (audit 5d). It is a `WebViewForm` (R-H1:
 the WebView2 built in code, no Designer file; the browser start, router, page address, TopMost push
@@ -143,7 +145,10 @@ is closed) and `ServeMedia` for the map pictures. `f_Characters` sixth, the firs
 `ContextAction` and `ContextPayload`. `f_Relations` seventh, the same way; its family tree is a second, never-warmed
 window whose address carries `only=tree`. `f_AddEditItem` eighth (below). `f_Main` ninth: it loads its page before
 it is shown (`LoadBeforeShowAsync`, §1), and the timeline asks it to `Reload()` rather than reaching
-into its router. Only `f_Timeline` still carries its own copy.
+into its router. `f_Timeline` last, pre-navigated like the characters window (`SetTimelineId`),
+placed in `OnLoad`; what needs the timeline (its zoom, the update check, warming the windows it
+opens) runs in the base class's `OnOpening`, on Load once the page is asked for or handed its
+timeline. Every window is now a `WebViewForm` except `f_splash` and `f_ErrorReport`.
 
 What happens next depends on the form.
 
@@ -194,16 +199,17 @@ MessageRouter.HandleOpenTimeline
   set TimelineId, ReadOnly, CharacterId   (always assigned: a reused form may carry the last one)
   Show(); landing page Hide()
   ▼
-f_Timeline.Load
+f_Timeline.OnLoad
   RestoreWindowState()        per-timeline size/pos; fullscreen → WindowState = Maximized
+WebViewForm Load
   EnsureCoreWebView2Async      unless pre-warmed
-  media.app → media folder
-  router ??= new MessageRouter
-  WindowCloseRequested → Close
+  WindowCloseRequested → CloseFromPage (here a plain Close)
+  pre-navigated → push SetTimelineId { id, readOnly, characterId }
+  cold          → router, media.app → media folder (OnBrowserReady),
+                  navigate timeline.html?id=…[&readOnly=1][&characterId=…]
+f_Timeline.OnOpening
   update check (not read-only) → UpdateAvailable push after ~3 s
   saved zoom → ZoomFactor; ZoomFactorChanged → persist + ZoomChanged push
-  pre-navigated → push SetTimelineId { id, readOnly, characterId }
-  cold          → navigate timeline.html?id=…[&readOnly=1][&characterId=…]
   PrewarmChildWindowsAsync()
 ```
 
