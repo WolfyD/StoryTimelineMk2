@@ -130,7 +130,11 @@ window built cold when asked for. Warming the next one stays with the caller, af
 it took is shown, so first-open timing is unchanged. `f_YearCalendar` followed: the same two pieces,
 plus `StartPosition.Manual` and an `OnLoad` override that places it (its saved bounds, or the top
 right) before the page starts. A failed read of those bounds goes through the same
-`WebViewForm.FailedToOpen` as a failed browser start. The other forms still carry their own copy.
+`WebViewForm.FailedToOpen` as a failed browser start. `f_Archive` third: centred on its owner in
+`OnLoad`, and `OnBrowserReady` (called once the router is made, before the page is asked for) serves
+the pictures through `ServeMedia` and notes when the page is up, so a close before then is not held
+back for a trash that cannot exist yet. A `window.close()` from its page now goes through the trash
+question like the title bar's X; the page never calls it. The other forms still carry their own copy.
 
 What happens next depends on the form.
 

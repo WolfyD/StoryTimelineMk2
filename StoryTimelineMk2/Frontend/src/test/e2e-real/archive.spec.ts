@@ -1,5 +1,7 @@
-import { test, expect, openTimelinePage, openArchivePage, closeWindow } from './fixtures'
+import { test, expect, openTimelinePage, openArchivePage, closeWindow, pickFromMore } from './fixtures'
 import type { Page } from '@playwright/test'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 /**
  * The Archive against the real backend. Nothing here deletes anything: the trash lives in the
@@ -39,6 +41,25 @@ test.describe('Archive window — real backend', () => {
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 
+  test('opens centred on the timeline, and the app’s pictures are served to it', async ({ pageErrors }) => {
+    const box = (p: Page) => p.evaluate(() => ({ x: window.screenX + window.outerWidth / 2, y: window.screenY + window.outerHeight / 2 }))
+    const [a, t] = [await box(ar), await box(tl)]
+    expect(Math.abs(a.x - t.x)).toBeLessThan(12)
+    expect(Math.abs(a.y - t.y)).toBeLessThan(12)
+    // A file put in the run's media folder (Start-E2EApp's data root) reaches the page; an unmapped
+    // host, or a missing file, does not answer at all. no-cors: the page is another origin.
+    const media = join(process.env.TEMP!, 'StoryTimelineE2E', 'Media')
+    mkdirSync(media, { recursive: true })
+    writeFileSync(join(media, 'e2e-probe.txt'), 'probe')
+    try {
+      const answered = await ar.evaluate(() => fetch('https://media.app/e2e-probe.txt', { mode: 'no-cors' }).then(() => true, () => false))
+      expect(answered).toBe(true)
+    } finally {
+      rmSync(join(media, 'e2e-probe.txt'), { force: true })
+    }
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
   test('every tab opens without an error', async ({ pageErrors }) => {
     for (const name of TABS) {
       const tab = ar.locator('.ar-tab', { hasText: name })
@@ -75,6 +96,15 @@ test.describe('Archive window — real backend', () => {
     await expect(ask).toContainText(title)
     await ask.locator('[data-cancel]').click()
     await expect(ask).toHaveCount(0)
+
+    // The timeline's own entry for it closes it from the host's side (f_Archive.OnFormClosing),
+    // which must hold the close and ask the page the same question.
+    await tl.bringToFront()
+    await pickFromMore(tl, 'archive')
+    await expect(ask).toBeVisible({ timeout: 8000 })
+    await ask.locator('[data-cancel]').click()
+    await expect(ask).toHaveCount(0)
+    expect(ar.isClosed()).toBe(false)
 
     await trashTab.click()
     await ar.locator('.ar-row', { hasText: title }).getByRole('button', { name: 'Restore' }).click()

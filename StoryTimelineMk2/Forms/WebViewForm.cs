@@ -89,6 +89,7 @@ namespace StoryTimelineMk2.Forms
 
                 core.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
                 Router = new MessageRouter(core, this);
+                OnBrowserReady(core);
 
                 string dist = Path.Combine(Application.StartupPath, "Frontend", "dist");
                 bool built = Directory.Exists(dist);
@@ -100,6 +101,17 @@ namespace StoryTimelineMk2.Forms
             {
                 FailedToOpen(ex);
             }
+        }
+
+        /// <summary>The browser is up and the router made; the page has not been asked for yet.</summary>
+        protected virtual void OnBrowserReady(CoreWebView2 core) { }
+
+        /// <summary>Lets the page show the app's pictures, at https://media.app/.</summary>
+        protected static void ServeMedia(CoreWebView2 core)
+        {
+            string mediaFolder = AppConfig.Instance.GetMediaFolder();
+            Directory.CreateDirectory(mediaFolder);
+            core.SetVirtualHostNameToFolderMapping("media.app", mediaFolder, CoreWebView2HostResourceAccessKind.Allow);
         }
 
         /// <summary>A window that could not open logs why, says so, and closes.</summary>
