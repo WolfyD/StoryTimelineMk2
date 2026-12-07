@@ -11,28 +11,21 @@ import { failureReporter } from '@/utils/failureReporter'
 import WindowTitleBar from '@/components/WindowTitleBar.vue'
 import HoverTip from '@/components/HoverTip.vue'
 import RelationsSidebar, { type Mode } from '@/components/RelationsSidebar.vue'
-import { keepOnScreen, noNativeMenu } from '@/utils/modal'
+import { keepOnScreenWhenOpen, noNativeMenu } from '@/utils/modal'
 import { useSideWidth } from '@/composables/useSideWidth'
-import { relationLabel, relationOtherId } from '@/utils/characterRelations'
-import * as G from '@/utils/relationsGraph'
-import * as L from '@/utils/relationsLayouts'
 import { shotFit, pngOf, copyPng, downloadPng, type ShotBack } from '@/utils/imageExport'
 import {
     PhTreeStructure, PhMagnifyingGlass, PhPushPinSlash, PhPath, PhCrosshair,
     PhFrameCorners, PhCopy, PhDownloadSimple, PhSlidersHorizontal,
 } from '@phosphor-icons/vue'
-import type { CharacterItem, CharacterRelationship, RelationshipType } from '@/types/models'
 import { loadGroupColours } from '@/utils/timelinePrefs'
-import {
-    factionsOf, chordMatrix as chordMatrixOf, chordRows as chordRowsOf, chordPickLabel as chordPickLabelOf,
-    type ChordBy, type ChordPick,
-} from '@/utils/relationsChord'
 import {
     createStage, zoomAtPointer, fitStage, markSelection, holdSelection, drawnBox,
     type RelStage, type DiscHooks,
 } from '@/utils/relationsStage'
 import * as V from '@/utils/relationsViews'
 import { useKnotsGraph } from '@/composables/useKnotsGraph'
+import { useRelationsData } from '@/composables/useRelationsData'
 
 const params = new URLSearchParams(location.search)
 // A ref, not a const: the host pre-navigates this page before it knows which timeline to show,
@@ -40,9 +33,6 @@ const params = new URLSearchParams(location.search)
 const timelineId = ref(parseInt(params.get('timelineId') ?? '0', 10))
 let openOnCharacterId = params.get('characterId')
 
-const characters = ref<CharacterItem[]>([])
-const relations = ref<CharacterRelationship[]>([])
-const types = ref<RelationshipType[]>([])
 const loading = ref(true)
 const error = ref('')
 /** Into the banner, and the whole exception to the log. */
@@ -53,12 +43,7 @@ const treeOnly = params.get('only') === 'tree'
 
 const mode = ref<Mode>(treeOnly ? 'tree' : 'clusters')
 
-const selectedId = ref<string | null>(null)
 const treeRootId = ref<string | null>(null)
-const search = ref('')
-const yearOn = ref(false)
-const year = ref(0)
-const hiddenCategories = ref<string[]>([])
 /**
  * The genogram's kind checkboxes are not the other views'. The tree is drawn from descent and
  * marriage whatever you tick, so these only decide which ties are laid *over* it — and they start
@@ -94,14 +79,12 @@ const haloOn = ref(true)
 const chainWrap = ref(false)
 /** The matrix's staircase and the genogram's numbered trail. Session-only, like the arc's rows. */
 const showPath = ref(false)
-const pathFrom = ref('')
-const pathTo = ref('')
 /** An open right-click menu. `id` is who it is about, or `''` for the one about the view. */
 const menu = ref<{ x: number; y: number; id: string } | null>(null)
 const menuEl = ref<HTMLElement | null>(null)
 // Opened at the pointer, then pulled whole into the window as drawn: right-clicked near the bottom
 // or the right edge it used to hang off the screen.
-watch(menu, m => { if (m) void nextTick(() => keepOnScreen(menuEl.value, m)) })
+keepOnScreenWhenOpen(menu, menuEl)
 /** The template's narrowing of `menu?.id` is not worth fighting; this is the same thing, typed. */
 const menuId = computed(() => menu.value?.id ?? '')
 /** Said out loud for a moment after something worked, where the errors are said for longer. */
@@ -112,110 +95,19 @@ const { width: sideWidth, startResize } = useSideWidth('relationsSideWidth')
 
 // ── Derived ───────────────────────────────────────────────────────────────────
 
-const charById = computed(() => new Map(characters.value.map(c => [c.Id, c])))
-const typeById = computed(() => new Map(types.value.map(t => [t.Id, t])))
-const relById = computed(() => new Map(relations.value.map(r => [r.Id, r])))
-const knownIds = computed(() => new Set(characters.value.map(c => c.Id)))
-const allEdges = computed(() => G.buildEdges(relations.value, typeById.value, knownIds.value))
-const categories = computed(() => [...new Set(allEdges.value.map(e => e.category))].sort())
-/** Null means "whenever" — the scrubber is opt-in, because most relations were never dated. */
-const asOfYear = computed(() => (yearOn.value ? year.value : null))
-const range = computed(() => G.yearRange(characters.value, relations.value))
+const {
+    characters, relations, fetch, selectedId, search, yearOn, year, hiddenCategories, pathFrom, pathTo,
+    chordBy, chordPick, charById, typeById, relById, allEdges, categories, asOfYear, range, datedEdges,
+    visibleEdges, sorted, clusters, factionOf, factions, chordMatrix, chordRows, chordPickLabel, loners,
+    matches, selected, selectedTies, pathFound, pathText, pathRoute, pathNodes,
+} = useRelationsData(timelineId)
 
-/**
- * Every recorded tie that held in the chosen year. The year is a claim about the story, so it
- * belongs here; the kind checkboxes are about what a picture draws and do not. This is what the
- * path finder and the genogram read.
- */
-const datedEdges = computed(() =>
-    allEdges.value.filter(e => {
-        const rel = relById.value.get(e.id)
-        return !rel || G.relationActiveAt(rel, asOfYear.value)
-    }),
-)
-
-/** The above, less the kinds unticked in the legend. What the views that own that legend draw. */
-const visibleEdges = computed(() =>
-    datedEdges.value.filter(e => !hiddenCategories.value.includes(e.category)),
-)
-
-/** The knots both the clustered layout and the grid order by — one pass over the same web. */
-const clusters = computed(() => L.communities(sorted.value.map(c => c.Id), visibleEdges.value))
 /**
  * The one view the sim runs in. Every other view builds its own shapes and never moves them, so
  * this doubles as "is this the view `knots.paint` paints" — there used to be a second computed
  * saying exactly that, back when Rings and Rows were also circles-and-lines.
  */
 const isForce = computed(() => mode.value === 'clusters')
-
-/** Who is in which faction, flat — the matrix groups rows by it, the sociogram draws boxes. */
-const factionOf = computed(() => new Map(characters.value.map(c => [c.Id, c.Faction ?? ''])))
-const factions = computed(() => factionsOf(sorted.value))
-const chordBy = ref<ChordBy>('faction')
-const chordPick = ref<ChordPick | null>(null)
-const chordMatrix = computed(() => chordMatrixOf(chordBy.value, visibleEdges.value, categories.value, factions.value))
-const chordRows = computed(() => chordRowsOf(chordPick.value, chordMatrix.value, visibleEdges.value,
-    id => charById.value.get(id)?.Name ?? 'someone'))
-const chordPickLabel = computed(() => chordPickLabelOf(chordPick.value, chordMatrix.value, chordRows.value.length))
-
-const loners = computed(() => G.unconnected(characters.value, relations.value))
-const sorted = computed(() => [...characters.value].sort((a, b) => a.Name.localeCompare(b.Name)))
-
-const matches = computed(() => {
-    const q = search.value.trim().toLowerCase()
-    if (!q) return []
-    return sorted.value.filter(c => c.Name.toLowerCase().includes(q)).slice(0, 8)
-})
-
-const selected = computed(() => (selectedId.value ? charById.value.get(selectedId.value) ?? null : null))
-
-/** The selected character's ties, worded from their end — the review list the graph is for. */
-const selectedTies = computed(() => {
-    const id = selectedId.value
-    if (!id) return []
-    return relations.value
-        .filter(r => r.Character1Id === id || r.Character2Id === id)
-        .map(r => {
-            const otherId = relationOtherId(r, id)
-            return {
-                id: r.Id,
-                otherId,
-                other: charById.value.get(otherId)?.Name ?? 'someone',
-                label: relationLabel(r, id, typeById.value.get(r.RelationshipType), selected.value?.Gender ?? null),
-                color: G.categoryColor(G.categoryOf(typeById.value.get(r.RelationshipType))),
-            }
-        })
-})
-
-/**
- * The route between the finder's two ends, or null. Off `datedEdges` rather than `visibleEdges`,
- * because a kind unticked to unclutter a picture is not an answer to "how are they related" — and
- * the answer said so all along: *not through the relations recorded here*. The genogram made the
- * gap plain. Its legend edits `treeShown` and shows `hiddenCategories` nowhere, so a list left
- * behind in another view reported a married couple, drawn side by side with their children under
- * them, as unconnected.
- *
- * One search rather than one per reader: the sentence, the trail and the chain view all want the
- * same route, and a BFS over a few hundred people is not free to run three times a frame.
- */
-const pathFound = computed(() =>
-    pathFrom.value && pathTo.value && pathFrom.value !== pathTo.value
-        ? G.shortestPath(datedEdges.value, pathFrom.value, pathTo.value)
-        : null,
-)
-
-const pathText = computed(() => {
-    if (!pathFrom.value || !pathTo.value) return ''
-    if (pathFrom.value === pathTo.value) return 'Pick two different characters.'
-    if (!pathFound.value) return 'Nothing connects them — not through the relations recorded here.'
-    return G.describePath(pathFound.value, relById.value, charById.value, typeById.value)
-})
-
-/** The route between the two ends in order, ends included. Empty when there is none. */
-const pathRoute = computed(() => pathFound.value?.nodes ?? [])
-
-/** The nodes on the path, so the stage can trace it. Empty when there is no route. */
-const pathNodes = computed(() => new Set(pathRoute.value))
 
 // ── Loading ───────────────────────────────────────────────────────────────────
 
@@ -229,10 +121,7 @@ async function load() {
     loading.value = true
     error.value = ''
     try {
-        const data = await BackendAPI.GetTimelineRelations(timelineId.value)
-        characters.value = data?.Characters ?? []
-        relations.value = data?.Relations ?? []
-        types.value = data?.Types ?? []
+        await fetch()
 
         const first = characters.value[0]?.Id ?? null
         selectedId.value = openOnCharacterId ?? first
