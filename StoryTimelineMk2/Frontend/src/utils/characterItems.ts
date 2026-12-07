@@ -7,7 +7,7 @@
  * BL-16: a date is what makes them exist, not *Show on timeline* — that switch only decides whether
  * anything draws them. It used to delete both, which threw away everything written on them.
  */
-import type { CharacterItem, TimelineItem } from '@/types/models'
+import type { CharacterItem, ItemCharacterAppearance, TimelineItem } from '@/types/models'
 import type { NamedEntity } from '@/utils/entityMatcher'
 
 /** A character as the name matcher sees them: every name they answer to, in one list. */
@@ -30,6 +30,11 @@ export function effectiveState(c: CharacterItem): string {
 /** Stand-in for a missing portrait. */
 export function initials(c: CharacterItem): string {
 	return ((c.FirstName[0] ?? '') + (c.LastName[0] ?? '')).toUpperCase() || '?'
+}
+
+/** An item's link to `c`: mentioned-only or not as the timeline's default says (BL-16). */
+export function appearanceOf(c: CharacterItem, Role: string | null, MentionedOnly: boolean): ItemCharacterAppearance {
+	return { CharacterId: c.Id, CharacterName: c.Name, CharacterColor: c.Color, Role, MentionedOnly }
 }
 
 /** Their years, as a list row shows them — '—' when neither end is known. */

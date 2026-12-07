@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { planGeneratedItems, buildGeneratedItem, characterAbsolute } from '@/utils/characterItems'
+import { planGeneratedItems, buildGeneratedItem, characterAbsolute, appearanceOf, blankCharacter } from '@/utils/characterItems'
 import type { CharacterItem } from '@/types/models'
 
 function character(overrides: Partial<CharacterItem> = {}): CharacterItem {
@@ -122,4 +122,13 @@ describe('buildGeneratedItem', () => {
 		const item = buildGeneratedItem('Death', character({ DeathYear: 160 }), 'item-2')
 		expect(item.AbsoluteStart).toBe(160)
 	})
+})
+
+// BL-16: the one shape every way of linking a character to an item (picker, text match) produces.
+describe('appearanceOf', () => {
+  it('carries the character and takes role and mentioned-only as given', () => {
+    const c = { ...blankCharacter(1), Id: 'c1', Name: 'Ann', Color: '#123456' }
+    expect(appearanceOf(c, 'hero', true)).toEqual({ CharacterId: 'c1', CharacterName: 'Ann', CharacterColor: '#123456', Role: 'hero', MentionedOnly: true })
+    expect(appearanceOf(c, null, false)).toMatchObject({ Role: null, MentionedOnly: false })
+  })
 })

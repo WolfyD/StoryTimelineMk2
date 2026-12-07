@@ -103,3 +103,44 @@ test.describe('EditItem — existing item', () => {
     await expect(titleInput).toHaveValue('Existing Test Item')
   })
 })
+
+// The sections below the header are components of their own (5c); these drive them through the page.
+test.describe('EditItem — sections', () => {
+  test.beforeEach(async ({ page }) => {
+    await injectBridgeMock(page, {
+      GetTimelineCharacters: [{ Id: 'c1', Name: 'Ann Lee', Color: '#aa3300', PortraitPath: null }],
+      GetAllStories: [{ Id: 's1', Title: 'Dawn', Description: null }],
+    })
+    await page.goto('/editItem.html?timelineId=1&typeId=1&itemId=null')
+    await page.waitForSelector('.edit-item-root', { timeout: 5000 })
+  })
+
+  test('a typed tag, a picked character and a ticked story all land on the item', async ({ page }) => {
+    await page.locator('.tag-inline-input').fill('  Quest ')
+    await page.locator('.tag-inline-input').press('Enter')
+    await expect(page.locator('.tag-chips .chip')).toHaveText(['quest ×'])
+
+    await page.getByRole('button', { name: '+ Add character' }).click()
+    await page.locator('.picker-item', { hasText: 'Ann Lee' }).click()
+    await page.locator('.picker-footer').getByRole('button', { name: 'Add' }).click()
+    await expect(page.locator('.char-ref .char-name')).toHaveText('Ann Lee')
+    await expect(page.locator('.char-ref .char-presence')).toHaveText('Present')
+
+    await page.getByRole('button', { name: '+ Link story' }).click()
+    await page.locator('.story-option', { hasText: 'Dawn' }).locator('input').check()
+    await expect(page.locator('.ref-chips .chip')).toHaveText(['Dawn ×'])
+  })
+
+  test('Esc closes an open picker first, and only then asks about the unsaved changes', async ({ page }) => {
+    await page.locator('input[placeholder="Item title"]').fill('Dirty now')
+    await page.getByRole('button', { name: '+ Add character' }).click()
+    await expect(page.locator('.picker-overlay')).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.picker-overlay')).toHaveCount(0)
+    await expect(page.getByText('Discard changes?')).toHaveCount(0)
+
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('Discard changes?')).toBeVisible()
+  })
+})
