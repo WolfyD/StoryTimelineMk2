@@ -701,14 +701,14 @@ namespace StoryTimelineMk2.Bridge
                 return;
             }
 
-            var window = f_Relations.TakePrewarmed() ?? new f_Relations();
+            var window = f_Relations.Prewarm.Take() ?? new f_Relations();
             window.TimelineId  = timelineId;
             window.CharacterId = characterId;
             _relationsWindow = window;
             window.FormClosed += (_, _) =>
             {
                 if (ReferenceEquals(_relationsWindow, window)) _relationsWindow = null;
-                f_Relations.BeginPrewarm();   // closing it is the best hint it will be opened again
+                _ = f_Relations.Prewarm.Begin();   // closing it is the best hint it will be opened again
             };
             Announce(window, "relations");
             window.Show(_parentForm);

@@ -140,7 +140,8 @@ open names the window by its title in quotes ("Failed to open "Who is where""), 
 for every title. `f_Map` fifth: the plainest move yet, a `Prewarmer<f_Map>` (started each time one
 is closed) and `ServeMedia` for the map pictures. `f_Characters` sixth, the first pre-navigated one:
 `WebViewForm` learnt to load a page early (below), and a window opts in by naming its
-`ContextAction` and `ContextPayload`. The other forms still carry their own copy.
+`ContextAction` and `ContextPayload`. `f_Relations` seventh, the same way; its family tree is a second, never-warmed
+window whose address carries `only=tree`. The other forms still carry their own copy.
 
 What happens next depends on the form.
 

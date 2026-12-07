@@ -1,6 +1,6 @@
 import {
   test, expect, openTimelinePage, openCharactersPage, openRelationsPage,
-  createCharacter, deleteCharacter, closeWindow, catchPictures, PNG_HEAD,
+  createCharacter, deleteCharacter, closeWindow, catchPictures, PNG_HEAD, servesMedia,
 } from './fixtures'
 import type { Page } from '@playwright/test'
 
@@ -60,6 +60,43 @@ test.describe('Relations window — real backend', () => {
     const loners = rel.locator('.rel-block', { hasText: 'Not related to anyone' })
     await expect(loners.locator('li', { hasText: parent })).toHaveCount(0)
     await expect(loners.locator('li', { hasText: child })).toHaveCount(0)
+    // The timeline's id reached it, in its address or, loaded while warming, by SetRelationsContext
+    // (which writes it back into the address).
+    const id = new URL(tl.url()).searchParams.get('id')
+    expect(id).toBeTruthy()
+    await expect.poll(() => new URL(rel.url()).searchParams.get('timelineId')).toBe(id)
+    // Portraits come from the media folder.
+    expect(await servesMedia(rel)).toBe(true)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('the family tree opens on its own on the character, and asking again re-roots that one', async ({ appContext, pageErrors }) => {
+    const trees = () => appContext.pages().filter(p => p.url().includes('only=tree'))
+    // Mira is still open in the characters window.
+    await ch.bringToFront()
+    await ch.locator('.ch-bar-right button', { hasText: 'Family tree' }).click()
+    await expect.poll(() => trees().length, { timeout: 15_000 }).toBe(1)
+    const tree = trees()[0]!
+    try {
+      await expect(tree.locator('.title-bar__name')).toHaveText('Family tree', { timeout: 15_000 })
+      await expect(tree.locator('.title-bar__sub')).toHaveText(child)
+      await expect(tree.locator('.rel-stage canvas').first()).toBeVisible()
+      // Smaller than the relations window, so the two can sit side by side.
+      const size = (p: typeof tree) => p.evaluate(() => [innerWidth, innerHeight])
+      const [treeW, treeH] = await size(tree)
+      const [relW, relH] = await size(rel)
+      expect(treeW).toBeLessThan(relW!)
+      expect(treeH).toBeLessThan(relH!)
+
+      // Asked for Aldric's: the same window, re-rooted by SetTreeRoot, not a second one.
+      await ch.bringToFront()
+      await ch.locator('.ch-row', { hasText: parent }).first().click()
+      await ch.locator('.ch-bar-right button', { hasText: 'Family tree' }).click()
+      await expect(tree.locator('.title-bar__sub')).toHaveText(parent)
+      expect(trees()).toHaveLength(1)
+    } finally {
+      await closeWindow(tree)
+    }
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 
