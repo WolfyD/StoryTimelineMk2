@@ -34,6 +34,7 @@ import EditMapModal from '@/components/EditMapModal.vue'
 import MapInfoPanel from '@/components/MapInfoPanel.vue'
 import MapClockDock from '@/components/MapClockDock.vue'
 import { useSideWidth } from '@/composables/useSideWidth'
+import { followPointer } from '@/utils/pointerDrag'
 import { TURN_STEP, useMapStage } from '@/composables/useMapStage'
 import { clamp01, useMapCompass, useMapModes, useMapRuler, type MapMode } from '@/composables/useMapTools'
 import { useAppTheme } from '@/utils/useAppTheme'
@@ -142,15 +143,9 @@ function startDockResize(e: PointerEvent) {
     const room = dock.offsetParent!.clientWidth - 340
     const from = dock.getBoundingClientRect().width
     const x0 = e.clientX
-    const move = (m: PointerEvent) => {
+    followPointer(e, m => {
         dockWidth.value = Math.round(Math.min(room, Math.max(DOCK_MIN, from + 2 * (m.clientX - x0))))
-    }
-    grip.setPointerCapture(e.pointerId)
-    grip.addEventListener('pointermove', move)
-    grip.addEventListener('lostpointercapture', () => {
-        grip.removeEventListener('pointermove', move)
-        if (dockWidth.value) localStorage.setItem('mapDockWidth', String(dockWidth.value))
-    }, { once: true })
+    }, () => { if (dockWidth.value) localStorage.setItem('mapDockWidth', String(dockWidth.value)) })
 }
 
 /** Which on-map edit is running — see `MapMode`. */

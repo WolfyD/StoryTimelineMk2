@@ -10,6 +10,7 @@
 import { ref, onMounted } from 'vue'
 import { PhX, PhPencilSimple, PhMapTrifold } from '@phosphor-icons/vue'
 import type { MapItem } from '@/types/models'
+import { followPointer } from '@/utils/pointerDrag'
 
 defineProps<{ map: MapItem; places: number }>()
 const emit = defineEmits<{ close: []; edit: [] }>()
@@ -41,17 +42,10 @@ function clamp(x: number, y: number) {
 
 onMounted(() => { pos.value = clamp(pos.value.x, pos.value.y) })
 
-/** Pointer capture rather than window listeners, so the drag survives crossing the canvas. */
 function startDrag(e: PointerEvent) {
-    const handle = e.currentTarget as HTMLElement
-    handle.setPointerCapture(e.pointerId)
     const grab = { x: e.clientX - pos.value.x, y: e.clientY - pos.value.y }
-    const move = (m: PointerEvent) => { pos.value = clamp(m.clientX - grab.x, m.clientY - grab.y) }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', () => {
-        handle.removeEventListener('pointermove', move)
-        localStorage.setItem(KEY, `${pos.value.x},${pos.value.y}`)
-    }, { once: true })
+    followPointer(e, m => { pos.value = clamp(m.clientX - grab.x, m.clientY - grab.y) },
+        () => localStorage.setItem(KEY, `${pos.value.x},${pos.value.y}`))
 }
 </script>
 

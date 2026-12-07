@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { followPointer } from '@/utils/pointerDrag'
 
 /**
  * A left-hand panel you can drag wider, with a `.side-grip` strip beside it.
@@ -9,8 +10,7 @@ import { ref } from 'vue'
  * `fallback`; there is nothing here worth a dialog over.
  *
  * Only for a panel that starts at the left edge of the window, which is what lets the pointer's
- * own x be the width with nothing measured. Pointer capture rather than listeners on `window`, so
- * the drag survives the cursor crossing a canvas and ends itself if the window loses the pointer.
+ * own x be the width with nothing measured. The drag itself is `followPointer`'s.
  *
  * ```
  * const { width, startResize } = useSideWidth('charactersSideWidth')
@@ -23,14 +23,7 @@ export function useSideWidth(key: string, fallback = 260, min = 200, max = 560) 
 	const width = ref(clamp(Number(localStorage.getItem(key)) || fallback))
 
 	function startResize(e: PointerEvent) {
-		const grip = e.currentTarget as HTMLElement
-		grip.setPointerCapture(e.pointerId)
-		const move = (m: PointerEvent) => { width.value = clamp(Math.round(m.clientX)) }
-		grip.addEventListener('pointermove', move)
-		grip.addEventListener('pointerup', () => {
-			grip.removeEventListener('pointermove', move)
-			localStorage.setItem(key, String(width.value))
-		}, { once: true })
+		followPointer(e, m => { width.value = clamp(Math.round(m.clientX)) }, () => localStorage.setItem(key, String(width.value)))
 	}
 
 	return { width, startResize }

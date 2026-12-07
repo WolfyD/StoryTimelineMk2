@@ -506,6 +506,33 @@ describe('MapCastApp — the one picked out', () => {
     expect(sent('spot').at(-1)).toEqual({ kind: 'spot', id: 'c0' })
   })
 
+  it('dragging the grip sizes the card, kept between 80px and room for the list, and saved on release', async () => {
+    const w = await open()
+    await push(castState({ detail: detail() }))
+    const card = w.find('.who-block').element as HTMLElement
+    Object.defineProperty(card, 'offsetHeight', { value: 400 })
+    card.getBoundingClientRect = () => ({ top: 100 }) as DOMRect
+    const grip = w.find('.card-grip').element as HTMLElement
+    grip.setPointerCapture = vi.fn()
+    const at = (y: number) => grip.dispatchEvent(new MouseEvent('pointermove', { clientY: y }))
+    await w.find('.card-grip').trigger('pointerdown', { pointerId: 3 })
+    expect(grip.setPointerCapture).toHaveBeenCalledWith(3)
+    at(250)
+    await flushPromises()
+    expect(w.find('.who-block').attributes('style')).toContain('height: 150px')
+    at(120)
+    await flushPromises()
+    expect(w.find('.who-block').attributes('style')).toContain('height: 80px')
+    at(900)
+    grip.dispatchEvent(new Event('pointerup'))
+    await flushPromises()
+    expect(w.find('.who-block').attributes('style')).toContain('height: 300px')
+    expect(localStorage.getItem('mapCastCardHeight')).toBe('300')
+    at(250)
+    await flushPromises()
+    expect(w.find('.who-block').attributes('style')).toContain('height: 300px')   // let go is let go
+  })
+
   it('a double-click on the grip gives the card its default height back', async () => {
     localStorage.setItem('mapCastCardHeight', '240')
     const w = await open()

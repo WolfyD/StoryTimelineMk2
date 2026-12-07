@@ -20,6 +20,7 @@ import { BackendAPI, type BridgeMessage } from '@/bridge/api'
 import { CHARTS, CHART_HELP, TIMED_HELP, useCastChartTabs } from '@/composables/useCastChartTabs'
 import { failureReporter } from '@/utils/failureReporter'
 import { keepOnScreenWhenOpen } from '@/utils/modal'
+import { followPointer } from '@/utils/pointerDrag'
 import {
     clockKey, spaceForClock, followCommand, follows, isTimed,
     type CastCommand, type CastState, type ChartState, type WhoAction,
@@ -136,16 +137,11 @@ function resizeCard(e: PointerEvent) {
     const grip = e.currentTarget as HTMLElement
     const card = cardEl.value?.$el as HTMLElement | undefined
     if (!card) return
-    grip.setPointerCapture(e.pointerId)
     const top = card.getBoundingClientRect().top
     // The list below keeps room for a few names.
     const max = card.offsetHeight + ((grip.nextElementSibling as HTMLElement | null)?.offsetHeight ?? 0) - 100
-    const move = (m: PointerEvent) => { cardHeight.value = Math.round(Math.max(80, Math.min(max, m.clientY - top))) }
-    grip.addEventListener('pointermove', move)
-    grip.addEventListener('pointerup', () => {
-        grip.removeEventListener('pointermove', move)
-        localStorage.setItem(CARD_KEY, String(cardHeight.value))
-    }, { once: true })
+    followPointer(e, m => { cardHeight.value = Math.round(Math.max(80, Math.min(max, m.clientY - top))) },
+        () => localStorage.setItem(CARD_KEY, String(cardHeight.value)))
 }
 
 function resetCard() {

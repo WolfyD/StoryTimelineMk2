@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { PhX } from '@phosphor-icons/vue'
 import { useModal } from '@/utils/modal'
+import { followPointer } from '@/utils/pointerDrag'
 
 const props = withDefaults(defineProps<{
     title?: string
@@ -36,15 +37,10 @@ function clamp(x: number, y: number) {
     }
 }
 
-/** Pointer capture rather than window listeners, so the drag survives leaving the header. */
 function startDrag(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('button')) return
-    const handle = e.currentTarget as HTMLElement
-    handle.setPointerCapture(e.pointerId)
     const grab = { x: e.clientX - pos.value.x, y: e.clientY - pos.value.y }
-    const move = (m: PointerEvent) => { pos.value = clamp(m.clientX - grab.x, m.clientY - grab.y) }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', () => handle.removeEventListener('pointermove', move), { once: true })
+    followPointer(e, m => { pos.value = clamp(m.clientX - grab.x, m.clientY - grab.y) })
 }
 </script>
 
