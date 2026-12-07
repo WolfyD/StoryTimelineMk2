@@ -59,10 +59,10 @@ import type { ChartJob, ChartWords } from '@/utils/mapCharts'
 import { useCastLink, type MapCastCommand } from '@/composables/useCastLink'
 import { parseCalendarConfig } from '@/utils/calendarDef'
 import {
-    clockKey, type CastPrefs, type CastState,
+    clockKey, spaceForClock, type CastPrefs, type CastState,
     type ChartAsk, type ChartId, type WhoAction,
 } from '@/utils/mapCast'
-import { keepOnScreen, noNativeMenu } from '@/utils/modal'
+import { keepOnScreenWhenOpen, noNativeMenu } from '@/utils/modal'
 import { pngOf, copyPng, downloadPng } from '@/utils/imageExport'
 import {
     loadGroupColours, loadMapDescentFade, loadMapFlight, loadMapMovementStyle,
@@ -990,12 +990,8 @@ watch(modalOpen, open => { if (open) pausePlay() })
 function onTimeKey(e: KeyboardEvent) {
     const key = clockKey(e)
     if (!key || !timeOn.value || rangeOn.value || modalOpen.value || menu.value) return
-    if (key === ' ' && e.target instanceof HTMLButtonElement) {
-        // Tabbed to, a button is being pressed with the space. Clicked, it only kept the focus, and would
-        // take the space as a second press of its own on the way up — the Time button turning time off.
-        if (e.target.matches(':focus-visible')) return
-        e.target.blur()
-    }
+    // The Time button, clicked, would otherwise take the space as a second press and turn time off.
+    if (key === ' ' && !spaceForClock(e)) return
     e.preventDefault()
     timeKey(key)
 }
@@ -1252,6 +1248,7 @@ const menuPin = computed(() => current.value?.Locations.find(l => l.Id === menu.
 const menuWho = computed(() => cast.value.find(c => c.CharacterId === menu.value?.who) ?? null)
 
 const menuEl = ref<HTMLElement | null>(null)
+keepOnScreenWhenOpen(menu, menuEl)
 
 function openMenu(evt: MouseEvent, pinId: string) {
     menu.value = {
@@ -1260,12 +1257,10 @@ function openMenu(evt: MouseEvent, pinId: string) {
         at: ms.imageNode?.getRelativePointerPosition() ?? null,
         pin: pinId,
     }
-    void nextTick(() => menu.value && keepOnScreen(menuEl.value, menu.value))
 }
 
 function openWhoMenu(evt: MouseEvent, id: string) {
     menu.value = { x: evt.clientX, y: evt.clientY, at: null, pin: '', who: id }
-    void nextTick(() => menu.value && keepOnScreen(menuEl.value, menu.value))
 }
 
 /** A row with nothing folding at its depth, or a search (which has no folds), has no menu. */
@@ -1274,7 +1269,6 @@ function openRowMenu(evt: MouseEvent, row: MapTreeRow) {
     if (!level.length) return
     const unfold = level.every(k => collapsed.value.has(k))
     menu.value = { x: evt.clientX, y: evt.clientY, at: null, pin: '', level: { depth: row.depth, unfold } }
-    void nextTick(() => menu.value && keepOnScreen(menuEl.value, menu.value))
 }
 
 function foldLevel(depth: number) {

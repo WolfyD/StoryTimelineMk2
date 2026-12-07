@@ -19,9 +19,9 @@ import HoverTip from '@/components/HoverTip.vue'
 import { BackendAPI, type BridgeMessage } from '@/bridge/api'
 import { CHARTS, CHART_HELP, TIMED_HELP, useCastChartTabs } from '@/composables/useCastChartTabs'
 import { failureReporter } from '@/utils/failureReporter'
-import { keepOnScreen } from '@/utils/modal'
+import { keepOnScreenWhenOpen } from '@/utils/modal'
 import {
-    clockKey, followCommand, follows, isTimed,
+    clockKey, spaceForClock, followCommand, follows, isTimed,
     type CastCommand, type CastState, type ChartState, type WhoAction,
 } from '@/utils/mapCast'
 import { loadMapCastView, saveMapCastView } from '@/utils/timelinePrefs'
@@ -61,9 +61,8 @@ function onKey(e: KeyboardEvent) {
     }
     const key = clockKey(e)
     if (!key || !state.value?.timeOn || state.value.clock.from !== null || menu.value || pickAt.value) return
+    if (key === ' ' && !spaceForClock(e)) return
     e.preventDefault()
-    // A button left focused by a click would take the space as a press of its own on the way up.
-    if (key === ' ' && e.target instanceof HTMLButtonElement) e.target.blur()
     send({ kind: 'key', key })
 }
 
@@ -162,11 +161,11 @@ watch(helpOpen, o => localStorage.setItem(HELP_KEY, o ? '1' : '0'))
 
 const menu = ref<{ x: number; y: number; id: string } | null>(null)
 const menuEl = ref<HTMLElement | null>(null)
+keepOnScreenWhenOpen(menu, menuEl)
 const menuWho = computed(() => state.value?.cast.find(p => p.id === menu.value?.id) ?? null)
 
 function openMenu(e: MouseEvent, id: string) {
     menu.value = { x: e.clientX, y: e.clientY, id }
-    void nextTick(() => menu.value && keepOnScreen(menuEl.value, menu.value))
 }
 
 function fromMenu(what: WhoAction | 'toggle' | 'everyone') {

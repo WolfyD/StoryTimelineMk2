@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { clockKey, listSections, followCommand, followSection, follows, isTimed, type CastPerson, type ChartId } from '@/utils/mapCast'
+import { describe, it, expect, vi } from 'vitest'
+import { clockKey, spaceForClock, listSections, followCommand, followSection, follows, isTimed, type CastPerson, type ChartId } from '@/utils/mapCast'
 
 const who = (id: string, name: string): CastPerson => ({ id, name, colour: '', next: false, prev: false })
 const cast = [who('m', 'Mira'), who('c', 'Corin'), who('a', 'Ash')]
@@ -53,6 +53,27 @@ describe('clockKey', () => {
     expect(on('ArrowLeft', '<div role="slider"></div>')).toBeNull()
     expect(on(' ', '<input>')).toBeNull()
     expect(on('ArrowRight', '<button></button>')).toBe('ArrowRight')
+  })
+})
+
+describe('spaceForClock', () => {
+  const press = (target: EventTarget | null) => ({ target }) as unknown as KeyboardEvent
+
+  it('anything but a button gives the space up', () => {
+    expect(spaceForClock(press(document.createElement('div')))).toBe(true)
+    expect(spaceForClock(press(null))).toBe(true)
+  })
+
+  it('a button tabbed to keeps it and its focus; one only clicked is blurred and gives it up', () => {
+    const b = document.createElement('button')
+    document.body.append(b)
+    b.focus()
+    expect(spaceForClock(press(b))).toBe(false)
+    expect(document.activeElement).toBe(b)
+    vi.spyOn(b, 'matches').mockReturnValue(false)
+    expect(spaceForClock(press(b))).toBe(true)
+    expect(document.activeElement).not.toBe(b)
+    b.remove()
   })
 })
 

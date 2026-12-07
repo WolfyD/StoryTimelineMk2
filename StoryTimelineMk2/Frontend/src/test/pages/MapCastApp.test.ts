@@ -375,11 +375,17 @@ describe("MapCastApp — the map's clock keys", () => {
     expect(sent('key')).toEqual([])
   })
 
-  it('a space after a click does not press the button left focused', async () => {
+  it('a space on a button tabbed to presses it; after a click it plays instead', async () => {
     const w = await open()
     await push(castState())
     const all = button(w, 'All').element as HTMLButtonElement
     all.focus()
+    // Tabbed to, the space is the button's own (it used to be taken from it here, unlike on the map).
+    const tabbed = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    all.dispatchEvent(tabbed)
+    expect([tabbed.defaultPrevented, document.activeElement === all, sent('key')]).toEqual([false, true, []])
+    // happy-dom cannot tell a click's focus from a tab's, so the click is said outright.
+    vi.spyOn(all, 'matches').mockImplementation((sel: string) => sel !== ':focus-visible' && Element.prototype.matches.call(all, sel))
     all.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
     expect(document.activeElement).not.toBe(all)
     expect(sent('key')).toEqual([{ kind: 'key', key: ' ' }])

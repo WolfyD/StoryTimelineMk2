@@ -278,6 +278,20 @@ export function clockKey(e: KeyboardEvent): ClockKey | null {
 }
 
 /**
+ * Whether a space the clock wants may be taken from a focused button. Tabbed to, the button is being
+ * pressed and keeps it. Only clicked, it kept the focus by accident and would take the space as a second
+ * press of its own on the way up, so it is blurred and the clock has it. Call it once the clock has
+ * decided it wants the key: it blurs.
+ */
+export function spaceForClock(e: KeyboardEvent): boolean {
+  const t = e.target
+  if (!(t instanceof HTMLButtonElement)) return true
+  if (t.matches(':focus-visible')) return false
+  t.blur()
+  return true
+}
+
+/**
  * The sections as they are listed: people instead of ids, only the ones the search found, and no
  * heading left standing over nobody.
  */

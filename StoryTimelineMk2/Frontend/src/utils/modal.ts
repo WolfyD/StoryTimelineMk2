@@ -1,7 +1,7 @@
 // What every modal in the app needs and kept re-implementing: a backdrop that closes on a click
 // but not on a drag, Esc to leave, Enter to confirm, and staying out of the way of the modal on
 // top of it. One place, so a new modal cannot forget half of it.
-import { nextTick, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { nextTick, onMounted, onBeforeUnmount, reactive, ref, watch, type Ref } from 'vue'
 import { useModalGuard } from './shortcuts'
 
 /** Enter belongs to the field when the field does something with it. Ctrl+Enter confirms anyway. */
@@ -39,6 +39,14 @@ export function keepOnScreen(el: HTMLElement | null | undefined, at: { x: number
     const { width, height } = el.getBoundingClientRect()
     at.x = Math.max(edge, Math.min(at.x, window.innerWidth - width - edge))
     at.y = Math.max(edge, Math.min(at.y, window.innerHeight - height - edge))
+}
+
+/**
+ * `keepOnScreen` for a menu opened at the pointer: each time `at` is set to a new place, the menu is
+ * measured once it has rendered there and pulled back inside the window.
+ */
+export function keepOnScreenWhenOpen(at: Ref<{ x: number; y: number } | null>, el: Ref<HTMLElement | null>) {
+    watch(at, a => { if (a) void nextTick(() => keepOnScreen(el.value, a)) })
 }
 
 /**

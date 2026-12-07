@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { placeTip, noNativeMenu, reveal } from '@/utils/modal'
+import { effectScope, nextTick, ref } from 'vue'
+import { placeTip, noNativeMenu, reveal, keepOnScreenWhenOpen } from '@/utils/modal'
 
 describe('placeTip', () => {
   const tip = () => {
@@ -19,6 +20,25 @@ describe('placeTip', () => {
     expect(at(w - 50, 300)).toEqual([`${w - 50 - 16 - 100}px`, '244px'])
     expect(at(200, 20)).toEqual(['216px', `${20 + 24 + 16}px`])
   })
+})
+
+describe('keepOnScreenWhenOpen', () => {
+    it('each time the menu opens somewhere new it is measured once drawn and pulled inside the window', async () => {
+        const at = ref<{ x: number; y: number } | null>(null)
+        const el = ref<HTMLElement | null>(document.createElement('div'))
+        el.value!.getBoundingClientRect = () => ({ width: 100, height: 50 }) as DOMRect
+        effectScope().run(() => keepOnScreenWhenOpen(at, el))
+        at.value = { x: window.innerWidth - 10, y: window.innerHeight - 10 }
+        expect(at.value).toEqual({ x: window.innerWidth - 10, y: window.innerHeight - 10 })   // not before it is drawn
+        await nextTick(); await nextTick()
+        expect(at.value).toEqual({ x: window.innerWidth - 104, y: window.innerHeight - 54 })
+        at.value = { x: -20, y: 5 }
+        await nextTick(); await nextTick()
+        expect(at.value).toEqual({ x: 4, y: 5 })
+        at.value = null
+        await nextTick(); await nextTick()
+        expect(at.value).toBeNull()
+    })
 })
 
 describe('noNativeMenu', () => {

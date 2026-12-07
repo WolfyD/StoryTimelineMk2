@@ -3,11 +3,11 @@
  * map about — a place, two people, a stretch of time zoomed into — and the flyout that picks the tabs.
  * The map works a chart out only while its tab is up, so every change of tab or ask is sent at once.
  */
-import { computed, nextTick, ref, watch, type Component, type Ref } from 'vue'
+import { computed, ref, watch, type Component, type Ref } from 'vue'
 import {
     PhArrowsLeftRight, PhChartBarHorizontal, PhFlowArrow, PhGridNine, PhHandshake, PhMapPinArea, PhRows, PhTable, PhWaveSine,
 } from '@phosphor-icons/vue'
-import { keepOnScreen } from '@/utils/modal'
+import { keepOnScreenWhenOpen } from '@/utils/modal'
 import { isTimed, type CastCommand, type CastState, type ChartAsk, type ChartId, type ChartState } from '@/utils/mapCast'
 
 export const CHARTS: { id: ChartId; label: string; icon: Component; about: string }[] = [
@@ -164,11 +164,11 @@ export function useCastChartTabs(o: {
     /** The flyout that picks which charts have a tab. */
     const pickAt = ref<{ x: number; y: number } | null>(null)
     const pickEl = ref<HTMLElement | null>(null)
+    keepOnScreenWhenOpen(pickAt, pickEl)
 
     function openPick(e: MouseEvent) {
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
         pickAt.value = { x: r.left, y: r.bottom + 2 }
-        void nextTick(() => pickAt.value && keepOnScreen(pickEl.value, pickAt.value))
     }
 
     return {

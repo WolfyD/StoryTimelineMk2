@@ -7,8 +7,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 import type { CastCommand, CastState, ChartId, ChartState } from '@/utils/mapCast'
 
-const m = vi.hoisted(() => ({ keepOnScreen: vi.fn() }))
-vi.mock('@/utils/modal', async importOriginal => ({ ...(await importOriginal<object>()), keepOnScreen: m.keepOnScreen }))
 
 import { CHARTS, CHART_HELP, TIMED_HELP, useCastChartTabs } from '@/composables/useCastChartTabs'
 
@@ -32,7 +30,6 @@ beforeEach(() => {
     localStorage.clear()
     sent.length = 0
     failed.mockClear()
-    m.keepOnScreen.mockClear()
 })
 afterEach(() => scope?.stop())
 
@@ -94,14 +91,15 @@ describe('useCastChartTabs — which charts have a tab', () => {
 
     it('the flyout opens under its button, and is kept on screen once drawn', async () => {
         const t = tabs()
-        const button = { getBoundingClientRect: () => ({ left: 30, bottom: 70 }) }
+        const button = { getBoundingClientRect: () => ({ left: window.innerWidth - 30, bottom: 70 }) }
         t.openPick({ currentTarget: button } as unknown as MouseEvent)
-        expect(t.pickAt.value).toEqual({ x: 30, y: 72 })
-        expect(m.keepOnScreen).not.toHaveBeenCalled()
+        expect(t.pickAt.value).toEqual({ x: window.innerWidth - 30, y: 72 })
         const el = document.createElement('div')
+        el.getBoundingClientRect = () => ({ width: 100, height: 40 }) as DOMRect
         t.pickEl.value = el
         await nextTick()
-        expect(m.keepOnScreen).toHaveBeenCalledWith(el, { x: 30, y: 72 })
+        await nextTick()
+        expect(t.pickAt.value).toEqual({ x: window.innerWidth - 104, y: 72 })
     })
 
     it('a flyout closed before it was drawn is not placed', async () => {
@@ -109,7 +107,8 @@ describe('useCastChartTabs — which charts have a tab', () => {
         t.openPick({ currentTarget: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) } } as unknown as MouseEvent)
         t.pickAt.value = null
         await nextTick()
-        expect(m.keepOnScreen).not.toHaveBeenCalled()
+        await nextTick()
+        expect(t.pickAt.value).toBeNull()
     })
 })
 
