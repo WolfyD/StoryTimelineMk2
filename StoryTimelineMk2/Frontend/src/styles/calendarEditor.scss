@@ -1,0 +1,164 @@
+// The calendar editor's shared rules: @use'd, scoped, by CalendarApp, CalendarSection and CalendarLodSection.
+* { box-sizing: border-box; }
+
+.section {
+  background: var(--app-surface-raised, #141e33);
+  border: 1px solid var(--app-border, #2d3a56);
+  border-left: 3px solid #253a5e;
+  border-radius: 6px;
+  padding: 16px 18px;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+// ---- Info button & help bubble ----
+.info-btn {
+  width: 20px; height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--app-border, #2d3a56);
+  background: transparent;
+  color: var(--app-text-dim, #4a6080);
+  font-size: 11px; font-style: italic; font-weight: 700;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; padding: 0; line-height: 1;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  font-family: Georgia, serif;
+
+  &:hover, &.active {
+    border-color: var(--app-accent, #3b6ec4);
+    color: #7aa8e8;
+    background: var(--app-surface-high, #1e2b44);
+  }
+}
+
+.help-bubble {
+  background: #1a2d44;
+  border: 1px solid #2a4468;
+  border-radius: 5px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  font-size: 0.82rem;
+  color: #7aa8e8;
+  line-height: 1.55;
+}
+
+// ---- Fields ----
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  label {
+    font-size: 0.73rem; font-weight: 600; color: var(--app-text-dim, #4a6080);
+    text-transform: uppercase; letter-spacing: 0.04em; user-select: none;
+  }
+
+  input[type='text'], input[type='number'] {
+    padding: 5px 8px;
+    border: 1px solid var(--app-border, #2d3a56);
+    border-radius: 4px;
+    font-size: 0.9rem;
+    background: var(--app-surface, #0c1524); color: var(--app-text, #e2e8f0);
+    width: 100%;
+    &:focus { outline: 2px solid var(--app-accent, #3b6ec4); border-color: transparent; }
+    &::placeholder { color: var(--app-text-dim, #4a6080); }
+  }
+}
+
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82rem;
+  color: var(--app-text-muted, #94a3b8);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  margin-bottom: 3px;
+}
+
+// ---- Tables ----
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+
+  th {
+    text-align: left;
+    font-size: 0.72rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--app-text-dim, #4a6080);
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--app-border, #2d3a56);
+    user-select: none;
+  }
+
+  td { padding: 4px 6px; vertical-align: middle; }
+
+  tbody tr:hover td { background: rgba(44, 95, 138, 0.12); }
+}
+
+.num-cell { color: var(--app-text-dim, #4a6080); font-size: 0.78rem; width: 24px; text-align: right; user-select: none; }
+
+.tbl-input {
+  padding: 4px 6px;
+  border: 1px solid #253048;
+  border-radius: 3px;
+  font-size: 0.85rem;
+  background: var(--app-surface, #0c1524); color: var(--app-text, #e2e8f0);
+  width: 100%;
+  &:focus { outline: 2px solid var(--app-accent, #3b6ec4); border-color: transparent; }
+  &::placeholder { color: var(--app-text-dim, #4a6080); }
+}
+
+.step-input { width: 110px; }
+
+// ---- Buttons ----
+.btn {
+  padding: 6px 16px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.9rem; font-weight: 500;
+  &:disabled { opacity: 0.55; cursor: not-allowed; }
+  &.btn-primary   { background: #2c5f8a; color: var(--app-text, #e2e8f0); &:hover:not(:disabled) { background: #3572a8; } }
+  &.btn-secondary { background: var(--app-surface-high, #1e2b44); color: var(--app-text-muted, #94a3b8); border: 1px solid var(--app-border, #2d3a56); &:hover:not(:disabled) { background: #253252; color: var(--app-text, #e2e8f0); } }
+  &.btn-sm { padding: 4px 12px; font-size: 0.82rem; }
+}
+
+.btn-icon {
+  border: none; background: none; cursor: pointer;
+  font-size: 1.1rem; color: var(--app-text-dim, #4a6080);
+  padding: 0 2px; line-height: 1;
+  flex-shrink: 0;
+  &:hover { color: #e05555; }
+}
+
+// ---- Add-row invite buttons ----
+.btn-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  border: 1px dashed var(--app-border, #2d3a56);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--app-text-dim, #4a6080);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+
+  &:hover {
+    border-color: var(--app-accent, #3b6ec4);
+    color: #7aa8e8;
+    background: #1a2744;
+  }
+}
+
+.mt-8 { margin-top: 8px; }

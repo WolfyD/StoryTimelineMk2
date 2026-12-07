@@ -338,8 +338,8 @@ describe('CalendarApp — new calendar', () => {
         vm.addMemorableDay()
         await flushPromises()
         expect(wrapper.find('.section-count').exists()).toBe(false)
-        vm.toggleCollapse('memdays')
-        await flushPromises()
+        const memdays = wrapper.findAll('.section-title-group').find(g => g.text().includes('Memorable Days'))!
+        await memdays.trigger('click')
         expect(wrapper.find('.section-count').text()).toBe('2')
         wrapper.unmount()
     })
