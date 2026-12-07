@@ -134,7 +134,10 @@ right) before the page starts. A failed read of those bounds goes through the sa
 `OnLoad`, and `OnBrowserReady` (called once the router is made, before the page is asked for) serves
 the pictures through `ServeMedia` and notes when the page is up, so a close before then is not held
 back for a trash that cannot exist yet. A `window.close()` from its page now goes through the trash
-question like the title bar's X; the page never calls it. The other forms still carry their own copy.
+question like the title bar's X; the page never calls it. `f_MapCast` fourth, placed in `OnLoad`
+like the year calendar (where it was left, or down the map screen's right edge). From here a failed
+open names the window by its title in quotes ("Failed to open "Who is where""), which reads right
+for every title. The other forms still carry their own copy.
 
 What happens next depends on the form.
 

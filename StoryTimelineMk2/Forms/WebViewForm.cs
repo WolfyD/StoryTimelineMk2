@@ -118,7 +118,7 @@ namespace StoryTimelineMk2.Forms
         protected void FailedToOpen(Exception ex)
         {
             Logger.Error($"{Name}.Load", ex);
-            MessageBox.Show($"Failed to open the {Text.ToLowerInvariant()}:\n\n{ex}", "Error",
+            MessageBox.Show($"Failed to open \"{Text}\":\n\n{ex}", "Error",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }

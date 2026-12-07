@@ -386,6 +386,17 @@ test.describe('Map window — real backend', () => {
     await expect(cast.locator('.cast-root')).toBeVisible({ timeout: 10_000 })
     // The map answers the cast's hello: "Waiting for the map…" gives way to the clock's state.
     await expect(cast.locator('.side-note', { hasText: "The map's clock is off" })).toBeVisible({ timeout: 10_000 })
+    // Each run starts from a fresh data root and nothing here moves it, so it is where f_MapCast puts
+    // one with no saved place: down the screen's right edge, 20 px in and 40 down. The few px of
+    // slack are the borderless frame's resize band around the page.
+    const at = await cast.evaluate(() => {
+      const s = screen as Screen & { availLeft: number; availTop: number }
+      const d = window.devicePixelRatio
+      return { right: (window.screenX + window.outerWidth) * d, top: window.screenY * d,
+        screenRight: (s.availLeft + s.availWidth) * d, screenTop: s.availTop * d }
+    })
+    expect(Math.abs(at.right - (at.screenRight - 20))).toBeLessThan(12)
+    expect(Math.abs(at.top - (at.screenTop + 40))).toBeLessThan(12)
     await closeWindow(cast)
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
