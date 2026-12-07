@@ -3,6 +3,7 @@
  * No Vue/Pinia dependencies — safe to call from any context.
  */
 import type { CharacterItem, LodLevel } from '@/types/models'
+import { plural } from '@/utils/plural'
 import { stepOf } from '@/utils/lodDates'
 
 /** BL-88: a birthday or a death anniversary in a year calendar's day cell. */
@@ -40,7 +41,7 @@ export function lifeMarks(
         }
         if (show.death && died !== null && toTheDay(c.DeathGranularity)) {
             const ago = year - Math.floor(died)
-            if (ago > 0) put(died, { kind: 'death', color, title: `${name} died ${ago} year${ago === 1 ? '' : 's'} ago` })
+            if (ago > 0) put(died, { kind: 'death', color, title: `${name} died ${plural(ago, 'year')} ago` })
         }
     }
     return out

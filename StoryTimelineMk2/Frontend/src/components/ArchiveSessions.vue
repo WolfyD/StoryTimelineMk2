@@ -5,6 +5,7 @@
  * A merge never includes today or crosses the last export, so "everything since" still means what it did.
  */
 import { computed, onMounted, ref } from 'vue'
+import { plural } from '@/utils/plural'
 import { PhArrowsMerge, PhBroom, PhCaretRight } from '@phosphor-icons/vue'
 import { BackendAPI } from '@/bridge/api'
 import ConfirmModal from '@/components/ConfirmModal.vue'
@@ -159,7 +160,7 @@ async function prune() {
                 :disabled="busy"
                 data-tip="Days the timeline was opened and nothing changed. They are not listed above; pruning drops them."
                 @click="prune"
-            ><PhBroom :size="15" /> Prune {{ history.emptyDays }} empty day{{ history.emptyDays === 1 ? '' : 's' }}</button>
+            ><PhBroom :size="15" /> Prune {{ plural(history.emptyDays, 'empty day') }}</button>
             <span v-else />
             <span class="as-merge">
                 <span v-if="picked.size && mergeBlock" class="as-why">{{ mergeBlock }}</span>

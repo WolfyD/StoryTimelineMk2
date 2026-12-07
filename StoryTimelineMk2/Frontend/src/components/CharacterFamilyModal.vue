@@ -5,6 +5,7 @@
  * every row can be re-kinded, swapped or dropped, and nothing is written until it is ticked.
  */
 import { ref, computed, onMounted } from 'vue'
+import { plural } from '@/utils/plural'
 import { BackendAPI, logError } from '@/bridge/api'
 import BaseModal from '@/components/BaseModal.vue'
 import { mediaUrl } from '@/utils/mediaUrl'
@@ -196,7 +197,7 @@ async function save() {
                 :disabled="busy || !picked.length"
                 @click="save"
             >
-                Add {{ picked.length }} {{ picked.length === 1 ? 'relation' : 'relations' }}
+                Add {{ plural(picked.length, 'relation') }}
             </button>
         </template>
     </BaseModal>

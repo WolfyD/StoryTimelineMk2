@@ -1,3 +1,5 @@
+import { plural } from '@/utils/plural'
+
 export interface RelativeRule {
     baseType: 'period' | 'anchor'
 
@@ -87,17 +89,17 @@ export function describeRule(rule: RelativeRule, ctx: DescribeContext): string {
             phrase = `The ${ord} ${dayStr} on or after ${anchorPhrase}`
         } else {
             // "The first Sunday on or after 2 days after the start of Spring"
-            phrase = `The ${ord} ${dayStr} on or after ${abs} day${abs !== 1 ? 's' : ''} ${dir} ${anchorPhrase}`
+            phrase = `The ${ord} ${dayStr} on or after ${plural(abs, 'day')} ${dir} ${anchorPhrase}`
         }
     } else if (rule.offsetDays === 0) {
         // "The start of Spring" / "Easter Sunday" — only capitalize "the ..." prefixes
         phrase = anchorPhrase.startsWith('the ') ? 'The' + anchorPhrase.slice(3) : anchorPhrase
     } else {
         // "1 day before the start of Winter" / "2 days after Easter"
-        const raw = `${abs} day${abs !== 1 ? 's' : ''} ${dir} ${anchorPhrase}`
+        const raw = `${plural(abs, 'day')} ${dir} ${anchorPhrase}`
         phrase = raw.charAt(0).toUpperCase() + raw.slice(1)
     }
 
-    if (rule.span > 1) phrase += `, lasting ${rule.span} day${rule.span !== 1 ? 's' : ''}`
+    if (rule.span > 1) phrase += `, lasting ${plural(rule.span, 'day')}`
     return phrase
 }

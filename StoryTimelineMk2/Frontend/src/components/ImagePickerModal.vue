@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { plural } from '@/utils/plural'
 import { mediaUrl } from '@/utils/mediaUrl';
 import { PhX, PhUploadSimple, PhCheck } from '@phosphor-icons/vue'
 import type { MediaItem } from '@/types/models'
@@ -195,7 +196,7 @@ function formatSize(bytes: number) {
             <div class="picker-footer">
                 <span class="selection-hint picker-error" v-if="error" role="alert">{{ error }}</span>
                 <span class="selection-hint" v-else-if="selectableCount > 0">
-                    {{ selectableCount }} image{{ selectableCount !== 1 ? 's' : '' }} selected
+                    {{ plural(selectableCount, 'image') }} selected
                 </span>
                 <span class="selection-hint muted" v-else>
                     Click images to select, click again to deselect

@@ -543,7 +543,7 @@ describe('TimelineNotesPanel: the distance tab', () => {
   }
 
   it('reads the gap at the level on screen', async () => {
-    expect(await measure(2500, 'MILLENNIA')).toBe('2 millenniums')
+    expect(await measure(2500, 'MILLENNIA')).toBe('2 millennia')
     expect(await measure(1000, 'MILLENNIA')).toBe('1 millennium')
     expect(await measure(150, 'CENTURIES')).toBe('1 century')
     expect(await measure(200, 'CENTURIES')).toBe('2 centuries')

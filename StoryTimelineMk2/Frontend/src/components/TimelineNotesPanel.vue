@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { plural } from '@/utils/plural'
 import { useTimelineStore } from '@/stores/timelineStore';
 import { BackendAPI, logError } from '@/bridge/api';
 import BaseModal from '@/components/BaseModal.vue';
@@ -177,10 +178,10 @@ function formatSpecific(dist: number): string {
     remainingDays -= weeks * weekLength
 
     const parts: string[] = []
-    if (years > 0)         parts.push(`${years} year${years !== 1 ? 's' : ''}`)
-    if (months > 0)        parts.push(`${months} month${months !== 1 ? 's' : ''}`)
-    if (weeks > 0)         parts.push(`${weeks} week${weeks !== 1 ? 's' : ''}`)
-    if (remainingDays > 0 && months === 0) parts.push(`${remainingDays} day${remainingDays !== 1 ? 's' : ''}`)
+    if (years > 0)         parts.push(plural(years, 'year'))
+    if (months > 0)        parts.push(plural(months, 'month'))
+    if (weeks > 0)         parts.push(plural(weeks, 'week'))
+    if (remainingDays > 0 && months === 0) parts.push(plural(remainingDays, 'day'))
     return parts.length ? parts.join(', ') : '< 1 day'
 }
 
@@ -194,15 +195,15 @@ function formatApproximate(dist: number): string {
 
     const key = currentFormatKey.value
     switch (key) {
-        case 'MILLENNIA': { const n = Math.floor(dist / 1000); return `${n} millennium${n !== 1 ? 's' : ''}` }
+        case 'MILLENNIA': { const n = Math.floor(dist / 1000); return plural(n, 'millennium', 'millennia') }
         case 'CENTURIES': { const n = Math.floor(dist / 100);  return `${n} centur${n !== 1 ? 'ies' : 'y'}` }
-        case 'DECADES':   { const n = Math.floor(dist / 10);   return `${n} decade${n !== 1 ? 's' : ''}` }
-        case 'QUARTERS':  { const n = Math.floor(dist * 4);    return `${n} quarter${n !== 1 ? 's' : ''}` }
-        case 'SEASONS':   { const n = Math.floor(dist * seasonCount); return `${n} season${n !== 1 ? 's' : ''}` }
-        case 'MONTHS':    { const n = Math.floor(dist * monthCount);  return `${n} month${n !== 1 ? 's' : ''}` }
-        case 'WEEKS':     { const n = Math.floor(dist * weeksPerYear); return `${n} week${n !== 1 ? 's' : ''}` }
-        case 'DAYS':      { const n = Math.floor(dist * yearLength);   return `${n} day${n !== 1 ? 's' : ''}` }
-        default:          { const n = Math.floor(dist); return `${n} year${n !== 1 ? 's' : ''}` }
+        case 'DECADES':   { const n = Math.floor(dist / 10);   return plural(n, 'decade') }
+        case 'QUARTERS':  { const n = Math.floor(dist * 4);    return plural(n, 'quarter') }
+        case 'SEASONS':   { const n = Math.floor(dist * seasonCount); return plural(n, 'season') }
+        case 'MONTHS':    { const n = Math.floor(dist * monthCount);  return plural(n, 'month') }
+        case 'WEEKS':     { const n = Math.floor(dist * weeksPerYear); return plural(n, 'week') }
+        case 'DAYS':      { const n = Math.floor(dist * yearLength);   return plural(n, 'day') }
+        default:          { const n = Math.floor(dist); return plural(n, 'year') }
     }
 }
 </script>

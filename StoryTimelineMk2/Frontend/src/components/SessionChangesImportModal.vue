@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { plural } from '@/utils/plural'
 import { PhWarning } from '@phosphor-icons/vue'
 import BaseModal from './BaseModal.vue'
 import type { SessionChangePreview, SessionChangeEntryPreview } from '@/types/models'
@@ -98,7 +99,7 @@ function formatPath(p: string) {
             <div v-if="preview.collisions" class="conflict-block">
                 <div class="conflict-header">
                     <PhWarning :size="15" />
-                    {{ preview.collisions }} item{{ preview.collisions === 1 ? '' : 's' }} changed on both sides
+                    {{ plural(preview.collisions, 'item') }} changed on both sides
                 </div>
                 <p class="conflict-note">
                     You and they both edited these since the copies last matched, so one version has to give
@@ -166,7 +167,7 @@ function formatPath(p: string) {
         <template #footer>
             <button class="btn btn--ghost" type="button" data-cancel :disabled="isWorking" @click="emit('close')">Cancel</button>
             <button class="btn btn--primary" type="button" data-primary :disabled="isWorking || !applyCount" @click="confirm">
-                {{ isWorking ? 'Applying…' : `Apply ${applyCount} change${applyCount === 1 ? '' : 's'}` }}
+                {{ isWorking ? 'Applying…' : `Apply ${plural(applyCount, 'change')}` }}
             </button>
         </template>
     </BaseModal>

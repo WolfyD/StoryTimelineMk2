@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { plural } from '@/utils/plural'
 import { seasonColor, readYearDefinition, type MonthEntry, type SeasonEntry } from '@/utils/calendarDef'
 import { PhX, PhPencilSimple, PhArrowLeft, PhCalendarDots } from '@phosphor-icons/vue'
 import BaseModal from './BaseModal.vue'
@@ -209,7 +210,7 @@ function memDayDescription(d: MemorableDay): string {
                         <h3 class="section-title">Week</h3>
                         <p class="meta-line">
                             <span class="meta-tag">{{ weekLength }}-day week</span>
-                            <span v-if="weekendDays.length" class="meta-tag">{{ weekendDays.length }} weekend day(s)</span>
+                            <span v-if="weekendDays.length" class="meta-tag">{{ plural(weekendDays.length, 'weekend day') }}</span>
                         </p>
                         <div class="day-chips">
                             <span v-for="(d, i) in dayNames" :key="i"
