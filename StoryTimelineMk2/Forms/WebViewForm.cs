@@ -78,7 +78,7 @@ namespace StoryTimelineMk2.Forms
         /// <summary>The push a page loaded early waits on, as it is posted.</summary>
         internal string ContextMessage => JsonSerializer.Serialize(new { action = ContextAction, payload = ContextPayload });
 
-        private bool _loadedEarly;      // WarmAsync loaded the page: Load hands it its context instead
+        private bool _loadedEarly;      // the page was loaded before Load, which only hands it its context, if any
         private bool _earlyLoadDone;    // ...and that load has finished, so the push can go at once
 
         /// <summary>
@@ -99,7 +99,19 @@ namespace StoryTimelineMk2.Forms
             }
         }
 
-        private static string BuiltFiles => Path.Combine(Application.StartupPath, "Frontend", "dist");
+        /// <summary>
+        /// Loads the page, address and all, while the window is still hidden: for the landing page,
+        /// which is shown only once its page is up. Load then leaves the page alone.
+        /// </summary>
+        protected async Task LoadBeforeShowAsync()
+        {
+            _ = Handle;
+            await StartBrowserAsync();
+            LoadPage(Query);
+            _loadedEarly = true;
+        }
+
+        protected static string BuiltFiles => Path.Combine(Application.StartupPath, "Frontend", "dist");
 
         private async Task StartBrowserAsync()
         {
@@ -118,7 +130,7 @@ namespace StoryTimelineMk2.Forms
                 if (_loadedEarly)
                 {
                     ApplyChromeColor();
-                    SendContext(core);
+                    if (ContextAction != null) SendContext(core);
                 }
                 else LoadPage(Query);
             }

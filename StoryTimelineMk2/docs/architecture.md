@@ -30,7 +30,7 @@ Three forms are defined:
 
 `f_Main` and `f_Timeline` each own a `WebView2` control and a `MessageRouter` instance. The router wires itself to `CoreWebView2.WebMessageReceived` at construction time.
 
-In **debug** mode `f_Main` navigates to `http://localhost:5173` (Vite dev server) with DevTools enabled. In **production** mode it navigates to `<Application.StartupPath>/Frontend/dist/index.html` with DevTools and the default context menu disabled.
+When `<Application.StartupPath>/Frontend/dist` exists (published builds), every window loads its page from there as `https://app.local/`; otherwise from the Vite dev server at `http://localhost:5173`. DevTools stay enabled; Release turns off the default context menu on the landing page.
 
 ## Message bridge (`Bridge/`)
 

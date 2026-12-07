@@ -44,11 +44,14 @@ The browser build has none of this layer: `browserHost.ts` stands in with pop-up
 `f_Main.StartLoading` then:
 
 1. restores the saved position;
-2. gets environment `"main"`;
-3. creates the router;
-4. calls `StatsService.OpenSession()`;
-5. navigates;
-6. 600 ms later, pre-warms the first `f_Timeline` (§3).
+2. in Release, treats a missing `Frontend\dist` as a failed start;
+3. through `WebViewForm.LoadBeforeShowAsync`: gets environment `"main"`, creates the router,
+   calls `StatsService.OpenSession()` (in `OnBrowserReady`) and navigates;
+4. 600 ms later, pre-warms the first `f_Timeline` (§3).
+
+A failed start is logged and shown in full (`FailedToOpen`), and closes the hidden window, which
+ends the app. Before the move to `WebViewForm` it showed the exception's message only and then an
+empty landing page, or, for a Release install without its page files, sat on the splash.
 
 `f_ErrorReport` is deliberately a plain standard-chrome `Form`. It has to work when WebView2 or
 the database does not. It shows the full `ErrorReport` text with **Copy report**,
@@ -138,8 +141,9 @@ for every title. `f_Map` fifth: the plainest move yet, a `Prewarmer<f_Map>` (sta
 is closed) and `ServeMedia` for the map pictures. `f_Characters` sixth, the first pre-navigated one:
 `WebViewForm` learnt to load a page early (below), and a window opts in by naming its
 `ContextAction` and `ContextPayload`. `f_Relations` seventh, the same way; its family tree is a second, never-warmed
-window whose address carries `only=tree`. `f_AddEditItem` eighth (below). The other forms still carry
-their own copy.
+window whose address carries `only=tree`. `f_AddEditItem` eighth (below). `f_Main` ninth: it loads its page before
+it is shown (`LoadBeforeShowAsync`, §1), and the timeline asks it to `Reload()` rather than reaching
+into its router. Only `f_Timeline` still carries its own copy.
 
 What happens next depends on the form.
 
@@ -368,10 +372,8 @@ The order inside `Load` (or the pre-warm) is always:
      `https://app.local/<entry>.html?…`;
    - otherwise load `http://localhost:5173/<entry>.html?…` (the Vite dev server).
 
-   **Exception: `f_Main`.** It switches at compile time instead. `#if DEBUG` always loads
-   `http://localhost:5173`. Release loads `https://app.local/index.html`, or shows a
-   "Production UI files are missing" box. A Debug build that has a `dist/` next to it therefore
-   serves secondary windows from those (possibly stale) files while the landing page uses Vite.
+   The landing page does the same since it moved to `WebViewForm`; only a Release build without
+   `dist` is refused (§1). `dist` is copied beside the app on publish only, so Debug runs use Vite.
 
 DevTools are enabled in both builds. Release turns off the default context menus on the landing
 page.

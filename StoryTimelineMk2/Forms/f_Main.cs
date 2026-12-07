@@ -1,87 +1,84 @@
 using Microsoft.Web.WebView2.Core;
-using StoryTimelineMk2.Bridge;
 using StoryTimelineMk2.Database;
 using System;
 using System.Drawing;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace StoryTimelineMk2.Forms
 {
-    public partial class f_Main : BorderlessFormBase
+    /// <summary>
+    /// The landing page, on <see cref="WebViewForm"/>. Unlike every other window it loads its page
+    /// while still hidden behind the splash, and says when it is up (<see cref="ReadyToShow"/>); it
+    /// keeps its own place and size between runs, and closing it ends the app.
+    /// </summary>
+    public class f_Main : WebViewForm
     {
-        public MessageRouter _messageRouter = null!;
-        private const string ViteDevServerUrl = "http://localhost:5173";
-
         private readonly System.Windows.Forms.Timer _moveTimer = new() { Interval = 500 };
 
         internal event Action? ReadyToShow;
 
-        public f_Main()
+        public f_Main() : base("index.html", "main", new Size(1013, 740), "Story Timeline Mk2")
         {
-            InitializeComponent();
-            FormBorderStyle = FormBorderStyle.None;
+            Browser.AllowExternalDrop = false;
+            // Windows places it on a first run; after that RestoreWindowState does.
+            StartPosition = FormStartPosition.WindowsDefaultLocation;
 
             FormClosed += (_, _) => StatsService.CloseSession();
-            ResizeEnd += F_Main_ResizeEnd;
-            LocationChanged += F_Main_LocationChanged;
-            _moveTimer.Tick += MoveTimer_Tick;
-        }
-
-        public override void PropagateTopMost(bool topmost)
-        {
-            base.PropagateTopMost(topmost);
-            _messageRouter?.SendToVue("TopMostChanged", new { isTopmost = topmost });
+            ResizeEnd += (_, _) => PersistWindowState();
+            LocationChanged += (_, _) => { _moveTimer.Stop(); _moveTimer.Start(); };
+            _moveTimer.Tick += (_, _) => { _moveTimer.Stop(); PersistWindowState(); };
         }
 
         /// <summary>
-        /// Initialises WebView2 and navigates while the form is still hidden.
-        /// Fires <see cref="ReadyToShow"/> when the first navigation completes so the
-        /// caller can close the splash and show this window.
-        /// Must be called after the WinForms SynchronizationContext is installed
-        /// (i.e. via BeginInvoke, not directly from a constructor).
+        /// Loads the page while the form is still hidden; <see cref="ReadyToShow"/> fires when it has
+        /// loaded, so the caller can close the splash and show this window. Must be called once the
+        /// WinForms SynchronizationContext is installed (through BeginInvoke, not from a constructor).
+        /// A failure is logged and shown, and closes this window, which ends the app.
         /// </summary>
         internal async void StartLoading()
         {
-            // Force HWNDs to exist — required by EnsureCoreWebView2Async and
-            // by RestoreWindowState (MaximizeToWindowScreen uses Handle).
-            _ = Handle;
-            _ = webView21.Handle;
-
-            RestoreWindowState();
-
             try
             {
-                var webEnvironment = await WebView2EnvironmentFactory.GetAsync("main");
-                await webView21.EnsureCoreWebView2Async(webEnvironment);
-                ApplyChromeColor();
-
-                _messageRouter = new MessageRouter(webView21.CoreWebView2, this);
-                StatsService.OpenSession();
-
-                webView21.CoreWebView2.NavigationCompleted += OnInitialNavigationCompleted;
-                LoadFrontend();
-
+                _ = Handle;   // RestoreWindowState's MaximizeToWindowScreen needs it
+                RestoreWindowState();
+#if !DEBUG
+                // An install without its page files would otherwise sit on a browser error page.
+                if (!Directory.Exists(BuiltFiles))
+                    throw new DirectoryNotFoundException($"The app's page files are missing from {BuiltFiles}. Reinstalling the app puts them back.");
+#endif
+                await LoadBeforeShowAsync();
                 _ = PrewarmTimelineAsync();
             }
             catch (Exception ex)
             {
-                Logger.Error("f_Main.StartLoading", ex);
-                MessageBox.Show($"WebView2 failed to initialize: {ex.Message}");
-                ReadyToShow?.Invoke(); // close splash even on failure so the user isn't stuck
+                FailedToOpen(ex);
             }
+        }
+
+        /// <summary>The page this window goes back to when the last timeline closes. False: it is gone.</summary>
+        internal bool Reload() => Router?.SendToVue("InitReload") == true;
+
+        protected override void OnBrowserReady(CoreWebView2 core)
+        {
+#if !DEBUG
+            core.Settings.AreDefaultContextMenusEnabled = false;
+#endif
+            StatsService.OpenSession();
+            core.NavigationCompleted += OnInitialNavigationCompleted;
         }
 
         private void OnInitialNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
         {
-            webView21.CoreWebView2.NavigationCompleted -= OnInitialNavigationCompleted;
-            // Defer via BeginInvoke so Show() runs after this event handler returns.
+            Browser.CoreWebView2.NavigationCompleted -= OnInitialNavigationCompleted;
+            // Deferred so Show() runs after this event handler returns.
             BeginInvoke(() => ReadyToShow?.Invoke());
         }
 
         private void RestoreWindowState()
         {
-            var repo = new SettingsRepo();
-            var saved = repo.GetOrCreateAppSettings();
+            var saved = new SettingsRepo().GetOrCreateAppSettings();
 
             if (saved.WindowSizeX > 0 && saved.WindowSizeY > 0)
             {
@@ -91,31 +88,17 @@ namespace StoryTimelineMk2.Forms
                 target.X = Math.Max(screen.WorkingArea.Left, Math.Min(target.X, screen.WorkingArea.Right - 100));
                 target.Y = Math.Max(screen.WorkingArea.Top, Math.Min(target.Y, screen.WorkingArea.Bottom - 100));
 
-                this.Size = new Size(saved.WindowSizeX, saved.WindowSizeY);
-                this.Location = target;
+                Size = new Size(saved.WindowSizeX, saved.WindowSizeY);
+                Location = target;
             }
 
             if (saved.WindowMaximized)
                 MaximizeToWindowScreen();
         }
 
-        private void F_Main_ResizeEnd(object? sender, EventArgs e) => PersistWindowState();
-
-        private void F_Main_LocationChanged(object? sender, EventArgs e)
-        {
-            _moveTimer.Stop();
-            _moveTimer.Start();
-        }
-
-        private void MoveTimer_Tick(object? sender, EventArgs e)
-        {
-            _moveTimer.Stop();
-            PersistWindowState();
-        }
-
         private void PersistWindowState()
         {
-            bool maximized = IsManuallyMaximized || this.WindowState == FormWindowState.Maximized;
+            bool maximized = IsManuallyMaximized || WindowState == FormWindowState.Maximized;
             var b = GetRestoreBounds();
             new SettingsRepo().SaveAppWindowState(b.Left, b.Top, b.Width, b.Height, maximized);
         }
@@ -123,31 +106,7 @@ namespace StoryTimelineMk2.Forms
         private static async Task PrewarmTimelineAsync()
         {
             await Task.Delay(600); // let the main window fully render first
-            Forms.f_Timeline.BeginPrewarm();
-        }
-
-        private void LoadFrontend()
-        {
-#if DEBUG
-            webView21.CoreWebView2.Settings.AreDevToolsEnabled = true;
-            webView21.CoreWebView2.Navigate(ViteDevServerUrl);
-#else
-            webView21.CoreWebView2.Settings.AreDevToolsEnabled = true;
-            webView21.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-
-            string distPath = Path.Combine(Application.StartupPath, "Frontend", "dist");
-
-            if (Directory.Exists(distPath))
-            {
-                webView21.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                    "app.local", distPath, CoreWebView2HostResourceAccessKind.Allow);
-                webView21.CoreWebView2.Navigate("https://app.local/index.html");
-            }
-            else
-            {
-                MessageBox.Show("Production UI files are missing. Make sure you ran 'npm run build' in the Frontend directory.", "Missing Assets", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-#endif
+            f_Timeline.BeginPrewarm();
         }
     }
 }

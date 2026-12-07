@@ -80,10 +80,9 @@ hosts.
 ### Where the files come from
 
 - **Windows app.**
-  - `f_Main` switches at compile time: Debug loads `http://localhost:5173` (Vite); Release loads
-    `https://app.local/index.html`.
-  - Every other window checks at run time for `{exe dir}\Frontend\dist`. If it is there, the
-    window maps it to the virtual host `app.local`; otherwise it falls back to Vite.
+  - Every window checks at run time for `{exe dir}\Frontend\dist`. If it is there, the window
+    maps it to the virtual host `app.local`; otherwise it falls back to Vite. A Release landing
+    page without it is a failed start. `dist` is copied there on publish only.
   - Pictures are served from the virtual host `media.app`, mapped to `<DataRoot>\Media`.
 - **Browser build.** Files are served from `--spa <folder>`, else `wwwroot\` next to the exe,
   else `Frontend\dist\` next to it. Pictures are served at `/media/…` from the same folder

@@ -47,7 +47,7 @@ npm run build     # runs type-check + vite build, output → Frontend/dist/
 dotnet publish -c Release
 ```
 
-In production mode `f_Main` navigates WebView2 to `<Application.StartupPath>/Frontend/dist/index.html` from disk. DevTools and the default context menu are disabled. No external runtime is required beyond the WebView2 runtime.
+In production mode every window loads its page from `<Application.StartupPath>/Frontend/dist/` (served as `https://app.local/`). DevTools stay enabled; Release turns off the default context menu on the landing page. No external runtime is required beyond the WebView2 runtime.
 
 ## Frontend scripts
 
