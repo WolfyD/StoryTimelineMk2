@@ -24,9 +24,9 @@ test.describe('Archive window — real backend', () => {
   })
 
   test('lists every item of the timeline, and the All chip counts them', async ({ pageErrors }) => {
-    const rows = ar.locator('.ar-root > .ar-rows > .ar-row')
+    const rows = ar.locator('.ai-root > .ar-rows > .ar-row')
     await expect(rows.first()).toBeVisible({ timeout: 8000 })
-    const all = Number(await ar.locator('.ar-root > .ar-tools .ar-chip', { hasText: 'All' }).locator('.ar-chip-count').innerText())
+    const all = Number(await ar.locator('.ai-root > .ar-tools .ar-chip', { hasText: 'All' }).locator('.ar-chip-count').innerText())
     await expect(rows).toHaveCount(all)
     // As many as the timeline window has loaded, less its two boundary markers, which are not items.
     const loaded = await tl.evaluate(() => {
@@ -50,17 +50,17 @@ test.describe('Archive window — real backend', () => {
   })
 
   test('the search narrows the list to a title, and says when nothing matches', async ({ pageErrors }) => {
-    const first = (await ar.locator('.ar-root > .ar-rows > .ar-row .ar-row-title').first().innerText()).trim()
-    const search = ar.locator('.ar-root > .ar-tools .ar-search input')
+    const first = (await ar.locator('.ai-root > .ar-rows > .ar-row .ar-row-title').first().innerText()).trim()
+    const search = ar.locator('.ai-root > .ar-tools .ar-search input')
     await search.fill(first)
-    await expect(ar.locator('.ar-root > .ar-rows > .ar-row .ar-row-title', { hasText: first }).first()).toBeVisible()
+    await expect(ar.locator('.ai-root > .ar-rows > .ar-row .ar-row-title', { hasText: first }).first()).toBeVisible()
     await search.fill('zzz nothing is called this')
-    await expect(ar.locator('.ar-root > .ar-empty')).toContainText('Nothing matches')
+    await expect(ar.locator('.ai-root > .ar-empty')).toContainText('Nothing matches')
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 
   test('trashing an item takes it off the list, asks before closing, and restoring brings it back', async ({ pageErrors }) => {
-    const rows = ar.locator('.ar-root > .ar-rows > .ar-row')
+    const rows = ar.locator('.ai-root > .ar-rows > .ar-row')
     const before = await rows.count()
     const title = (await rows.first().locator('.ar-row-title').innerText()).trim()
     await rows.first().locator('[aria-label="Move to the trash"]').click()
@@ -80,13 +80,13 @@ test.describe('Archive window — real backend', () => {
     await ar.locator('.ar-row', { hasText: title }).getByRole('button', { name: 'Restore' }).click()
     // The last one out of the trash takes the tab with it, back to the items.
     await expect(trashTab).toHaveCount(0)
-    await expect(ar.locator('.ar-root > .ar-rows > .ar-row')).toHaveCount(before)
+    await expect(ar.locator('.ai-root > .ar-rows > .ar-row')).toHaveCount(before)
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 
   test('ticking rows brings up the bulk bar; clearing the ticks puts it away', async ({ pageErrors }) => {
-    await ar.locator('.ar-root > .ar-tools input[role="switch"]').check()
-    const picks = ar.locator('.ar-root > .ar-rows input.ar-pick')
+    await ar.locator('.ai-root > .ar-tools input[role="switch"]').check()
+    const picks = ar.locator('.ai-root > .ar-rows input.ar-pick')
     if ((await picks.count()) < 2) test.skip(true, 'fewer than two items that can be ticked')
     await picks.nth(0).click()
     await picks.nth(1).click()
