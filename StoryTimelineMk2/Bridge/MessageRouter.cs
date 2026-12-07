@@ -75,7 +75,7 @@ namespace StoryTimelineMk2.Bridge
             // Archive: without asking — whatever sits in its trash stays undeleted.
             var archive = _archiveWindow;
             if (archive != null && !archive.IsDisposed && archive.IsHandleCreated)
-                archive.BeginInvoke((MethodInvoker)archive.ConfirmedClose);
+                archive.BeginInvoke((MethodInvoker)archive.CloseFromPage);
 
             // Calendar editor windows
             var toClose = new List<Form>();
@@ -289,8 +289,8 @@ namespace StoryTimelineMk2.Bridge
             // opens skip WebView2 init — only re-navigate, which hits V8's in-memory bytecode cache.
             var addEditItemWindow = f_AddEditItem.GetOrCreate();
 
-            // ReopenWithParams sets props and re-navigates in-place if WebView2 is ready;
-            // otherwise AddEditItem_Load picks up the params on first Show().
+            // ReopenWithParams sets props and pushes LoadItem if the page is up;
+            // otherwise the first Load puts them in the page's address.
             addEditItemWindow.ReopenWithParams(timelineId, itemId, typeId, year, granularity);
 
             // Owned by the timeline, not by the Archive or Characters window the request came from:
@@ -368,8 +368,7 @@ namespace StoryTimelineMk2.Bridge
             if (_parentForm == null) return;
             _parentForm.BeginInvoke((MethodInvoker)(() =>
             {
-                if (_parentForm is f_AddEditItem addEdit) addEdit.ConfirmedClose();
-                else if (_parentForm is f_Archive archive) archive.ConfirmedClose();
+                if (_parentForm is WebViewForm page) page.CloseFromPage();
                 else _parentForm.Close();
             }));
         }

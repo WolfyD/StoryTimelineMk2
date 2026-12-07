@@ -78,8 +78,6 @@ Notes:
   page.
 - The landing page is found by scanning `Application.OpenForms` for `Name == "f_Main"`. That
   happens in `HandleOpenTimeline` and in `f_Timeline`'s `FormClosing`.
-- `f_AddEditItem.NotifyCallback` is dead. Nothing assigns it any more: `ItemSaved` became a
-  `BridgeHub` broadcast.
 - `BorderlessFormBase.IsFullscreenMode` is vestigial. It is still written (by
   `ApplyWindowSettings` and `f_Timeline.RestoreWindowState`) but nothing reads it since the
   `WM_GETMINMAXINFO` override went (§5.3).
@@ -133,15 +131,15 @@ right) before the page starts. A failed read of those bounds goes through the sa
 `WebViewForm.FailedToOpen` as a failed browser start. `f_Archive` third: centred on its owner in
 `OnLoad`, and `OnBrowserReady` (called once the router is made, before the page is asked for) serves
 the pictures through `ServeMedia` and notes when the page is up, so a close before then is not held
-back for a trash that cannot exist yet. A `window.close()` from its page now goes through the trash
-question like the title bar's X; the page never calls it. `f_MapCast` fourth, placed in `OnLoad`
+back for a trash that cannot exist yet. `f_MapCast` fourth, placed in `OnLoad`
 like the year calendar (where it was left, or down the map screen's right edge). From here a failed
 open names the window by its title in quotes ("Failed to open "Who is where""), which reads right
 for every title. `f_Map` fifth: the plainest move yet, a `Prewarmer<f_Map>` (started each time one
 is closed) and `ServeMedia` for the map pictures. `f_Characters` sixth, the first pre-navigated one:
 `WebViewForm` learnt to load a page early (below), and a window opts in by naming its
 `ContextAction` and `ContextPayload`. `f_Relations` seventh, the same way; its family tree is a second, never-warmed
-window whose address carries `only=tree`. The other forms still carry their own copy.
+window whose address carries `only=tree`. `f_AddEditItem` eighth (below). The other forms still carry
+their own copy.
 
 What happens next depends on the form.
 
@@ -163,7 +161,9 @@ query, when the form has a `ContextAction`; `Load` then posts `ContextMessage`
 
 **The item editor.** `f_AddEditItem` is a different pattern: a hidden singleton.
 
-- `GetOrCreate()` promotes the pre-warmed form to `_instance`.
+- `GetOrCreate()` returns the live `_instance`, else takes the warm one from its
+  `Prewarmer<f_AddEditItem>`, else builds one. `BeginPrewarm()` warms nothing while the one
+  window is alive.
 - `OnFormClosing` cancels every user close and hides instead (§4.3).
 - A reopen calls `ReopenWithParams`. That pushes `LoadItem` to the live page instead of
   navigating.
@@ -214,7 +214,7 @@ back, because the landing page is already hidden by then.
 2. If this is not a read-only window, calls `MessageRouter.NotifyTimelineClosing()`. That
    `BeginInvoke`s a close of:
    - the year calendar, characters, relations, family tree and map windows;
-   - the Archive, through `ConfirmedClose`, so its trash is simply kept undeleted;
+   - the Archive, through `CloseFromPage`, so its trash is simply kept undeleted;
    - every `f_Calendar`;
    - the item editor, through `ForceCloseInstance`, which really closes rather than hides.
 
@@ -237,12 +237,13 @@ Archive (its trash of pending deletes). Both forms use the same pattern:
 - If the page is loaded and the close is not yet confirmed, the form sends `CloseRequested` to
   the page.
 - The page runs its check, then sends `WindowClose`. `HandleWindowClose` calls
-  `ConfirmedClose()`, which sets the flag and closes again.
+  `CloseFromPage()`, which both forms override to set the flag and close again.
 - The item editor never really closes: once confirmed, it activates its owner and **hides**.
   Without that activation, Windows would pick the next window in Z-order, which may be another
   app. `ForceClose()` (from `NotifyTimelineClosing`) really closes it.
-- `WindowCloseRequested` (JS `window.close()`) goes straight to `ConfirmedClose` on both forms.
-  On the other forms it is `Invoke(Close)`. The E2E tests close windows this way.
+- `WindowCloseRequested` (JS `window.close()`) goes to `CloseFromPage` too, on every
+  `WebViewForm`; on the others it is a plain `Close()`. The editor's page calls it after a
+  successful save. The E2E tests close windows this way.
 
 ### 4.4 The item editor
 

@@ -390,7 +390,7 @@ On the desktop, every side window is a static singleton on `MessageRouter`.
 | `WindowMinimize` | f&f | `{}` | none | minimize | no-op |
 | `WindowMaximizeRestore` | f&f | `{}` | none | `BorderlessFormBase` manual maximize to the current screen | toggles fullscreen |
 | `WindowGetMaximized` | req | `{}` | `{ isMaximized }` | | `document.fullscreenElement` |
-| `WindowClose` | f&f | `{}` | none | `Close()`. For the item editor and the Archive it is `ConfirmedClose()`, because the page has already done its check. | closes the pop-up, or returns to `index.html` |
+| `WindowClose` | f&f | `{}` | none | `CloseFromPage()` on a `WebViewForm`, else `Close()`. The item editor and the Archive override it to skip `CloseRequested`, because the page has already done its check. | closes the pop-up, or returns to `index.html` |
 | `WindowStartDrag` | f&f | `{}` | none | `StartWindowDrag()` | no-op |
 | `WindowGetTopMost` | req | `{}` | `{ isTopmost }` | | `false` |
 | `WindowSetTopMost` | f&f | `{ topmost }` | none | Applied to the root owner, then `PropagateTopMostTree`. Every form pushes `TopMostChanged`. | no-op |

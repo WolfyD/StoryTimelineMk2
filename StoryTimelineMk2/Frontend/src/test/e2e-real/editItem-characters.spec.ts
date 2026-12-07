@@ -1,6 +1,6 @@
 import {
   test, expect, findPageByRole, openTimelinePage, openEditItemPage, itemIdByTitle,
-  openCharactersPage, deleteCharacter, closeWindow,
+  openCharactersPage, deleteCharacter, closeWindow, servesMedia,
 } from './fixtures'
 import type { Page } from '@playwright/test'
 
@@ -162,6 +162,48 @@ test.describe('Item editor — characters and open ends', () => {
     // The window only hid, so the abandoned edits were still in the form; the next item must just open.
     const next = await openEditItemPage(tl, appContext, { itemId: second, expectTitle: 'Great Fire' }, pageErrors)
     await expect(next.locator('.bm-panel')).toHaveCount(0)
+    expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
+  })
+
+  test('one window for every item: it hides without asking again, is handed the next item, and closes with its timeline', async ({ appContext, pageErrors }) => {
+    const first  = await itemIdByTitle(tl, 'Coronation')
+    const second = await itemIdByTitle(tl, 'Great Fire')
+    test.skip(!first || !second, 'seed items are not in this timeline')
+    const editors = () => appContext.pages().filter(p => p.url().includes('editItem.html'))
+
+    const ed = await openEditItemPage(tl, appContext, { itemId: first, expectTitle: 'Coronation' }, pageErrors)
+    // Pictures come from the media folder.
+    expect(await servesMedia(ed)).toBe(true)
+
+    // Every push from the host, by action. LoadItem is posted as a string, the rest as JSON.
+    type Pushed = Window & { __pushed?: string[] }
+    const pushed = () => ed.evaluate(() => (window as Pushed).__pushed!)
+    await ed.evaluate(() => {
+      const w = window as Pushed
+      w.__pushed = []
+      window.chrome!.webview!.addEventListener('message', (e: MessageEvent) => {
+        const msg = typeof e.data === 'string' ? JSON.parse(e.data) : e.data
+        if (msg?.action) w.__pushed!.push(msg.action)
+      })
+    })
+
+    // Cancel (WindowClose) and Save (window.close()) both mean the page has dealt with its edits:
+    // the host hides the window without sending CloseRequested to ask it again.
+    await discardEditor(ed)
+    expect(await openEditItemPage(tl, appContext, { itemId: second, expectTitle: 'Great Fire' }, pageErrors)).toBe(ed)
+    await saveEditor(ed)
+    await ed.waitForTimeout(500)
+
+    // The second item came as a LoadItem to the same page, not as a new window.
+    expect(await pushed()).toContain('LoadItem')
+    expect(await pushed()).not.toContain('CloseRequested')
+    expect(editors()).toHaveLength(1)
+
+    // Its timeline closing closes it for real rather than hiding it.
+    const gone = ed.waitForEvent('close', { timeout: 10_000 })
+    await closeWindow(tl)
+    await gone
+    expect(editors()).toHaveLength(0)
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 })

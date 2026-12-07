@@ -44,7 +44,7 @@ namespace StoryTimelineMk2.Forms
         }
 
         /// <summary>Close asked for by the page itself, which has already dealt with its trash.</summary>
-        public void ConfirmedClose()
+        public override void CloseFromPage()
         {
             _closeConfirmed = true;
             Close();
@@ -52,9 +52,8 @@ namespace StoryTimelineMk2.Forms
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // The title-bar X, Alt+F4, the sidebar icon and a window.close() from the page: the page
-            // lists what it is about to delete and answers with WindowClose. Its owner closing, or
-            // Windows, drops the trash instead.
+            // The title-bar X, Alt+F4 and the sidebar icon: the page lists what it is about to delete
+            // and answers with WindowClose. Its owner closing, or Windows, drops the trash instead.
             if (!_closeConfirmed && _isPageReady
                 && e.CloseReason != CloseReason.ApplicationExitCall
                 && e.CloseReason != CloseReason.WindowsShutDown

@@ -114,7 +114,7 @@ namespace StoryTimelineMk2.Forms
             {
                 await StartBrowserAsync();
                 var core = Browser.CoreWebView2!;
-                core.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
+                core.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)CloseFromPage);
                 if (_loadedEarly)
                 {
                     ApplyChromeColor();
@@ -153,6 +153,13 @@ namespace StoryTimelineMk2.Forms
             if (_earlyLoadDone) Send();
             else core.NavigationCompleted += (_, _) => Send();
         }
+
+        /// <summary>
+        /// The page closing its own window (<c>WindowClose</c>, <c>window.close()</c>). A window that asks
+        /// its page before closing (<c>CloseRequested</c>) overrides this to skip the asking: the page has
+        /// already done its check.
+        /// </summary>
+        public virtual void CloseFromPage() => Close();
 
         /// <summary>The browser is up and the router made; the page has not been asked for yet.</summary>
         protected virtual void OnBrowserReady(CoreWebView2 core) { }
