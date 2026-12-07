@@ -226,7 +226,7 @@ namespace StoryTimelineMk2.Forms
             await Task.Delay(200);
             f_YearCalendar.BeginPrewarm();
             await Task.Delay(200);
-            f_Calendar.BeginPrewarm();
+            _ = f_Calendar.Prewarm.Begin();
             await Task.Delay(200);
             f_Characters.BeginPrewarm();
             await Task.Delay(200);

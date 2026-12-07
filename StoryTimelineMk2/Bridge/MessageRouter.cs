@@ -488,7 +488,7 @@ namespace StoryTimelineMk2.Bridge
             if (message.Payload.TryGetProperty("calendarId", out var idProp))
                 calendarId = idProp.GetString();
 
-            var calendarWindow = f_Calendar.TakePrewarmed() ?? new f_Calendar();
+            var calendarWindow = f_Calendar.Prewarm.Take() ?? new f_Calendar();
             calendarWindow.CalendarId = calendarId;
             // Saving closes the editor, so FormClosed is the opener's "calendar list may have changed" signal.
             calendarWindow.FormClosed += (_, _) => { if (_parentForm is { IsDisposed: false }) SendToVue("CalendarsChanged", new { }); };
@@ -496,7 +496,7 @@ namespace StoryTimelineMk2.Bridge
             calendarWindow.TopMost = _parentForm?.TopMost ?? false;
             calendarWindow.Activate();
             // Re-warm for next use
-            f_Calendar.BeginPrewarm();
+            _ = f_Calendar.Prewarm.Begin();
         }
 
         private void HandleOpenYearCalendarWindow(BridgeMessage message)

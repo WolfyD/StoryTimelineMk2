@@ -121,6 +121,14 @@ A WebView2 takes a noticeable while to start. Most windows therefore build one i
 - It runs `EnsureCoreWebView2Async` and parks the form in a static `_prewarmed`.
 - `TakePrewarmed()` hands it over, or returns null if there is none or it has been disposed.
 
+`f_Calendar` is the first form moved to the shared pieces (audit 5d). It is a `WebViewForm` (R-H1:
+the WebView2 built in code, no Designer file; the browser start, router, page address, TopMost push
+and the log-show-close on a failed open live there) and keeps its warm one in a static
+`Prewarmer<f_Calendar>` (R-H2): `Prewarm.Begin()` warms one unless one is warm or warming,
+`Prewarm.Take()` hands it out (null if closed meanwhile), and a failed warm is logged and the
+window built cold when asked for. Warming the next one stays with the caller, after the window
+it took is shown, so first-open timing is unchanged. The other forms still carry their own copy.
+
 What happens next depends on the form.
 
 **Pre-navigated pages.** `f_Timeline`, `f_Characters` and `f_Relations` go further in release

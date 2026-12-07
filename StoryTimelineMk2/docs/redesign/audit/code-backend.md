@@ -414,6 +414,8 @@ In total the window lifecycle takes about **600 lines in MessageRouter and about
 
 **Status after the pass (2026-10-02).** None of R-H1 to R-H6 was built. Every one of them changes WinForms code that this pass could compile but never run on screen, and the paragraph above says the risk is high with no automated coverage; that call stands. What did change in the host, all built and not run: `OnWebMessageReceived` and `Dispatch` shrank to transport plus the `RouteMessage` fallback (D-37); the B7, B10 and B15 fixes of D-36; the dead `ImportDB` chain and the stale regions went (D-38); the two picture handlers became dialog plus shared import helper, with one `PickImage` (D-39). `MessageRouter.cs` is 1,220 lines, from 1,300. The first host refactor to take on is R-H4: it fixes B5 and B6 and touches no form.
 
+**2026-11-29 (audit 5d).** R-H1 and R-H2 started, smaller than sketched above: `WebViewForm` takes `(page, environment, clientSize, title)` and owns the WebView2, the browser start, `WindowCloseRequested`, the router, the page address and the TopMost push; a failed open still logs, shows a message box and closes, as the forms did (no `f_ErrorReport` change). `Prewarmer<T>.Take()` does not start the next warm: the caller still does, after the window is shown, so first-open timing is unchanged. `PushWhenLoaded`, `RequestClose` and the `media.app` mapping come with the forms that need them. `f_Calendar` is the first form on them; its real-app specs and the host tests in `StoryTimelineMk2.Tests/Forms` cover it.
+
 ---
 
 ## 5. Bridge dispatch: one dispatcher for two hosts

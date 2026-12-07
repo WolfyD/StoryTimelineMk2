@@ -136,6 +136,17 @@ test.describe('Calendar Editor (existing calendar) — real backend', () => {
     await expect(cal.locator('.cal-root')).toBeVisible()
   })
 
+  test('the editor opens on the calendar asked for, at its own size', async ({ appContext }) => {
+    const cal = findPageByRole(appContext, 'calendar')!
+    expect(new URL(cal.url()).searchParams.get('calendarId')).toMatch(/\S/)
+    // 1060 × 820 less the 6px resize rim at the sides and bottom: 1048 × 814 at any display scale.
+    const size = await cal.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }))
+    expect(size.w).toBeGreaterThanOrEqual(1044)
+    expect(size.w).toBeLessThanOrEqual(1052)
+    expect(size.h).toBeGreaterThanOrEqual(810)
+    expect(size.h).toBeLessThanOrEqual(818)
+  })
+
   test('name input is pre-filled with the calendar name', async ({ appContext }) => {
     const cal = findPageByRole(appContext, 'calendar')!
     const nameInput = cal.locator('input.name-input')
@@ -162,9 +173,8 @@ test.describe('Calendar Editor (existing calendar) — real backend', () => {
     const cal = findPageByRole(appContext, 'calendar')!
     const cancelBtn = cal.locator('button.btn.btn-secondary', { hasText: 'Cancel' })
     await expect(cancelBtn).toBeVisible()
-    await cancelBtn.click()
-    // The WinForms form should close
-    await cal.waitForEvent('close', { timeout: 5000 }).catch(() => {})
+    // The page asks to close, and the WinForms window closes with it.
+    await Promise.all([cal.waitForEvent('close', { timeout: 5000 }), cancelBtn.click()])
   })
 
   // ── Calendar Info section ─────────────────────────────────────────────────
