@@ -1,5 +1,7 @@
 import { test as base, chromium, expect } from '@playwright/test'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 export const CDP_PORT = parseInt(process.env.STORYTIMELINE_REMOTE_DEBUG_PORT ?? '9222')
 export const CDP_URL  = `http://localhost:${CDP_PORT}`
@@ -173,6 +175,22 @@ export async function closeWindow(page: Page): Promise<void> {
     await page.waitForEvent('close', { timeout: 3000 }).catch(() => {})
   } catch {
     // already closing or detached
+  }
+}
+
+/**
+ * Whether the window serves the app's pictures at https://media.app/: a file put in the run's media
+ * folder (Start-E2EApp's data root) answers; an unmapped host, like a missing file, does not answer
+ * at all. no-cors: the page is another origin.
+ */
+export async function servesMedia(page: Page): Promise<boolean> {
+  const media = join(process.env.TEMP!, 'StoryTimelineE2E', 'Media')
+  mkdirSync(media, { recursive: true })
+  writeFileSync(join(media, 'e2e-probe.txt'), 'probe')
+  try {
+    return await page.evaluate(() => fetch('https://media.app/e2e-probe.txt', { mode: 'no-cors' }).then(() => true, () => false))
+  } finally {
+    rmSync(join(media, 'e2e-probe.txt'), { force: true })
   }
 }
 

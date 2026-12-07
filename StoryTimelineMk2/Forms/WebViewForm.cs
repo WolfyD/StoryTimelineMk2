@@ -5,6 +5,7 @@ using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.IO;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -65,12 +66,40 @@ namespace StoryTimelineMk2.Forms
         internal static string PageUrl(string page, string query, bool built)
             => (built ? "https://app.local/" : "http://localhost:5173/") + page + query;
 
-        /// <summary>Starts the browser without showing the window, so that it opens warm.</summary>
+        /// <summary>
+        /// For a page that can be loaded before its window knows what to show: the action that then
+        /// hands it what <see cref="Query"/> would have. Null, the default: the page waits for Load.
+        /// </summary>
+        protected internal virtual string? ContextAction => null;
+
+        /// <summary>What <see cref="ContextAction"/> carries.</summary>
+        protected internal virtual object? ContextPayload => null;
+
+        /// <summary>The push a page loaded early waits on, as it is posted.</summary>
+        internal string ContextMessage => JsonSerializer.Serialize(new { action = ContextAction, payload = ContextPayload });
+
+        private bool _loadedEarly;      // WarmAsync loaded the page: Load hands it its context instead
+        private bool _earlyLoadDone;    // ...and that load has finished, so the push can go at once
+
+        /// <summary>
+        /// Starts the browser without showing the window, so that it opens warm. A page with a
+        /// <see cref="ContextAction"/> is loaded too, in builds that ship the built files: the Chromium
+        /// process is half the wait, and fetching, mounting and the first bridge calls the other half.
+        /// In development the page comes from Vite on Load, as for every other window.
+        /// </summary>
         internal async Task WarmAsync()
         {
             _ = Handle;
             await StartBrowserAsync();
+            if (ContextAction != null && Directory.Exists(BuiltFiles))
+            {
+                Browser.CoreWebView2!.NavigationCompleted += (_, _) => _earlyLoadDone = true;
+                LoadPage("");
+                _loadedEarly = true;
+            }
         }
+
+        private static string BuiltFiles => Path.Combine(Application.StartupPath, "Frontend", "dist");
 
         private async Task StartBrowserAsync()
         {
@@ -85,22 +114,44 @@ namespace StoryTimelineMk2.Forms
             {
                 await StartBrowserAsync();
                 var core = Browser.CoreWebView2!;
-                ApplyChromeColor();
-
                 core.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
-                Router = new MessageRouter(core, this);
-                OnBrowserReady(core);
-
-                string dist = Path.Combine(Application.StartupPath, "Frontend", "dist");
-                bool built = Directory.Exists(dist);
-                if (built)
-                    core.SetVirtualHostNameToFolderMapping("app.local", dist, CoreWebView2HostResourceAccessKind.Allow);
-                core.Navigate(PageUrl(_page, Query, built));
+                if (_loadedEarly)
+                {
+                    ApplyChromeColor();
+                    SendContext(core);
+                }
+                else LoadPage(Query);
             }
             catch (Exception ex)
             {
                 FailedToOpen(ex);
             }
+        }
+
+        private void LoadPage(string query)
+        {
+            var core = Browser.CoreWebView2!;
+            ApplyChromeColor();
+            Router = new MessageRouter(core, this);   // before Navigate: the page calls the bridge on mount
+            OnBrowserReady(core);
+
+            bool built = Directory.Exists(BuiltFiles);
+            if (built)
+                core.SetVirtualHostNameToFolderMapping("app.local", BuiltFiles, CoreWebView2HostResourceAccessKind.Allow);
+            core.Navigate(PageUrl(_page, query, built));
+        }
+
+        /// <summary>The page loaded early is up, or on its way, and waits on this for what its address could not carry.</summary>
+        private void SendContext(CoreWebView2 core)
+        {
+            string message = ContextMessage;
+            void Send()
+            {
+                Logger.Info($"{Name}.Load", $"Sending {ContextAction}");
+                core.PostWebMessageAsString(message);
+            }
+            if (_earlyLoadDone) Send();
+            else core.NavigationCompleted += (_, _) => Send();
         }
 
         /// <summary>The browser is up and the router made; the page has not been asked for yet.</summary>

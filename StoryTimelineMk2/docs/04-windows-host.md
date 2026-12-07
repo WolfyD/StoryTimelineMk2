@@ -138,7 +138,9 @@ question like the title bar's X; the page never calls it. `f_MapCast` fourth, pl
 like the year calendar (where it was left, or down the map screen's right edge). From here a failed
 open names the window by its title in quotes ("Failed to open "Who is where""), which reads right
 for every title. `f_Map` fifth: the plainest move yet, a `Prewarmer<f_Map>` (started each time one
-is closed) and `ServeMedia` for the map pictures. The other forms still carry their own copy.
+is closed) and `ServeMedia` for the map pictures. `f_Characters` sixth, the first pre-navigated one:
+`WebViewForm` learnt to load a page early (below), and a window opts in by naming its
+`ContextAction` and `ContextPayload`. The other forms still carry their own copy.
 
 What happens next depends on the form.
 
@@ -151,6 +153,12 @@ builds, when `Frontend/dist` exists:
   `SetCharactersContext` or `SetRelationsContext`. It pushes at once if `NavigationCompleted`
   has already fired, otherwise on it.
 - With no `dist` (dev), they navigate cold with a query string as usual.
+
+On `WebViewForm` this is `WarmAsync` calling the same `LoadPage` that `Load` calls otherwise, with no
+query, when the form has a `ContextAction`; `Load` then posts `ContextMessage`
+(`{"action":…,"payload":…}`). A Debug run never takes this path, since it has no `dist`:
+`scripts/Start-E2EApp.ps1 -Built` publishes a Release copy with the built frontend to
+`%TEMP%\StoryTimelineE2EBuilt` and launches that, so the real-app specs can run against it.
 
 **The item editor.** `f_AddEditItem` is a different pattern: a hidden singleton.
 

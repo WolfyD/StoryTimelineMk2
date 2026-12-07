@@ -662,14 +662,14 @@ namespace StoryTimelineMk2.Bridge
             }
 
             // A fresh window is not listening yet, so the character rides in on the query string.
-            var window = f_Characters.TakePrewarmed() ?? new f_Characters();
+            var window = f_Characters.Prewarm.Take() ?? new f_Characters();
             window.TimelineId  = timelineId;
             window.CharacterId = characterId;
             _charactersWindow = window;
             window.FormClosed += (_, _) =>
             {
                 if (ReferenceEquals(_charactersWindow, window)) _charactersWindow = null;
-                f_Characters.BeginPrewarm();   // closing it is the best hint it will be opened again
+                _ = f_Characters.Prewarm.Begin();   // closing it is the best hint it will be opened again
             };
             Announce(window, "characters");
             window.Show(_parentForm);

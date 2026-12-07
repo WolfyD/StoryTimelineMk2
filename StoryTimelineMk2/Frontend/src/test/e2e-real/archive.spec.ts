@@ -1,7 +1,5 @@
-import { test, expect, openTimelinePage, openArchivePage, closeWindow, pickFromMore } from './fixtures'
+import { test, expect, openTimelinePage, openArchivePage, closeWindow, pickFromMore, servesMedia } from './fixtures'
 import type { Page } from '@playwright/test'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 
 /**
  * The Archive against the real backend. Nothing here deletes anything: the trash lives in the
@@ -46,17 +44,7 @@ test.describe('Archive window — real backend', () => {
     const [a, t] = [await box(ar), await box(tl)]
     expect(Math.abs(a.x - t.x)).toBeLessThan(12)
     expect(Math.abs(a.y - t.y)).toBeLessThan(12)
-    // A file put in the run's media folder (Start-E2EApp's data root) reaches the page; an unmapped
-    // host, or a missing file, does not answer at all. no-cors: the page is another origin.
-    const media = join(process.env.TEMP!, 'StoryTimelineE2E', 'Media')
-    mkdirSync(media, { recursive: true })
-    writeFileSync(join(media, 'e2e-probe.txt'), 'probe')
-    try {
-      const answered = await ar.evaluate(() => fetch('https://media.app/e2e-probe.txt', { mode: 'no-cors' }).then(() => true, () => false))
-      expect(answered).toBe(true)
-    } finally {
-      rmSync(join(media, 'e2e-probe.txt'), { force: true })
-    }
+    expect(await servesMedia(ar)).toBe(true)
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 

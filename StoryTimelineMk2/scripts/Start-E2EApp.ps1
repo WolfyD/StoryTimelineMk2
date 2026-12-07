@@ -27,11 +27,19 @@
 .PARAMETER KeepData
     If specified, existing data in DataRoot is NOT deleted before the run.
     Useful for iterating on tests without recreating the database each time.
+
+.PARAMETER Built
+    Publish a Release copy, with the built frontend beside it, to its own folder
+    ($env:TEMP\StoryTimelineE2EBuilt) and launch that instead of the Debug build.
+    The windows then load https://app.local/ rather than Vite, and the ones that
+    load their page early while warming (characters, relations, timeline) do so:
+    the path every release takes and a Debug run never does.
 #>
 param(
     [int]    $Port     = 9222,
     [string] $DataRoot = "$env:TEMP\StoryTimelineE2E",
-    [switch] $KeepData
+    [switch] $KeepData,
+    [switch] $Built
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,19 +82,30 @@ if (Test-Path $testCache) {
     Remove-Item -Recurse -Force $testCache -ErrorAction SilentlyContinue
 }
 
-# 5. Build the .NET project (Debug)
-Write-Host "Building StoryTimelineMk2 (Debug)..."
+# 5. Build the .NET project: Debug, or with -Built a Release publish (its PublishFrontend target
+#    builds the frontend and copies it beside the exe) into a folder of its own, so the Debug
+#    output never gets a Frontend\dist that would stop it using Vite.
 Push-Location $projectDir
 try {
-    dotnet build StoryTimelineMk2.csproj -c Debug --nologo -v quiet
-    if ($LASTEXITCODE -ne 0) { throw "dotnet build failed (exit $LASTEXITCODE)" }
+    if ($Built) {
+        $builtDir = Join-Path $env:TEMP "StoryTimelineE2EBuilt"
+        if (Test-Path $builtDir) { Remove-Item -Recurse -Force $builtDir }
+        Write-Host "Publishing StoryTimelineMk2 (Release, built frontend) to $builtDir..."
+        dotnet publish StoryTimelineMk2.csproj -c Release -o $builtDir --nologo -v quiet
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
+        $exePath = Join-Path $builtDir "StoryTimeline.exe"
+    } else {
+        Write-Host "Building StoryTimelineMk2 (Debug)..."
+        dotnet build StoryTimelineMk2.csproj -c Debug --nologo -v quiet
+        if ($LASTEXITCODE -ne 0) { throw "dotnet build failed (exit $LASTEXITCODE)" }
+        $exePath = Join-Path $projectDir "bin\Debug\net10.0-windows\StoryTimeline.exe"
+    }
 } finally {
     Pop-Location
 }
 
 # 6. Launch the app with explicit env vars via ProcessStartInfo
 #    (more reliable than $env: inheritance through Start-Process in PS 5.1)
-$exePath = Join-Path $projectDir "bin\Debug\net10.0-windows\StoryTimeline.exe"
 if (-not (Test-Path $exePath)) {
     throw "Executable not found at $exePath - did the build succeed?"
 }

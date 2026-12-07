@@ -1,6 +1,6 @@
 import {
   test, expect, openTimelinePage,
-  openCharactersPage, createCharacter, deleteCharacter, closeWindow,
+  openCharactersPage, createCharacter, deleteCharacter, closeWindow, servesMedia,
 } from './fixtures'
 import type { BrowserContext, Page } from '@playwright/test'
 
@@ -44,6 +44,14 @@ test.describe('Characters window — real backend', () => {
     // Nobody selected yet, so the form side stands empty and the bottom bar is not there.
     await expect(ch.locator('.ch-detail--blank')).toBeVisible()
     await expect(ch.locator('.ch-bar')).toHaveCount(0)
+    // The timeline's id reached it, in its address or, loaded while warming, by SetCharactersContext
+    // (which writes it back into the address): the seeded cast is there.
+    const id = new URL(tl.url()).searchParams.get('id')
+    expect(id).toBeTruthy()
+    await expect.poll(() => new URL(ch.url()).searchParams.get('timelineId')).toBe(id)
+    await expect(ch.locator('.ch-row', { hasText: 'Aldric' })).toBeVisible()
+    // Portraits come from the media folder.
+    expect(await servesMedia(ch)).toBe(true)
     expect(pageErrors, pageErrors.join('\n')).toHaveLength(0)
   })
 
