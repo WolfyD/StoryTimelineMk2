@@ -127,7 +127,10 @@ and the log-show-close on a failed open live there) and keeps its warm one in a 
 `Prewarmer<f_Calendar>` (R-H2): `Prewarm.Begin()` warms one unless one is warm or warming,
 `Prewarm.Take()` hands it out (null if closed meanwhile), and a failed warm is logged and the
 window built cold when asked for. Warming the next one stays with the caller, after the window
-it took is shown, so first-open timing is unchanged. The other forms still carry their own copy.
+it took is shown, so first-open timing is unchanged. `f_YearCalendar` followed: the same two pieces,
+plus `StartPosition.Manual` and an `OnLoad` override that places it (its saved bounds, or the top
+right) before the page starts. A failed read of those bounds goes through the same
+`WebViewForm.FailedToOpen` as a failed browser start. The other forms still carry their own copy.
 
 What happens next depends on the form.
 

@@ -520,7 +520,7 @@ namespace StoryTimelineMk2.Bridge
 
             int? year = message.Payload.TryGetProperty("year", out var yProp) && yProp.TryGetInt32(out int y) ? y : null;
 
-            _yearCalendarWindow = f_YearCalendar.TakePrewarmed() ?? new f_YearCalendar();
+            _yearCalendarWindow = f_YearCalendar.Prewarm.Take() ?? new f_YearCalendar();
             _yearCalendarWindow.TimelineId = timelineId;
             _yearCalendarWindow.CalendarId = calendarId;
             _yearCalendarWindow.Year = year;
@@ -534,7 +534,7 @@ namespace StoryTimelineMk2.Bridge
             _yearCalendarWindow.TopMost = _parentForm?.TopMost ?? false;
             _yearCalendarWindow.Activate();
             // Re-warm for next use
-            f_YearCalendar.BeginPrewarm();
+            _ = f_YearCalendar.Prewarm.Begin();
 
             ReplyToVue(message.MessageId, new { status = "opened" });
         }

@@ -98,11 +98,17 @@ namespace StoryTimelineMk2.Forms
             }
             catch (Exception ex)
             {
-                Logger.Error($"{Name}.Load", ex);
-                MessageBox.Show($"Failed to open the {Text.ToLowerInvariant()}:\n\n{ex}", "Error",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Close();
+                FailedToOpen(ex);
             }
+        }
+
+        /// <summary>A window that could not open logs why, says so, and closes.</summary>
+        protected void FailedToOpen(Exception ex)
+        {
+            Logger.Error($"{Name}.Load", ex);
+            MessageBox.Show($"Failed to open the {Text.ToLowerInvariant()}:\n\n{ex}", "Error",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
         }
 
         public override void PropagateTopMost(bool topmost)

@@ -224,7 +224,7 @@ namespace StoryTimelineMk2.Forms
             await Task.Delay(400); // let timeline page start rendering first
             f_AddEditItem.BeginPrewarm();
             await Task.Delay(200);
-            f_YearCalendar.BeginPrewarm();
+            _ = f_YearCalendar.Prewarm.Begin();
             await Task.Delay(200);
             _ = f_Calendar.Prewarm.Begin();
             await Task.Delay(200);

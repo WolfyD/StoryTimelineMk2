@@ -1,18 +1,20 @@
-using Microsoft.Web.WebView2.Core;
-using StoryTimelineMk2.Bridge;
 using StoryTimelineMk2.Database;
 using System;
 using System.ComponentModel;
 using System.Drawing;
-using System.IO;
-using System.Text.Json;
 using System.Windows.Forms;
 
 namespace StoryTimelineMk2.Forms
 {
-    public partial class f_YearCalendar : BorderlessFormBase
+    /// <summary>
+    /// The year calendar beside a timeline: one year of its calendar, kept on the year the timeline
+    /// has in view. Placed where it was last left for that timeline, not centred.
+    /// </summary>
+    public class f_YearCalendar : WebViewForm
     {
-        private MessageRouter _messageRouter = null!;
+        /// <summary>One kept warm: the timeline window starts it, and every open starts the next.</summary>
+        internal static readonly Prewarmer<f_YearCalendar> Prewarm = new(() => new f_YearCalendar(), f => f.WarmAsync());
+
         private readonly System.Windows.Forms.Timer _moveTimer = new() { Interval = 500 };
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -25,111 +27,40 @@ namespace StoryTimelineMk2.Forms
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int? Year { get; set; }
 
-        public f_YearCalendar()
+        public f_YearCalendar() : base("yearCalendar.html", "yearCalendar", new Size(720, 640), "Year Calendar")
         {
-            InitializeComponent();
-            FormBorderStyle = FormBorderStyle.None;
-            Load += F_YearCalendar_Load;
-            FormClosed += F_YearCalendar_FormClosed;
+            StartPosition = FormStartPosition.Manual;
+            FormClosed += (_, _) => { _moveTimer.Stop(); PersistWindowState(); };
             LocationChanged += (_, _) => { _moveTimer.Stop(); _moveTimer.Start(); };
             ResizeEnd += (_, _) => PersistWindowState();
             _moveTimer.Tick += (_, _) => { _moveTimer.Stop(); PersistWindowState(); };
         }
 
-        // ── Pre-warm: initialise WebView2 before the user requests the window ──
-        private static f_YearCalendar? _prewarmed;
-        private static bool _isPrewarming;
-
-        internal static void BeginPrewarm()
+        protected internal override string Query
         {
-            if (_prewarmed != null || _isPrewarming) return;
-            _isPrewarming = true;
-            _ = DoPrewarmAsync();
-        }
-
-        private static async Task DoPrewarmAsync()
-        {
-            try
+            get
             {
-                var form = new f_YearCalendar();
-                _ = form.Handle; // force HWND without Show()
-                var env = await WebView2EnvironmentFactory.GetAsync("yearCalendar");
-                await form.wv_YearCalendar.EnsureCoreWebView2Async(env);
-                _prewarmed = form;
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("f_YearCalendar.Prewarm", ex);
-            }
-            finally
-            {
-                _isPrewarming = false;
-            }
-        }
-
-        internal static f_YearCalendar? TakePrewarmed()
-        {
-            var form = _prewarmed;
-            _prewarmed = null;
-            if (form is { IsDisposed: true }) return null;
-            return form;
-        }
-
-        private async void F_YearCalendar_Load(object? sender, EventArgs e)
-        {
-            try
-            {
-                RestoreWindowState();
-
-                if (wv_YearCalendar.CoreWebView2 == null)
-                {
-                    var webEnvironment = await WebView2EnvironmentFactory.GetAsync("yearCalendar");
-                    await wv_YearCalendar.EnsureCoreWebView2Async(webEnvironment);
-                }
-                var coreWV = wv_YearCalendar.CoreWebView2!;
-                ApplyChromeColor();
-
-                coreWV.WindowCloseRequested += (_, _) => Invoke((MethodInvoker)Close);
-
-                _messageRouter = new MessageRouter(coreWV, this);
-
                 var query = $"?timelineId={TimelineId}";
-                if (!string.IsNullOrEmpty(CalendarId))
-                    query += $"&calendarId={Uri.EscapeDataString(CalendarId)}";
-                if (Year is int year)
-                    query += $"&year={year}";
-
-                string distPath = Path.Combine(Application.StartupPath, "Frontend", "dist");
-                if (Directory.Exists(distPath))
-                {
-                    coreWV.SetVirtualHostNameToFolderMapping(
-                        "app.local", distPath, CoreWebView2HostResourceAccessKind.Allow);
-                    coreWV.Navigate($"https://app.local/yearCalendar.html{query}");
-                }
-                else
-                    coreWV.Navigate($"http://localhost:5173/yearCalendar.html{query}");
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("f_YearCalendar.Load", ex);
-                MessageBox.Show($"Failed to open the year calendar window:\n\n{ex}", "Error",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Close();
+                if (!string.IsNullOrEmpty(CalendarId)) query += $"&calendarId={Uri.EscapeDataString(CalendarId)}";
+                if (Year is int year) query += $"&year={year}";
+                return query;
             }
         }
 
-        public override void PropagateTopMost(bool topmost)
+        /// <summary>Placed before the page starts, so it never shows anywhere else first.</summary>
+        protected override void OnLoad(EventArgs e)
         {
-            base.PropagateTopMost(topmost);
-            _messageRouter?.SendToVue("TopMostChanged", new { isTopmost = topmost });
+            try { RestoreWindowState(); }
+            catch (Exception ex) { FailedToOpen(ex); return; }
+            base.OnLoad(e);
         }
 
         public void SendYearUpdate(int year)
         {
-            if (_messageRouter == null) return;
+            if (Router == null) return;
             try
             {
-                _messageRouter.SendToVue("SetCalendarYear", new { year });
+                Router.SendToVue("SetCalendarYear", new { year });
             }
             catch (Exception ex)
             {
@@ -147,34 +78,25 @@ namespace StoryTimelineMk2.Forms
 
             if (w > 0 && h > 0)
             {
-                this.Size = new Size(w, h);
+                Size = new Size(w, h);
                 var screen = Screen.FromPoint(new Point(x, y));
-                var pt = new Point(
+                Location = new Point(
                     Math.Max(screen.WorkingArea.Left, Math.Min(x, screen.WorkingArea.Right  - 100)),
                     Math.Max(screen.WorkingArea.Top,  Math.Min(y, screen.WorkingArea.Bottom - 100)));
-                this.Location = pt;
             }
             else
             {
                 // Default: right of the screen, near the top
                 var screen = Screen.PrimaryScreen ?? Screen.AllScreens[0];
-                this.Size = new Size(720, 640);
-                this.Location = new Point(
-                    screen.WorkingArea.Right - 740,
-                    screen.WorkingArea.Top + 60);
+                Size = new Size(720, 640);
+                Location = new Point(screen.WorkingArea.Right - 740, screen.WorkingArea.Top + 60);
             }
         }
 
         private void PersistWindowState()
         {
-            if (this.WindowState != FormWindowState.Normal) return;
-            new SettingsRepo().SaveYearCalendarWindowState(TimelineId, this.Left, this.Top, this.Width, this.Height);
-        }
-
-        private void F_YearCalendar_FormClosed(object? sender, FormClosedEventArgs e)
-        {
-            _moveTimer.Stop();
-            PersistWindowState();
+            if (WindowState != FormWindowState.Normal) return;
+            new SettingsRepo().SaveYearCalendarWindowState(TimelineId, Left, Top, Width, Height);
         }
     }
 }
