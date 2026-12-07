@@ -3,12 +3,11 @@
  * YearDefinition JSON. The months and the year length keep each other in step.
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { seasonSegments as seasonSegmentsOf } from '@/utils/calendarDef'
-import { defaultRelativeRule, type RelativeRule } from '@/utils/relativeRule'
+import { seasonSegments as seasonSegmentsOf, readYearDefinition, type MonthEntry, type SeasonEntry } from '@/utils/calendarDef'
+import { defaultRelativeRule } from '@/utils/relativeRule'
 import type { MemorableDay } from '@/components/MemorableDaysModal.vue'
 
-export interface MonthEntry { name: string; shortName: string; length: number; season: number }
-export interface SeasonEntry { name: string; shortName: string; start: number; end: number; significance: string }
+export type { MonthEntry, SeasonEntry }
 
 export function useYearDefinition() {
     let isScalingMonths = false  // prevents months→year feedback loop during year-driven updates
@@ -144,56 +143,35 @@ export function useYearDefinition() {
         months.value = Array.from({ length: 12 }, (_, i) => ({ name: `Month ${i + 1}`, shortName: `M${i + 1}`, length: 30, season: 0 }))
     }
 
-    /** Reads a stored YearDefinition. Throws if it is not JSON; what was read before the throw stays. */
+    /** Reads a stored YearDefinition. Throws if it is not JSON, and then nothing changes. */
     function parse(json: string) {
         if (!json) return
-        isScalingMonths = true
-        try {
-            const yd = JSON.parse(json)
-            yearLength.value = yd.length ?? 365
-
-            if (yd.month_definition) {
-                monthsHaveShortName.value = yd.month_definition.months_have_short_name ?? false
-                const count = yd.months ?? 12
-                months.value = []
-                for (let i = 0; i < count; i++) {
-                    const m = yd.month_definition[String(i)]
-                    months.value.push({ name: m?.name ?? `Month ${i + 1}`, shortName: m?.short_name ?? '', length: m?.length ?? 30, season: m?.season ?? 0 })
-                }
-            }
-
-            if (yd.week_definition) {
-                hasWeekDef.value = true
-                weekLength.value = yd.week_definition.length ?? 7
-                daysHaveNames.value = yd.week_definition.days_have_names ?? false
-                dayNames.value = yd.week_definition.days ? [...yd.week_definition.days] : Array.from({ length: weekLength.value }, (_, i) => `Day ${i + 1}`)
-                daysHaveShortNames.value = yd.week_definition.days_have_short_names ?? false
-                dayShortNames.value = yd.week_definition.days_short ? [...yd.week_definition.days_short] : Array.from({ length: weekLength.value }, (_, i) => `D${i + 1}`)
-                weekendDays.value = yd.week_definition.weekend ? [...yd.week_definition.weekend] : []
-            }
-
-            if (yd.season_definition && yd.seasons) {
-                hasSeasons.value = true
-                seasonsHaveShortName.value = yd.season_definition.seasons_have_short_name ?? false
-                seasons.value = []
-                for (let i = 0; i < (yd.seasons as number); i++) {
-                    const s = yd.season_definition[String(i)]
-                    seasons.value.push({ name: s?.name ?? `Season ${i + 1}`, shortName: s?.short_name ?? '', start: s?.start ?? 0, end: s?.end ?? 89, significance: s?.significance ?? '' })
-                }
-            }
-
-            if (yd.memorable_days && Array.isArray(yd.memorable_days)) {
-                hasMemorableDays.value = true
-                memorableDays.value = (yd.memorable_days as Record<string, unknown>[]).map(d => ({
-                    ...d,
-                    type: (d.type as 'fixed' | 'weekly' | 'relative') ?? 'fixed',
-                    weekDays: (d.weekDays as number[]) ?? [],
-                    rule: (d.rule as RelativeRule) ?? defaultRelativeRule(),
-                })) as MemorableDay[]
-            }
-        } finally {
-            nextTick(() => { isScalingMonths = false })
+        const yd = readYearDefinition(json)
+        isScalingMonths = true   // the stored year length stands, not the sum the months watcher would make
+        yearLength.value = yd.yearLength
+        if (yd.months) {
+            monthsHaveShortName.value = yd.months.haveShortName
+            months.value = yd.months.list
         }
+        if (yd.week) {
+            hasWeekDef.value = true
+            weekLength.value = yd.week.length
+            daysHaveNames.value = yd.week.daysHaveNames
+            dayNames.value = yd.week.days
+            daysHaveShortNames.value = yd.week.daysHaveShortNames
+            dayShortNames.value = yd.week.daysShort
+            weekendDays.value = yd.week.weekend
+        }
+        if (yd.seasons) {
+            hasSeasons.value = true
+            seasonsHaveShortName.value = yd.seasons.haveShortName
+            seasons.value = yd.seasons.list
+        }
+        if (yd.memorableDays) {
+            hasMemorableDays.value = true
+            memorableDays.value = yd.memorableDays.map(d => ({ ...d, rule: d.rule ?? defaultRelativeRule() }))
+        }
+        void nextTick(() => { isScalingMonths = false })
     }
 
     function build(): string {

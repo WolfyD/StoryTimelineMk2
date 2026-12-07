@@ -10,6 +10,8 @@
 import { DEFAULT_CALENDAR_CONFIG, type CalendarFormatConfig } from '@/utils/timelineLayout'
 import { logError } from '@/bridge/api'
 import type { MemDayMarker } from '@/types/models'
+import type { RelativeRule } from '@/utils/relativeRule'
+import type { MemorableDay } from '@/components/MemorableDaysModal.vue'
 
 // ponytail: one log per broken text, not per read -- every computed that parses it would repeat it.
 const reported = new Set<string>()
@@ -93,6 +95,75 @@ export function parseCalendarDef(yearDefinition: string): CalendarDef {
 		monthLengths: months.map((m, i) => (months[i + 1]?.startDay ?? cfg.yearLength) - m.startDay),
 		seasonNames: yearDefinition ? cfg.seasons.map(s => s.name) : [],
 		weekCount: cfg.weekLength > 0 ? Math.ceil(cfg.yearLength / cfg.weekLength) : 52,
+	}
+}
+
+export interface MonthEntry { name: string; shortName: string; length: number; season: number }
+export interface SeasonEntry { name: string; shortName: string; start: number; end: number; significance: string }
+
+/** A year definition as the calendar editor and the calendar views read it. A section the JSON lacks is null. */
+export interface YearDefinitionRead {
+	yearLength: number
+	months: { haveShortName: boolean; list: MonthEntry[] } | null
+	week: { length: number; daysHaveNames: boolean; days: string[]; daysHaveShortNames: boolean; daysShort: string[]; weekend: number[] } | null
+	seasons: { haveShortName: boolean; list: SeasonEntry[] } | null
+	memorableDays: MemorableDay[] | null
+}
+
+/**
+ * The whole of a stored year definition, for the editor that writes it and the views that show all
+ * of it. Throws on text that is not JSON: each of those says so, where `parseCalendarConfig` -- the
+ * canvas's reading, with its own fallbacks for labelling -- quietly draws the default calendar.
+ * The defaults are the editor's, so opening a calendar and saving it changes nothing.
+ */
+export function readYearDefinition(json: string): YearDefinitionRead {
+	const yd = JSON.parse(json)
+	const md = yd.month_definition
+	const wd = yd.week_definition
+	const sd = yd.season_definition
+	const weekLength: number = wd?.length ?? 7
+	return {
+		yearLength: yd.length ?? 365,
+		months: md ? {
+			haveShortName: md.months_have_short_name ?? false,
+			list: Array.from({ length: yd.months ?? 12 }, (_, i) => {
+				const m = md[String(i)]
+				return { name: m?.name ?? `Month ${i + 1}`, shortName: m?.short_name ?? '', length: m?.length ?? 30, season: m?.season ?? 0 }
+			}),
+		} : null,
+		week: wd ? {
+			length: weekLength,
+			daysHaveNames: wd.days_have_names ?? false,
+			days: wd.days ? [...wd.days] : Array.from({ length: weekLength }, (_, i) => `Day ${i + 1}`),
+			daysHaveShortNames: wd.days_have_short_names ?? false,
+			daysShort: wd.days_short ? [...wd.days_short] : Array.from({ length: weekLength }, (_, i) => `D${i + 1}`),
+			weekend: wd.weekend ? [...wd.weekend] : [],
+		} : null,
+		seasons: sd && yd.seasons ? {
+			haveShortName: sd.seasons_have_short_name ?? false,
+			list: Array.from({ length: yd.seasons as number }, (_, i) => {
+				const s = sd[String(i)]
+				return { name: s?.name ?? `Season ${i + 1}`, shortName: s?.short_name ?? '', start: s?.start ?? 0, end: s?.end ?? 89, significance: s?.significance ?? '' }
+			}),
+		} : null,
+		// The spread keeps whatever else a day carries, so the editor writes it back as it found it.
+		memorableDays: Array.isArray(yd.memorable_days)
+			? (yd.memorable_days as Record<string, unknown>[]).map(d => ({
+				...d,
+				id: String(d.id ?? ''),
+				name: String(d.name ?? ''),
+				color: String(d.color ?? '#aaa'),
+				type: (d.type as MemorableDay['type']) ?? 'fixed',
+				startMonth: Number(d.startMonth ?? 0),
+				startDay: Number(d.startDay ?? 0),
+				endMonth: Number(d.endMonth ?? 0),
+				endDay: Number(d.endDay ?? 0),
+				isRange: Boolean(d.isRange ?? false),
+				weekDays: Array.isArray(d.weekDays) ? (d.weekDays as number[]) : [],
+				// As stored, even absent: the views say a rule cannot be read, the editor gives it a default one.
+				rule: d.rule as RelativeRule,
+			}))
+			: null,
 	}
 }
 

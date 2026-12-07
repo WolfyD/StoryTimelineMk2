@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@/bridge/api', () => ({ logError: vi.fn(async () => 'logged') }))
 
-import { parseCalendarConfig, parseCalendarDef, seasonColor, seasonSegments } from '@/utils/calendarDef'
+import { parseCalendarConfig, parseCalendarDef, readYearDefinition, seasonColor, seasonSegments } from '@/utils/calendarDef'
 import { DEFAULT_CALENDAR_CONFIG } from '@/utils/timelineLayout'
 import { logError } from '@/bridge/api'
 
@@ -67,4 +67,44 @@ describe('season track', () => {
         expect(segs[1]!.name).toBe('Season 2')
         expect(segs.map(s => s.color)).toEqual([seasonColor(0), seasonColor(1), seasonColor(2)])
     })
+})
+
+/** The full reading the calendar editor and both calendar views share (Dup-12). */
+describe('readYearDefinition', () => {
+  it('fills what a section leaves out with the editor\'s defaults', () => {
+    const r = readYearDefinition(YD)
+    expect(r.yearLength).toBe(100)
+    expect(r.months).toEqual({ haveShortName: false, list: [
+      { name: 'Frost', shortName: '', length: 40, season: 0 },
+      { name: 'Thaw', shortName: 'Th', length: 30, season: 0 },
+      { name: 'Month 3', shortName: '', length: 30, season: 0 },
+    ] })
+    expect(r.week).toEqual({ length: 5, daysHaveNames: false, days: ['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5'],
+      daysHaveShortNames: false, daysShort: ['D1', 'D2', 'D3', 'D4', 'D5'], weekend: [] })
+    expect(r.seasons!.list[1]).toEqual({ name: 'Season 2', shortName: '', start: 50, end: 99, significance: '' })
+  })
+
+  it('a bare definition: 365 days, twelve 30-day months once months are defined, no other section', () => {
+    expect(readYearDefinition('{}')).toEqual({ yearLength: 365, months: null, week: null, seasons: null, memorableDays: null })
+    const m = readYearDefinition('{"month_definition":{}}').months!
+    expect([m.list.length, m.list[11]!.length]).toEqual([12, 30])
+    expect(readYearDefinition('{"season_definition":{}}').seasons).toBeNull()   // no count, no seasons
+  })
+
+  it('keeps stored names and copies the arrays, so editing one never edits the parsed JSON', () => {
+    const wd = { length: 2, days_have_names: true, days: ['Sun', 'Moon'], days_have_short_names: true, days_short: ['S', 'M'], weekend: [1] }
+    const w = readYearDefinition(JSON.stringify({ week_definition: wd })).week!
+    expect(w).toEqual({ length: 2, daysHaveNames: true, days: ['Sun', 'Moon'], daysHaveShortNames: true, daysShort: ['S', 'M'], weekend: [1] })
+  })
+
+  it('a memorable day is coerced to a full one and keeps any key it does not know', () => {
+    const [d] = readYearDefinition(JSON.stringify({ memorable_days: [{ id: 7, name: 'Feast', startMonth: '2', extra: 'kept' }] })).memorableDays!
+    expect(d).toMatchObject({ id: '7', name: 'Feast', color: '#aaa', type: 'fixed', startMonth: 2, startDay: 0, endMonth: 0, endDay: 0, isRange: false, weekDays: [], extra: 'kept' })
+    expect(d!.rule).toBeUndefined()   // the editor fills it; the views say it cannot be read
+    expect(readYearDefinition('{"memorable_days":{}}').memorableDays).toBeNull()
+  })
+
+  it('throws on text that is not JSON, unlike parseCalendarConfig', () => {
+    expect(() => readYearDefinition('{broken')).toThrow()
+  })
 })

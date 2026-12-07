@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { seasonColor } from '@/utils/calendarDef'
+import { seasonColor, readYearDefinition, type MonthEntry, type SeasonEntry } from '@/utils/calendarDef'
 import { PhX, PhPencilSimple, PhArrowLeft, PhCalendarDots } from '@phosphor-icons/vue'
 import BaseModal from './BaseModal.vue'
 import { BackendAPI, logError } from '@/bridge/api'
 import type { Calendar, LodLevel } from '@/types/models'
-import type { RelativeRule } from '@/utils/relativeRule'
+import type { MemorableDay } from '@/components/MemorableDaysModal.vue'
 import { describeRule } from '@/utils/relativeRule'
 import CalendarYearView from './CalendarYearView.vue'
 
@@ -14,9 +14,6 @@ const emit = defineEmits<{ close: []; edit: [id: string] }>()
 
 // ── Parsed state ─────────────────────────────────────────────────────────────
 
-interface MonthEntry  { name: string; shortName: string; length: number; season: number }
-interface SeasonEntry { name: string; shortName: string; start: number; end: number; significance: string }
-interface MemDay { id: string; name: string; color: string; type: 'fixed' | 'weekly' | 'relative'; startMonth: number; startDay: number; endMonth: number; endDay: number; isRange: boolean; weekDays: number[]; rule: RelativeRule }
 
 const loading      = ref(true)
 const error        = ref<string | null>(null)
@@ -32,43 +29,26 @@ const weekendDays = ref<number[]>([])
 const hasSeasons  = ref(false)
 const seasons     = ref<SeasonEntry[]>([])
 const lodLevels   = ref<LodLevel[]>([])
-const memDays     = ref<MemDay[]>([])
+const memDays     = ref<MemorableDay[]>([])
 
 
 /** Throws on a corrupt definition: onMounted logs it and says so, rather than showing defaults. */
 function parseYD(json: string) {
     if (!json) return
-    const yd = JSON.parse(json)
-    yearLength.value = yd.length ?? 0
-
-    if (yd.month_definition) {
-        const count = yd.months ?? 0
-        for (let i = 0; i < count; i++) {
-            const m = yd.month_definition[String(i)]
-            months.value.push({ name: m?.name ?? `Month ${i + 1}`, shortName: m?.short_name ?? '', length: m?.length ?? 0, season: m?.season ?? 0 })
-        }
-    }
-
-    if (yd.week_definition) {
+    const yd = readYearDefinition(json)
+    yearLength.value = yd.yearLength
+    months.value = yd.months?.list ?? []
+    if (yd.week) {
         hasWeek.value = true
-        weekLength.value = yd.week_definition.length ?? 7
-        dayNames.value = yd.week_definition.days_have_names && yd.week_definition.days
-            ? [...yd.week_definition.days]
-            : Array.from({ length: weekLength.value }, (_, i) => `Day ${i + 1}`)
-        weekendDays.value = yd.week_definition.weekend ? [...yd.week_definition.weekend] : []
+        weekLength.value = yd.week.length
+        dayNames.value = yd.week.daysHaveNames ? yd.week.days : Array.from({ length: yd.week.length }, (_, i) => `Day ${i + 1}`)
+        weekendDays.value = yd.week.weekend
     }
-
-    if (yd.season_definition && yd.seasons) {
+    if (yd.seasons) {
         hasSeasons.value = true
-        for (let i = 0; i < (yd.seasons as number); i++) {
-            const s = yd.season_definition[String(i)]
-            seasons.value.push({ name: s?.name ?? `Season ${i + 1}`, shortName: s?.short_name ?? '', start: s?.start ?? 0, end: s?.end ?? 0, significance: s?.significance ?? '' })
-        }
+        seasons.value = yd.seasons.list
     }
-
-    if (yd.memorable_days && Array.isArray(yd.memorable_days)) {
-        memDays.value = yd.memorable_days as MemDay[]
-    }
+    memDays.value = yd.memorableDays ?? []
 }
 
 onMounted(async () => {
@@ -103,7 +83,7 @@ const memDayDescribeCtx = computed(() => ({
     memDayNames: Object.fromEntries(memDays.value.map(d => [d.id, d.name])),
 }))
 
-function memDayDescription(d: MemDay): string {
+function memDayDescription(d: MemorableDay): string {
     if (d.type === 'fixed') {
         const mn = months.value[d.startMonth]?.name ?? `Month ${d.startMonth + 1}`
         if (d.isRange) {

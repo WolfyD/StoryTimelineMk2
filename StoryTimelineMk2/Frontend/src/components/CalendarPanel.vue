@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { seasonSegments as seasonSegmentsOf } from '@/utils/calendarDef'
+import { seasonSegments as seasonSegmentsOf, readYearDefinition } from '@/utils/calendarDef'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { getYearStartDow, dayOfYearToMonthDay } from '@/utils/calendarMath'
 import type { LayoutSettings } from '@/types/models'
@@ -79,13 +79,10 @@ const currentWeekOfYear = computed(() =>
 const dayLabels = computed(() => {
     const w = cfg.value.weekLength || 7
     try {
-        const yd = JSON.parse(store.calendar?.YearDefinition ?? '{}')
-        const wd = yd?.week_definition
-        if (wd?.days_have_short_names && Array.isArray(wd.days_short) && wd.days_short.length >= w)
-            return (wd.days_short as string[]).slice(0, w)
-        if (wd?.days_have_names && Array.isArray(wd.days) && wd.days.length >= w)
-            return (wd.days as string[]).slice(0, w).map((d: string) => String(d).slice(0, 2))
-    } catch { /* fallback */ }
+        const wk = readYearDefinition(store.calendar?.YearDefinition || '{}').week
+        if (wk?.daysHaveShortNames && wk.daysShort.length >= w) return wk.daysShort.slice(0, w)
+        if (wk?.daysHaveNames && wk.days.length >= w) return wk.days.slice(0, w).map(d => String(d).slice(0, 2))
+    } catch { /* the canvas has already said the definition is broken; plain labels here */ }
     const defaults = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
     return Array.from({ length: w }, (_, i) => defaults[i] ?? `D${i + 1}`)
 })
