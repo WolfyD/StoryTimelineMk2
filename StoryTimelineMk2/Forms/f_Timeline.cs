@@ -97,11 +97,19 @@ namespace StoryTimelineMk2.Forms
             _ = Prewarm.Begin();
         }
 
-        internal void SetZoom(double zoom) => Browser.ZoomFactor = zoom;
+        /// <summary>
+        /// The zoom saved settings ask for (the settings dialog, F10), which are already stored. A zoom
+        /// set from here raises no ZoomFactorChanged, so the page is told here too.
+        /// </summary>
+        internal void ApplyZoom(SettingsItem s)
+        {
+            Browser.ZoomFactor = s.UseCustomScaling && s.CustomScale > 0 ? s.CustomScale : 1.0;
+            TellPageZoom(s);
+        }
 
         private void OnZoomFactorChanged(object? sender, EventArgs e)
         {
-            // Ctrl+wheel, F10 and the settings field all land here — remember the zoom per timeline.
+            // The user's own zoom (Ctrl+wheel) — remember it per timeline.
             // 100% only clears the flag; the last real scale stays so F10 can bring it back.
             if (TimelineId == 0) return;
             double zoom = Math.Round(Browser.ZoomFactor, 2);
@@ -110,13 +118,16 @@ namespace StoryTimelineMk2.Forms
             s.UseCustomScaling = zoom != 1.0;
             if (zoom != 1.0) s.CustomScale = (float)zoom;
             repo.SaveSettings(s);
-            // Keep the page's copy in step, or the next settings Save would put the old zoom back.
-            Browser.CoreWebView2?.PostWebMessageAsString(JsonSerializer.Serialize(new
+            TellPageZoom(s);
+        }
+
+        /// <summary>Keeps the page's copy in step, or its next settings Save would put the old zoom back.</summary>
+        private void TellPageZoom(SettingsItem s)
+            => Browser.CoreWebView2?.PostWebMessageAsString(JsonSerializer.Serialize(new
             {
                 action = "ZoomChanged",
                 payload = new { useCustomScaling = s.UseCustomScaling, customScale = s.CustomScale }
             }));
-        }
 
         private void RestoreWindowState()
         {

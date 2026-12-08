@@ -565,8 +565,7 @@ namespace StoryTimelineMk2.Bridge
             if (settings.IsFullscreen)
                 _parentForm.WindowState = FormWindowState.Maximized;
 
-            double zoom = settings.UseCustomScaling && settings.CustomScale > 0 ? settings.CustomScale : 1.0;
-            (_parentForm as f_Timeline)?.SetZoom(zoom);
+            (_parentForm as f_Timeline)?.ApplyZoom(settings);
         }
 
         // -----------------------------------------------------------------------

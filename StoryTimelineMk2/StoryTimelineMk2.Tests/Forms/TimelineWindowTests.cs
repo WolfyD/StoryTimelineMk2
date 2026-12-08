@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.WinForms;
+using StoryTimelineMk2.Database;
 using StoryTimelineMk2.Forms;
 
 namespace StoryTimelineMk2.Tests.Forms;
@@ -52,5 +53,16 @@ public class TimelineWindowTests
         form.ReadOnly = true;
         form.CharacterId = "c1";
         Assert.Equal("""{"action":"SetTimelineId","payload":{"id":4,"readOnly":true,"characterId":"c1"}}""", form.ContextMessage);
+    }
+
+    [Theory]   // the settings dialog and F10: the scale when custom scaling is on and real, else 100%
+    [InlineData(true, 1.25f, 1.25)]
+    [InlineData(false, 1.25f, 1.0)]
+    [InlineData(true, 0f, 1.0)]
+    public void SavedSettingsSetItsZoom(bool on, float scale, double expected)
+    {
+        using var form = new f_Timeline();
+        form.ApplyZoom(new SettingsItem { UseCustomScaling = on, CustomScale = scale });   // no page yet: nothing to tell
+        Assert.Equal(expected, Assert.Single(form.Controls.OfType<WebView2>()).ZoomFactor, 3);
     }
 }

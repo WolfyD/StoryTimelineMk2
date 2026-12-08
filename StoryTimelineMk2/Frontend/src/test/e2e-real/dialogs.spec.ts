@@ -65,6 +65,10 @@ async function holdPickerOpen(owner: Page, other: Page, title: string, action: s
 }
 
 test.describe('File dialogs — real backend', () => {
+  // A published copy (Start-E2EApp -Built) serves bundles, not /src: there is no API module to import.
+  test.beforeEach(({ mainPage }) =>
+    test.skip(mainPage.url().startsWith('https://app.local/'), 'needs Vite: it drives the page’s own bridge module'))
+
   test('a portrait picker held open past 30 s leaves another window working', async ({ mainPage, appContext, pageErrors }) => {
     test.setTimeout(90_000)
     const tl = await openTimelinePage(mainPage, appContext, pageErrors)
